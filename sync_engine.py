@@ -1,0 +1,1029 @@
+import sqlite3
+import os
+import sys
+import glob
+import logging
+import re
+
+if sys.platform == "win32":
+    os.environ.setdefault("PYTHONUTF8", "1")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+import openpyxl
+import xml.etree.ElementTree as ET
+import httpx
+from dotenv import load_dotenv
+
+load_dotenv()
+logger = logging.getLogger(__name__)
+
+DB_PATH = "partner_prices.db"
+PRICES_DIR = "prices"
+
+AI_MODEL = "openai/gpt-oss-120b"
+AI_URL = "https://api.groq.com/openai/v1/chat/completions"
+MEGATECH_URL = "https://megatech.odoo.com/client_connect"
+AI_VISION_MODEL = "qwen/qwen3.6-27b"  # multimodal; fallback list in code
+
+# Ключові слова запиту -> фрагменти category у БД (специфічніше вище)
+CATEGORY_RULES = [
+    (["ptz", "поворотн"], ["ptz"]),
+    (["тепловіз", "тепловиз", "thermal"], ["тепловізійн"]),
+    (["реєстратор", "регистратор", "nvr", "dvr", "xvr"], ["реєстратор"]),
+    (["об'єктив", "обєктив", "объектив"], ["об'єктив"]),
+    (["мікрофон", "микрофон"], ["мікрофон"]),
+    (["комплект відео", "комплект видеонаблюд"], ["комплект"]),
+    (["камера", "відеокамер", "видеокамер"], ["камер"]),
+    (["сонячн панел", "сонячна панель", "solar panel"], ["сонячн"]),
+    (["кабель для соняч", "сонячн кабель", "pv кабель"], ["кабель для соняч"]),
+    (["кріплен для соняч", "сонячн кріплен"], ["кріплення для соняч"]),
+    (["інвертор", "инвертор", "inverter"], ["інвертор"]),
+    (["mppt", "pwm"], ["контролер"]),
+    (["генератор"], ["генератор"]),
+    (["літієв", "lifepo", "li-ion"], ["літієв"]),
+    (["свинцев", "agm"], ["свинцев"]),
+    (["акумулятор", "акб", "battery"], ["акумулятор", "літієв", "свинцев"]),
+    (["дбж", "ups", "безперебійн", "стабілізатор"], ["дбж", "безперебійн", "стабілізатор"]),
+    (["зарядн станц", "зарядна станція"], ["зарядн станц"]),
+    (["повербанк", "powerbank"], ["повербанк"]),
+    (["блок живл", "адаптер живл", "power supply"], ["блок живл"]),
+    (["кабель"], ["кабель"]),
+    (["кріплен", "кронштейн"], ["кріплен", "аксесуар"]),
+    (["ноутбук", "laptop", "notebook"], ["ноутбук"]),
+    (["відеокарт", "видеокарт", "geforce", "radeon"], ["відеокарт", "видеокарт"]),
+    (["монітор", "монитор", "monitor"], ["монітор", "монитор"]),
+    (["процесор", "processor", "cpu"], ["процесор"]),
+    (["ssd", "nvme"], ["ssd", "накопичувач", "твердотел"]),
+    (["hdd", "жорстк диск"], ["hdd", "жорстк", "накопичувач"]),
+    (["оперативн", "озу", "ddr4", "ddr5", "sodimm"], ["пам'ят", "оперативн"]),
+    (["принтер", "мфу", "сканер"], ["принтер", "мфу", "сканер"]),
+    (["роутер", "router", "маршрутизатор", "комутатор"], ["роутер", "маршрутизатор", "комутатор", "мереж"]),
+    (["планшет", "tablet"], ["планшет"]),
+    (["смартфон", "телефон"], ["смартфон", "телефон"]),
+]
+
+ACCESSORY_CATEGORY_HINTS = (
+    "аксесуар", "кабель", "кріплен", "кронштейн", "блок живл", "адаптер",
+    "об'єктив", "мікрофон", "пульт",
+)
+
+# Якщо запит про основний товар — відсікаємо такі слова в НАЗВІ
+NEGATIVE_NAME_HINTS = {
+    "відеокарт": ["тримач", "брекет", "кронштейн", "вентилятор", "кулер", "водоблок",
+                  "backplate", "бекплейт", "до відеокарт", "для відеокарт", "радіатор"],
+    "ноутбук": ["сумк", "рюкзак", "чохол", "модуль пам", "sodimm", "зарядн", "акумулятор до",
+                "батарея до", "матриц", "клавіатура для", "підставк", "охолод"],
+    "камер": ["кронштейн", "кріплен", "кабель", "блок живл", "адаптер", "роз'єм", "перехідник",
+              "для камер", "кріплення для"],
+    "монітор": ["кронштейн", "кріплен", "підставк", "кабель", "hdmi кабель"],
+}
+
+
+class PartnerSyncEngine:
+    def _connect(self):
+        conn = sqlite3.connect(DB_PATH)
+        conn.create_function("PYLOWER", 1, lambda s: (s or "").lower())
+        return conn
+
+    def __init__(self):
+        self._init_db()
+        self.ai_key = os.getenv("AI_API_KEY")
+        if not self.ai_key:
+            logger.warning("AI_API_KEY не задано — ШІ-пошук недоступний")
+        self.megatech_key = (os.getenv("MEGATECH_API_KEY") or "").strip()
+        if not self.megatech_key:
+            logger.info("MEGATECH_API_KEY не задано — синк Мегатек пропущено")
+
+    def _init_db(self):
+        conn = self._connect()
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sku TEXT,
+                name TEXT,
+                site_name TEXT,
+                price REAL,
+                in_stock TEXT,
+                url TEXT,
+                characteristics TEXT,
+                category TEXT
+            )
+        """)
+        cols = [r[1] for r in cursor.execute("PRAGMA table_info(products)").fetchall()]
+        if "category" not in cols:
+            cursor.execute("ALTER TABLE products ADD COLUMN category TEXT DEFAULT ''")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_sku ON products(sku)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_name ON products(name)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_category ON products(category)")
+        conn.commit()
+        conn.close()
+
+    async def sync_all_sites(self):
+        import asyncio
+        await asyncio.to_thread(self._load_all_prices)
+
+    def _load_all_prices(self):
+        xlsx_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx")))
+        xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
+        has_megatech = bool(self.megatech_key)
+        if not xlsx_files and not xml_files and not has_megatech:
+            raise RuntimeError(
+                f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
+                f"або додайте MEGATECH_API_KEY у .env"
+            )
+        conn = self._connect()
+        conn.execute("DELETE FROM products")
+        conn.commit()
+        conn.close()
+        total = 0
+        for filepath in xlsx_files:
+            total += self._load_brain_xlsx(filepath)
+        for filepath in xml_files:
+            total += self._load_xml(filepath)
+        if has_megatech:
+            total += self._load_megatech_api()
+        print(f"Синхронізація завершена! Усього товарів у базі: {total}")
+
+    def _load_megatech_api(self):
+        """Завантаження каталогу Мегатек (Odoo API)."""
+        print("Завантажую Мегатек (API)...")
+        try:
+            resp = httpx.post(
+                MEGATECH_URL,
+                headers={"Content-Type": "application/json"},
+                json={"api_key": self.megatech_key},
+                timeout=180,
+            )
+        except Exception as e:
+            logger.error("Мегатек мережева помилка: %s", e)
+            print(f"Мегатек: помилка мережі — {e}")
+            return 0
+
+        if resp.status_code != 200:
+            print(f"Мегатек: HTTP {resp.status_code} — {resp.text[:300]}")
+            return 0
+
+        try:
+            data = resp.json()
+        except Exception:
+            print("Мегатек: відповідь не JSON")
+            return 0
+
+        result = data.get("result") if isinstance(data, dict) else None
+        if isinstance(result, str):
+            print(f"Мегатек: {result}")
+            return 0
+        if not isinstance(result, list):
+            print(f"Мегатек: неочікувана відповідь: {type(result)}")
+            return 0
+
+        avail_map = {
+            "available": "В наявності",
+            "In the way": "В дорозі",
+            "not available": "Немає в наявності",
+            "10+": "10+",
+            "50+": "50+",
+        }
+
+        batch = []
+        for row in result:
+            if not isinstance(row, dict):
+                continue
+            prod = row.get("product") or {}
+            if not isinstance(prod, dict):
+                prod = {}
+            article = str(prod.get("article") or "").strip()
+            name = (prod.get("name") or row.get("name") or "").strip()
+            if name.startswith("Товар:"):
+                name = name[6:].strip()
+            if not name:
+                continue
+            try:
+                price = float(row.get("price") or 0)
+            except (TypeError, ValueError):
+                price = 0.0
+            stock_raw = str(prod.get("total_available") or "")
+            stock = avail_map.get(stock_raw, stock_raw or "—")
+            # кількість на складі Київ, якщо є
+            wh = prod.get("warehouse") or {}
+            if isinstance(wh, dict) and wh.get("kyiv_available_qty") is not None:
+                try:
+                    qty = float(wh["kyiv_available_qty"])
+                    if qty > 0 and stock == "В наявності":
+                        stock = f"В наявності ({int(qty)} шт)"
+                except (TypeError, ValueError):
+                    pass
+            category = (prod.get("category") or "").strip()
+            brand = (prod.get("brand") or "").strip()
+            specs = (prod.get("technical_specs") or "").strip()
+            desc = (prod.get("description") or "").strip()
+            chars_parts = []
+            if brand:
+                chars_parts.append(f"Бренд: {brand}")
+            if desc:
+                chars_parts.append(desc[:300])
+            if specs:
+                chars_parts.append(specs[:500])
+            chars = " | ".join(chars_parts)
+            # URL: перше зображення або порожньо (прямого лінка на товар у API немає)
+            url = ""
+            images = prod.get("image") or []
+            if isinstance(images, list) and images:
+                url = str(images[0])
+            elif isinstance(images, str):
+                url = images
+            batch.append((
+                article, name, "Мегатек", price, stock, url, chars, category
+            ))
+
+        if not batch:
+            print("Мегатек: 0 товарів")
+            return 0
+
+        conn = self._connect()
+        conn.executemany(
+            "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+            batch,
+        )
+        conn.commit()
+        conn.close()
+        print(f"Мегатек: завантажено {len(batch)} товарів")
+        return len(batch)
+
+    def _load_brain_xlsx(self, filepath):
+        filename = os.path.basename(filepath)
+        print(f"Завантажую {filename} (Brain, Excel)...")
+        conn = self._connect()
+        wb = openpyxl.load_workbook(filepath, read_only=True)
+        ws = wb.active
+        try:
+            ws.reset_dimensions = True
+        except Exception:
+            pass
+
+        # Реальні колонки Brain прайсу
+        COL = {
+            "article": 3, "vendor": 4, "name": 6, "price_usd": 8,
+            "category": 10, "url": 19, "class_name": 23,
+            "available": 24, "retail": 26,
+        }
+        total = skipped = 0
+        batch = []
+        for i, row in enumerate(ws.iter_rows(values_only=True)):
+            if i == 0:
+                continue
+            row = list(row)
+            if len(row) < 27:
+                row += [None] * (27 - len(row))
+            try:
+                name = str(row[COL["name"]] or "").strip()
+                if not name:
+                    continue
+                article = str(row[COL["article"]] or "").strip()
+                retail = row[COL["retail"]]
+                price_usd = row[COL["price_usd"]]
+                try:
+                    price = float(retail) if retail else 0.0
+                except (ValueError, TypeError):
+                    price = 0.0
+                url = str(row[COL["url"]] or "").strip()
+                available = str(row[COL["available"]] or "0").strip()
+                stock = "В наявності" if available not in ("0", "", "none", "None") else "Під замовлення"
+                cat = str(row[COL["category"]] or "").strip()
+                class_name = str(row[COL["class_name"]] or "").strip()
+                category = class_name or cat
+                chars = f"USD: {price_usd}" if price_usd else ""
+                batch.append((article, name, "Brain", price, stock, url, chars, category))
+            except Exception as e:
+                skipped += 1
+                if skipped <= 5:
+                    logger.warning(f"Пропущено рядок {i+1}: {e}")
+            if len(batch) >= 5000:
+                conn.executemany(
+                    "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                    batch,
+                )
+                conn.commit()
+                total += len(batch)
+                print(f"  ...завантажено {total}")
+                batch = []
+        if batch:
+            conn.executemany(
+                "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                batch,
+            )
+            conn.commit()
+            total += len(batch)
+        wb.close()
+        conn.close()
+        if skipped:
+            print(f"  (пропущено: {skipped})")
+        print(f"{filename}: {total} товарів.")
+        return total
+
+    XML_PRODUCT_TAGS = ("product", "item", "offer", "goods")
+    XML_FIELD_ALIASES = {
+        "code": ["code", "sku", "articul", "article", "vendorcode", "id"],
+        "name": ["name", "title", "productname"],
+        "price": ["price_uah", "priceuah", "price", "cost", "rrc"],
+        "url": ["url", "link"],
+        "stock": ["stock", "available", "availability", "instock"],
+        "brand": ["brand", "vendor", "manufacturer"],
+        "warranty": ["warranty", "guarantee"],
+        "category_id": ["category_id", "categoryid", "cat_id"],
+        "title": ["title"],
+    }
+
+    def _find_field(self, elem, field):
+        aliases = self.XML_FIELD_ALIASES.get(field, [field])
+        # Збираємо всі збіги і беремо за пріоритетом aliases
+        found = {}
+        for child in elem:
+            tag = child.tag.lower().split("}")[-1]
+            if tag in aliases and tag not in found:
+                found[tag] = (child.text or "").strip()
+        for a in aliases:
+            if a in found and found[a]:
+                return found[a]
+        return ""
+
+    def _load_xml(self, filepath):
+        filename = os.path.basename(filepath)
+        print(f"Завантажую {filename} (XML)...")
+        tree = ET.parse(filepath)
+        root = tree.getroot()
+        usd_rate = root.findtext("usd", default="")
+
+        cat_map = {}
+        for cat_elem in root.iter():
+            tag = cat_elem.tag.lower().split("}")[-1]
+            if tag == "category":
+                cid = (cat_elem.findtext("id") or "").strip()
+                title = (cat_elem.findtext("title") or "").strip()
+                if cid and title:
+                    cat_map[cid] = title
+
+        product_elems = [
+            e for e in root.iter()
+            if e.tag.lower().split("}")[-1] in self.XML_PRODUCT_TAGS
+        ]
+        if not product_elems:
+            print(f"  !!! Немає товарів у {filename}")
+            return 0
+
+        low = filename.lower()
+        if "video" in low or "nagliad" in low:
+            site = "Viatec Video"
+        elif "energo" in low:
+            site = "Viatec Energy"
+        else:
+            site = "Viatec"
+
+        conn = self._connect()
+        total = 0
+        batch = []
+        for p in product_elems:
+            try:
+                code = self._find_field(p, "code")
+                name = self._find_field(p, "name") or self._find_field(p, "title")
+                if not name:
+                    continue
+                price_raw = self._find_field(p, "price")
+                try:
+                    price = float(price_raw.replace(",", ".")) if price_raw else 0.0
+                except (ValueError, AttributeError):
+                    price = 0.0
+                url = self._find_field(p, "url")
+                stock_raw = self._find_field(p, "stock").lower()
+                if stock_raw in ("yes", "true", "1", "+"):
+                    stock = "В наявності"
+                elif stock_raw == "few":
+                    stock = "Закінчується"
+                else:
+                    stock = "Під замовлення"
+                brand = self._find_field(p, "brand")
+                warranty = self._find_field(p, "warranty")
+                cat_id = self._find_field(p, "category_id")
+                category = cat_map.get(cat_id, "")
+                chars_parts = []
+                if brand:
+                    chars_parts.append(f"Бренд: {brand}")
+                if warranty:
+                    chars_parts.append(f"Гарантія: {warranty} міс")
+                if usd_rate:
+                    chars_parts.append(f"Курс USD: {usd_rate}")
+                batch.append((code, name, site, price, stock, url, "; ".join(chars_parts), category))
+            except Exception as e:
+                logger.warning(f"Пропущено: {e}")
+            if len(batch) >= 1000:
+                conn.executemany(
+                    "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                    batch,
+                )
+                conn.commit()
+                total += len(batch)
+                batch = []
+        if batch:
+            conn.executemany(
+                "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                batch,
+            )
+            conn.commit()
+            total += len(batch)
+        conn.close()
+        print(f"{filename}: {total} товарів, категорій: {len(cat_map)}")
+        return total
+
+    def _stem(self, word):
+        w = word.lower().strip()
+        for suf in ("ями", "ами", "ів", "ей", "ою", "ею", "ию", "ію",
+                    "ки", "ку", "ці", "ка", "ий", "ій", "и", "і", "а", "у",
+                    "е", "ю", "я", "о", "ь"):
+            if w.endswith(suf) and len(w) - len(suf) >= 3:
+                return w[:-len(suf)]
+        return w
+
+    def _parse_budget(self, query):
+        q = query.lower().replace(",", ".")
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(тис\.?|тисяч[іи]?|k|к)\b", q)
+        if m:
+            return float(m.group(1)) * 1000
+        m = re.search(r"(?:до|бюджет|ціна|за)\s*(\d{4,6})\b", q)
+        if m:
+            return float(m.group(1))
+        m = re.search(r"\b(\d{5,6})\b", q)
+        if m:
+            return float(m.group(1))
+        return 0
+
+    def _strip_budget_words(self, query):
+        q = re.sub(
+            r"\d+(?:[.,]\d+)?\s*(тис\.?|тисяч[іи]?|k|к)\s*(грн|гривень|uah)?",
+            " ", query, flags=re.I,
+        )
+        q = re.sub(
+            r"\b(до|за|бюджет|ціна|не\s+дорожче|грн|гривень|гривні|uah|\d{4,6})\b",
+            " ", q, flags=re.I,
+        )
+        return " ".join(q.split())
+
+    def _detect_category_filters(self, query):
+        q = query.lower()
+        for keywords, cat_frags in CATEGORY_RULES:
+            for kw in keywords:
+                if kw in q:
+                    return cat_frags
+        return []
+
+    def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False):
+        query = query.strip()
+        if not query:
+            return []
+
+        budget = self._parse_budget(query)
+        if budget and price_max <= 0:
+            price_max = int(budget * 1.15)
+        if budget and price_min <= 0:
+            price_min = int(budget * 0.4)
+
+        clean = self._strip_budget_words(query) or query
+        words = [w for w in clean.split() if len(w) >= 2] or [clean]
+
+        conn = self._connect()
+        cursor = conn.cursor()
+
+        cursor.execute(
+            "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+            "FROM products WHERE PYLOWER(sku)=PYLOWER(?) LIMIT ?",
+            (query, limit),
+        )
+        rows = cursor.fetchall()
+        if rows:
+            conn.close()
+            return [r[:7] for r in rows]
+
+        stems = [s for s in (self._stem(w) for w in words) if len(s) >= 2]
+        if not stems:
+            conn.close()
+            return []
+
+        cat_frags = self._detect_category_filters(query)
+
+        if soft:
+            where = "(" + " OR ".join(["PYLOWER(name) LIKE PYLOWER(?)"] * len(stems)) + ")"
+            params = [f"%{s}%" for s in stems]
+        else:
+            where = " AND ".join(["PYLOWER(name) LIKE PYLOWER(?)"] * len(stems))
+            params = [f"%{s}%" for s in stems]
+
+        if cat_frags:
+            cat_where = " OR ".join(["PYLOWER(IFNULL(category,'')) LIKE PYLOWER(?)"] * len(cat_frags))
+            where += f" AND ({cat_where})"
+            params.extend([f"%{c}%" for c in cat_frags])
+
+        if price_min > 0:
+            where += " AND price >= ?"
+            params.append(price_min)
+        if price_max > 0:
+            where += " AND price <= ?"
+            params.append(price_max)
+
+        cursor.execute(
+            f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+            f"FROM products WHERE {where} LIMIT ?",
+            (*params, max(limit * 15, 150)),
+        )
+        raw = cursor.fetchall()
+
+        # Fallback без категорії — але з вимогою, що назва ПОЧИНАЄТЬСЯ з типу
+        if not raw and cat_frags:
+            where2 = " AND ".join(["PYLOWER(name) LIKE PYLOWER(?)"] * len(stems))
+            params2 = [f"%{s}%" for s in stems]
+            # Назва має починатися з першого stem (Відеокарта..., Ноутбук...)
+            where2 += " AND PYLOWER(name) LIKE PYLOWER(?)"
+            params2.append(stems[0] + "%")
+            if price_min > 0:
+                where2 += " AND price >= ?"
+                params2.append(price_min)
+            if price_max > 0:
+                where2 += " AND price <= ?"
+                params2.append(price_max)
+            cursor.execute(
+                f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                f"FROM products WHERE {where2} LIMIT ?",
+                (*params2, max(limit * 15, 150)),
+            )
+            raw = cursor.fetchall()
+
+        conn.close()
+
+        # Негативні слова для цього типу запиту
+        neg_words = []
+        q_low = query.lower()
+        for key, words_neg in NEGATIVE_NAME_HINTS.items():
+            if key in q_low or any(key in s for s in stems):
+                neg_words.extend(words_neg)
+
+        scored = []
+        site_filter = (site or "").strip().lower()
+        for r in raw:
+            sku, name, site_name, price, stock, url, chars, category = r
+            name_low = (name or "").lower()
+            cat_low = (category or "").lower()
+            stock_s = stock or ""
+
+            if site_filter and site_filter not in (site_name or "").lower():
+                continue
+            if in_stock_only:
+                sl = stock_s.lower()
+                if not ("наявност" in sl or "закінч" in sl or "10+" in sl or "50+" in sl):
+                    if not (sl.startswith("в наявності") or "available" in sl):
+                        continue
+
+            # Жорстко відсікаємо аксесуари по назві
+            if neg_words and any(n in name_low for n in neg_words):
+                continue
+
+            score = sum(12 for s in stems if s in name_low)
+            if cat_frags and any(c in cat_low for c in cat_frags):
+                score += 25
+            if cat_frags and not any(h in " ".join(cat_frags) for h in ACCESSORY_CATEGORY_HINTS):
+                if any(h in cat_low for h in ACCESSORY_CATEGORY_HINTS):
+                    score -= 20
+            if stems and name_low.startswith(stems[0][:4]):
+                score += 15
+            if "наявност" in stock_s.lower():
+                score += 6
+            elif "закінч" in stock_s.lower():
+                score += 2
+            if not price or price <= 0:
+                score -= 50
+            if any(k in q_low for k in ("відеокарт", "видеокарт")) and price and price < 1500:
+                continue
+            if "ноутбук" in q_low and price and price < 5000:
+                continue
+            scored.append((score, r))
+
+        scored.sort(key=lambda x: (-x[0], x[1][3] or 0))
+        return [r[:7] for _, r in scored[:limit]]
+
+
+    def list_sites(self):
+        conn = self._connect()
+        rows = conn.execute(
+            "SELECT site_name, COUNT(*) FROM products "
+            "WHERE site_name IS NOT NULL AND site_name!='' "
+            "GROUP BY site_name ORDER BY 2 DESC"
+        ).fetchall()
+        conn.close()
+        return [(r[0], r[1]) for r in rows]
+
+    def get_product(self, sku: str = "", name: str = "", site: str = ""):
+        """Повна картка товару за артикулом або назвою."""
+        conn = self._connect()
+        row = None
+        if sku:
+            row = conn.execute(
+                "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category "
+                "FROM products WHERE PYLOWER(sku)=PYLOWER(?) LIMIT 1",
+                (sku,),
+            ).fetchone()
+        if not row and name:
+            params = [name]
+            sql = "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category FROM products WHERE name=?"
+            if site:
+                sql += " AND site_name=?"
+                params.append(site)
+            sql += " LIMIT 1"
+            row = conn.execute(sql, params).fetchone()
+        conn.close()
+        if not row:
+            return None
+        return {
+            "id": row[0],
+            "sku": row[1] or "",
+            "name": row[2] or "",
+            "site": row[3] or "",
+            "price": float(row[4] or 0),
+            "stock": row[5] or "",
+            "url": row[6] or "",
+            "chars": row[7] or "",
+            "category": row[8] or "",
+        }
+
+
+    def list_nomenclature(self, q: str = "", site: str = None, limit: int = 50, offset: int = 0):
+        """Пагінований перегляд номенклатури (каталог з БД)."""
+        conn = self._connect()
+        where = ["1=1"]
+        params = []
+        if q:
+            where.append("(PYLOWER(name) LIKE PYLOWER(?) OR PYLOWER(IFNULL(sku,'')) LIKE PYLOWER(?))")
+            params.extend([f"%{q}%", f"%{q}%"])
+        if site:
+            where.append("PYLOWER(site_name) LIKE PYLOWER(?)")
+            params.append(f"%{site}%")
+        wsql = " AND ".join(where)
+        total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {wsql}", params).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+            f"FROM products WHERE {wsql} ORDER BY name LIMIT ? OFFSET ?",
+            (*params, limit, offset),
+        ).fetchall()
+        conn.close()
+        items = []
+        for r in rows:
+            items.append({
+                "sku": r[0] or "",
+                "name": r[1] or "",
+                "site": r[2] or "",
+                "price": float(r[3] or 0),
+                "stock": r[4] or "",
+                "url": r[5] or "",
+                "chars": r[6] or "",
+                "category": r[7] or "",
+            })
+        pages = max(1, (total + limit - 1) // limit) if total else 0
+        return {
+            "ok": True,
+            "count": total,
+            "page": (offset // limit) + 1 if limit else 1,
+            "page_size": limit,
+            "total_pages": pages,
+            "results": items,
+        }
+
+    def count_products(self):
+        conn = self._connect()
+        n = conn.execute("SELECT COUNT(*) FROM products").fetchone()[0]
+        conn.close()
+        return n
+
+    def list_categories(self, limit=40):
+        conn = self._connect()
+        rows = conn.execute(
+            "SELECT category, COUNT(*) FROM products WHERE category!='' "
+            "GROUP BY category ORDER BY 2 DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        conn.close()
+        return rows
+
+    def find_by_style(self, query, limit=8):
+        budget = self._parse_budget(query)
+        price_max = int(budget * 1.15) if budget else 0
+        price_min = int(budget * 0.4) if budget else 0
+        clean = self._strip_budget_words(query) or query
+        if not (1 <= len(clean.split()) <= 6):
+            return []
+        return self.search_product(clean, limit=limit, price_min=price_min, price_max=price_max)
+
+    def _ask_ai(self, prompt, max_tokens=1024):
+        if not self.ai_key:
+            return None
+        try:
+            resp = httpx.post(
+                AI_URL,
+                headers={"Authorization": f"Bearer {self.ai_key}"},
+                json={
+                    "model": AI_MODEL,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                "Ти помічник менеджера з продажів електроніки, "
+                                "відеонагляду та енергетики в Україні. "
+                                "Відповідай українською коротко. Не вигадуй товари."
+                            ),
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    "max_tokens": max_tokens,
+                    "temperature": 0.2,
+                },
+                timeout=45,
+            )
+            data = resp.json()
+            if "choices" in data:
+                return data["choices"][0]["message"]["content"]
+            logger.error(f"AI error: {data}")
+        except Exception as e:
+            import traceback
+            logger.error(f"AI error: {type(e).__name__}: {e}")
+            traceback.print_exc()
+        return None
+
+    def test_ai(self):
+        if not self.ai_key:
+            return "❌ AI_API_KEY не налаштовано в .env"
+        result = self._ask_ai("Напиши одне слово: OK")
+        if result:
+            return f"✅ ШІ працює! Модель: {AI_MODEL}\nВідповідь: {result}"
+        return "❌ Помилка — дивись traceback у консолі"
+
+
+    def _ask_vision(self, prompt: str, image_b64: str, mime: str = "image/jpeg", max_tokens: int = 400):
+        """Розпізнати товар на фото через vision-модель Groq."""
+        if not self.ai_key:
+            return None
+        data_url = f"data:{mime};base64,{image_b64}"
+        models = [AI_VISION_MODEL, "meta-llama/llama-4-scout-17b-16e-instruct", "qwen/qwen3.8-27b"]
+        last_err = None
+        for model in models:
+            try:
+                resp = httpx.post(
+                    AI_URL,
+                    headers={"Authorization": f"Bearer {self.ai_key}"},
+                    json={
+                        "model": model,
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": prompt},
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {"url": data_url},
+                                    },
+                                ],
+                            }
+                        ],
+                        "max_tokens": max_tokens,
+                        "temperature": 0.1,
+                    },
+                    timeout=90,
+                )
+                data = resp.json()
+                if "choices" in data:
+                    return data["choices"][0]["message"]["content"]
+                last_err = data
+                logger.error(f"Vision model {model}: {data}")
+            except Exception as e:
+                last_err = e
+                logger.error(f"Vision {model}: {type(e).__name__}: {e}")
+        if last_err:
+            logger.error(f"Vision failed: {last_err}")
+        return None
+
+
+    def identify_from_photo(self, image_b64: str, mime: str = "image/jpeg"):
+        """
+        Повертає dict: description, search_query, raw.
+        search_query — короткі ключові слова для SQL-пошуку.
+        """
+        prompt = (
+            "Look at the product photo. Reply in UKRAINIAN only. "
+            "NO thinking, NO analysis, NO markdown, NO <think> tags. "
+            "ONLY these 5 lines exactly:\n"
+            "ТИП: ...\n"
+            "БРЕНД: ...\n"
+            "МОДЕЛЬ: ...\n"
+            "КЛЮЧОВІ: word1 word2 word3\n"
+            "ОПИС: one short sentence\n"
+            "Rules: TИП = product type (камера, реєстратор, відеокарта, ноутбук, інвертор, блок живлення...). "
+            "БРЕНД = brand if visible (Hikvision, Dahua, ASUS...). "
+            "МОДЕЛЬ = model/SKU only if clearly readable, else -\n"
+            "КЛЮЧОВІ = 3-6 search words including brand and type. "
+            "Do not invent model numbers."
+        )
+        raw = self._ask_vision(prompt, image_b64, mime=mime)
+        if not raw:
+            return None
+
+        # Прибрати thinking / службові блоки
+        cleaned = raw
+        cleaned = re.sub(r"<think>[\s\S]*?</think>", " ", cleaned, flags=re.I)
+        cleaned = re.sub(r"<think>[\s\S]*", " ", cleaned, flags=re.I)
+        cleaned = re.sub(r"</?think>", " ", cleaned, flags=re.I)
+        # інколи модель пише аналіз перед полями — беремо від першого ТИП:
+        m_tip = re.search(r"ТИП\s*:", cleaned, re.I)
+        if m_tip:
+            cleaned = cleaned[m_tip.start():]
+
+        def grab(label):
+            m = re.search(rf"{label}\s*:\s*(.+)", cleaned, re.I)
+            if not m:
+                return ""
+            val = m.group(1).strip()
+            # обрізати якщо в тому ж рядку почалось наступне поле
+            val = re.split(r"\b(?:ТИП|БРЕНД|МОДЕЛЬ|КЛЮЧОВІ|ОПИС)\s*:", val, maxsplit=1)[0]
+            return val.strip(" \t-–—|")
+
+        typ = grab("ТИП")
+        brand = grab("БРЕНД")
+        model = grab("МОДЕЛЬ")
+        keys = grab("КЛЮЧОВІ")
+        desc = grab("ОПИС")
+
+        def useful(p):
+            if not p:
+                return False
+            pl = p.lower().strip()
+            return pl not in ("-", "—", "–", "немає", "не видно", "n/a", "none", "unknown", "?")
+
+        parts = []
+        for p in (brand, typ, model, keys):
+            if useful(p):
+                parts.append(p)
+        search_query = " ".join(parts) if parts else ""
+
+        # Нормалізація: прибрати сміття, дублі
+        stop = {"the", "and", "для", "або", "це", "на", "з", "і"}
+        seen = set()
+        words = []
+        for w in re.findall(r"[A-Za-zА-Яа-яЁёІіЇїЄєҐґ0-9\-/.]+", search_query):
+            wl = w.lower()
+            if len(w) < 2 or wl in stop or wl in seen:
+                continue
+            seen.add(wl)
+            words.append(w)
+        search_query = " ".join(words[:8])
+
+        # Якщо поля порожні — витягнути хоч бренд з сирого тексту
+        if not search_query:
+            for brand_guess in ("Hikvision", "Dahua", "HiWatch", "Uniview", "Axis", "Bosch",
+                                "ASUS", "MSI", "Gigabyte", "Samsung", "Xiaomi", "Ezviz"):
+                if brand_guess.lower() in raw.lower():
+                    search_query = brand_guess
+                    brand = brand or brand_guess
+                    break
+
+        return {
+            "raw": cleaned.strip() or raw.strip(),
+            "type": typ,
+            "brand": brand,
+            "model": model,
+            "description": desc or "",
+            "search_query": search_query,
+        }
+
+    def search_by_photo(self, image_b64: str, mime: str = "image/jpeg", limit: int = 15):
+        """Розпізнати фото → пошук у каталозі (кілька спроб запиту)."""
+        info = self.identify_from_photo(image_b64, mime=mime)
+        if not info:
+            return {"info": None, "results": [], "error": "ШІ не зміг розпізнати фото"}
+
+        candidates = []
+        for key in ("search_query", "model", "brand", "type"):
+            v = (info.get(key) or "").strip()
+            if v and v not in candidates and v not in ("-", "—"):
+                candidates.append(v)
+        # комбінації brand+type
+        if info.get("brand") and info.get("type"):
+            combo = f"{info['brand']} {info['type']}"
+            if combo not in candidates:
+                candidates.insert(0, combo)
+
+        rows = []
+        used_q = ""
+        for q in candidates:
+            rows = self.search_product(q, limit=limit)
+            if rows:
+                used_q = q
+                break
+            rows = self.search_product(q, limit=limit, soft=True)
+            if rows:
+                used_q = q
+                break
+
+        # Останній шанс: одне сильне слово (бренд)
+        if not rows and info.get("brand"):
+            b = info["brand"].split()[0]
+            rows = self.search_product(b, limit=limit, soft=True)
+            used_q = b
+
+        if used_q:
+            info["search_query"] = used_q
+
+        if not rows:
+            return {
+                "info": info,
+                "results": [],
+                "error": None,  # розпізнавання ок, просто немає в прайсі
+            }
+        return {"info": info, "results": rows, "error": None}
+
+    def find_ai_analogs(self, query):
+        if not self.ai_key:
+            return "ШІ тимчасово недоступний."
+        budget = self._parse_budget(query)
+        price_min = int(budget * 0.5) if budget else 0
+        price_max = int(budget * 1.2) if budget else 0
+        clean = self._strip_budget_words(query) or query
+        words = [w for w in clean.split() if len(w) >= 3][:3]
+        candidates = []
+        for w in words:
+            candidates.extend(
+                self.search_product(w, limit=20, price_min=price_min, price_max=price_max, soft=True)
+            )
+        seen, unique = set(), []
+        for p in candidates:
+            key = (p[2], p[0])
+            if key not in seen:
+                seen.add(key)
+                unique.append(p)
+        if not unique:
+            return "У каталозі нічого схожого не знайшлося."
+        catalog = "\n".join(
+            f"SKU: {p[0]} | {p[1]} | {p[3]:.0f} грн | {p[4]} | {p[2]}"
+            for p in unique[:35]
+        )
+        hint = f"Бюджет ≈ {budget:.0f} грн. " if budget else ""
+        prompt = (
+            f"Користувач шукає: «{query}». {hint}"
+            f"Запропонуй до 3 альтернатив: назва, ціна, продавець, чому.\n\nКаталог:\n{catalog}"
+        )
+        return self._ask_ai(prompt) or "ШІ не зміг підібрати аналоги."
+
+    def find_by_specs(self, query):
+        if not self.ai_key:
+            return None
+        budget = self._parse_budget(query)
+        price_min = int(budget * 0.5) if budget else 0
+        price_max = int(budget * 1.2) if budget else 0
+        clean = self._strip_budget_words(query) or query
+
+        direct = self.search_product(clean, limit=15, price_min=price_min, price_max=price_max)
+        if direct and len(direct) >= 3:
+            catalog = "\n".join(
+                f"SKU: {p[0]} | {p[1]} | {p[3]:.0f} грн | {p[4]} | {p[2]}"
+                for p in direct[:40]
+            )
+            bl = f"Бюджет ≈ {budget:.0f} грн.\n" if budget else ""
+            return self._ask_ai(
+                f"Користувач хоче: «{query}».\n{bl}"
+                f"Обери до 5 найкращих: назва, ціна, наявність, продавець, чому.\n"
+                f"Тільки з каталогу.\n\nКаталог:\n{catalog}"
+            )
+
+        keywords = self._ask_ai(
+            f"Користувач хоче: «{clean}».\n"
+            "2–5 ключових слів для пошуку (тип українською, бренд латиницею). Тільки слова.",
+            max_tokens=64,
+        )
+        if not keywords:
+            return None
+        keywords = keywords.strip().replace("\n", " ").strip("«»\"'.,;:")
+        print(f"ШІ ключові слова: {keywords} | бюджет: {budget or '—'}")
+        rows = self.search_product(keywords, limit=40, price_min=price_min, price_max=price_max)
+        if not rows:
+            rows = self.search_product(
+                keywords, limit=40, price_min=price_min, price_max=price_max, soft=True
+            )
+        if not rows:
+            return None
+        catalog = "\n".join(
+            f"SKU: {p[0]} | {p[1]} | {p[3]:.0f} грн | {p[4]} | {p[2]}"
+            for p in rows[:40]
+        )
+        bl = f"Бюджет ≈ {budget:.0f} грн.\n" if budget else ""
+        return self._ask_ai(
+            f"Користувач хоче: «{query}».\n{bl}"
+            f"Обери до 5 найкращих: назва, ціна, наявність, продавець, чому.\n"
+            f"Тільки з каталогу.\n\nКаталог:\n{catalog}"
+        )

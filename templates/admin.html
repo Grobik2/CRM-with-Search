@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Адмін — оновлення бази</title>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --card: #1a2332;
+      --border: #2d3a4f;
+      --text: #e7ecf3;
+      --muted: #8b9bb4;
+      --accent: #3b82f6;
+      --ok: #22c55e;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+    header {
+      padding: 1rem 1.25rem;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #121a24;
+    }
+    header h1 { margin: 0; font-size: 1.15rem; }
+    header a { color: var(--accent); text-decoration: none; }
+    main { max-width: 720px; margin: 0 auto; padding: 1.25rem; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.25rem;
+      margin-bottom: 1rem;
+    }
+    .card h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+    .muted { color: var(--muted); font-size: 0.9rem; margin-bottom: 1rem; }
+    button, .btn {
+      display: inline-block;
+      padding: 0.7rem 1.1rem;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.95rem;
+    }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    button.secondary { background: #334155; }
+    ul.files { margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--muted); }
+    #msg {
+      margin-top: 0.75rem;
+      padding: 0.65rem 0.8rem;
+      border-radius: 8px;
+      display: none;
+      font-size: 0.9rem;
+    }
+    #msg.ok { display: block; background: rgba(34, 197, 94, 0.15); color: #4ade80; }
+    #msg.err { display: block; background: rgba(239, 68, 68, 0.15); color: #f87171; }
+    input[type=file] { color: var(--muted); margin-bottom: 0.75rem; width: 100%; }
+  </style>
+</head>
+<body>
+  <header>
+    <p style="color:#8fa3c0;font-size:0.9rem">Автосинк прайсів і Мегатек: кожні <code>SYNC_INTERVAL_HOURS</code> годин (у .env). Кнопка нижче — примусово зараз.</p>
+<h1>Адмін — база товарів</h1>
+    <a href="/">← До пошуку</a>
+  </header>
+  <main>
+    <div class="card">
+      <h2>Статус</h2>
+      <p class="muted">Товарів у базі: <strong id="count">{{ product_count }}</strong></p>
+      <p class="muted">Папка прайсів: <code>{{ prices_dir }}</code></p>
+      {% if files %}
+      <p class="muted">Файли прайсів:</p>
+      <ul class="files">
+        {% for f in files %}
+        <li>{{ f }}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xml</p>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>1. Завантажити прайс</h2>
+      <p class="muted">Покладіть файл Brain (.xlsx) або Viatec (.xml) у базу файлів на сервері.</p>
+      <input type="file" id="file" accept=".xlsx,.xml" />
+      <button type="button" class="secondary" id="btn-upload">Завантажити файл</button>
+    </div>
+
+    <div class="card">
+      <h2>2. Оновити базу з папки prices/</h2>
+      <p class="muted">Перечитує всі .xlsx і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
+      <button type="button" id="btn-sync">Оновити базу зараз</button>
+      <div id="msg"></div>
+    </div>
+  </main>
+  <script>
+    const msg = document.getElementById("msg");
+    function show(text, ok) {
+      msg.textContent = text;
+      msg.className = ok ? "ok" : "err";
+    }
+    document.getElementById("btn-sync").addEventListener("click", async () => {
+      const btn = document.getElementById("btn-sync");
+      btn.disabled = true;
+      show("Оновлення… зачекайте", true);
+      try {
+        const res = await fetch("/admin/sync", { method: "POST" });
+        const data = await res.json();
+        if (data.ok) {
+          show(data.message, true);
+          document.getElementById("count").textContent = data.products;
+        } else {
+          show(data.message || "Помилка", false);
+        }
+      } catch (e) {
+        show("Помилка мережі: " + e, false);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("btn-upload").addEventListener("click", async () => {
+      const f = document.getElementById("file").files[0];
+      if (!f) {
+        show("Оберіть файл", false);
+        return;
+      }
+      const fd = new FormData();
+      fd.append("file", f);
+      const btn = document.getElementById("btn-upload");
+      btn.disabled = true;
+      try {
+        const res = await fetch("/admin/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          show(data.message + " — тепер натисніть «Оновити базу»", true);
+        } else {
+          show(data.detail || data.message || "Помилка", false);
+        }
+      } catch (e) {
+        show("Помилка: " + e, false);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

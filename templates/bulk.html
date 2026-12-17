@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ЦВіТ — Масовий пошук</title>
+  <link rel="icon" href="/static/logo.jpg" />
+  <style>
+    :root {
+      --bg: #070d18; --card: #121c2e; --border: #243352;
+      --text: #e8eef8; --muted: #8fa3c0; --accent: #3b9eff; --ok: #34d399; --warn: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+      background: radial-gradient(ellipse at top, #0f1c32 0%, var(--bg) 55%);
+      color: var(--text); min-height: 100vh;
+    }
+    header {
+      padding: 0.85rem 1.25rem; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+      background: rgba(7,13,24,0.92); position: sticky; top: 0; z-index: 20;
+    }
+    header h1 { margin: 0; font-size: 1.1rem; }
+    header a { color: var(--accent); text-decoration: none; margin-left: 1rem; font-weight: 600; font-size: 0.9rem; }
+    .meta { color: var(--muted); font-size: 0.8rem; }
+    main { max-width: 960px; margin: 0 auto; padding: 1.25rem; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 1.1rem 1.25rem; margin-bottom: 1rem;
+    }
+    textarea {
+      width: 100%; min-height: 220px; resize: vertical;
+      padding: 0.85rem 1rem; border-radius: 12px;
+      border: 1px solid var(--border); background: #0c1524;
+      color: var(--text); font-size: 0.95rem; line-height: 1.45;
+      font-family: ui-monospace, Consolas, monospace;
+    }
+    .hint { color: var(--muted); font-size: 0.85rem; margin: 0.5rem 0 0.85rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.75rem; }
+    button {
+      padding: 0.65rem 1.1rem; border: none; border-radius: 10px;
+      font-weight: 600; cursor: pointer; font-size: 0.92rem;
+    }
+    #btn-go {
+      background: linear-gradient(135deg, #3b9eff, #1d6fd4); color: #fff;
+    }
+    #btn-xls {
+      background: linear-gradient(135deg, #059669, #047857); color: #fff;
+    }
+    button:disabled { opacity: 0.5; cursor: wait; }
+    .chk { display: flex; align-items: center; gap: 0.4rem; color: var(--muted); font-size: 0.88rem; }
+    .chk input { accent-color: var(--accent); }
+    #status { margin-top: 0.75rem; color: var(--muted); font-size: 0.9rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.75rem; }
+    th, td { border: 1px solid var(--border); padding: 0.45rem 0.55rem; text-align: left; }
+    th { background: #0c1524; color: var(--muted); }
+    .ok { color: var(--ok); font-weight: 600; }
+    .no { color: #f87171; }
+    .price { color: var(--ok); font-weight: 700; white-space: nowrap; }
+    .retail { color: var(--warn); font-weight: 600; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Масовий пошук</h1>
+      <div class="meta">Каталог: <span id="db-count">{{ product_count }}</span> позицій · вставте список — отримаєте Excel</div>
+    </div>
+    <div>
+      <a href="/">Пошук</a>
+      <a href="/nomenclature">Номенклатура</a>
+      <a href="/admin">Адмін</a>
+    </div>
+  </header>
+  <main>
+    <div class="card">
+      <label for="bulk-text"><strong>Список товарів</strong> (кожен з нового рядка)</label>
+      <div class="hint">
+        Можна вставляти з КП, чату, нотаток. Приклад:<br>
+        <code>Hikvision DS-2CD2143G2-I<br>99-00018276<br>Кабель FTP cat5e 305м × 2</code><br>
+        До ~60–80 рядків за раз. Роздріб у інтернеті — опція (повільніше, лише перші ~12).
+      </div>
+      <textarea id="bulk-text" placeholder="Вставте сюди список товарів…"></textarea>
+      <div class="actions">
+        <label class="chk">
+          <input type="checkbox" id="with-retail" />
+          + роздрібні ціни з інтернету (повільно)
+        </label>
+        <button type="button" id="btn-go">Шукати в каталозі</button>
+        <button type="button" id="btn-xls">Зберегти Excel</button>
+      </div>
+      <div id="status"></div>
+    </div>
+    <div class="card" id="preview-card" style="display:none">
+      <strong>Результати</strong>
+      <div id="preview"></div>
+    </div>
+  </main>
+  <script>
+    function money(n) {
+      if (n == null || n === "" || Number(n) <= 0) return "—";
+      return new Intl.NumberFormat("uk-UA").format(Math.round(Number(n))) + " грн";
+    }
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    }
+
+    let lastPayload = null;
+
+    async function doSearch(downloadXls) {
+      const text = document.getElementById("bulk-text").value.trim();
+      const withRetail = document.getElementById("with-retail").checked;
+      const st = document.getElementById("status");
+      const btnGo = document.getElementById("btn-go");
+      const btnXls = document.getElementById("btn-xls");
+      if (!text) {
+        st.textContent = "Вставте текст зі списком товарів";
+        return;
+      }
+      const body = { text, with_retail: withRetail, max_items: 80 };
+      lastPayload = body;
+      btnGo.disabled = true;
+      btnXls.disabled = true;
+      st.textContent = withRetail
+        ? "Шукаю в каталозі + роздріб (може зайняти кілька хвилин)…"
+        : "Шукаю в каталозі постачальників…";
+      try {
+        if (downloadXls) {
+          const res = await fetch("/api/bulk-search-excel", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) {
+            let msg = "Помилка";
+            try { msg = (await res.json()).message || msg; } catch (e) {}
+            st.textContent = msg;
+            return;
+          }
+          const blob = await res.blob();
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(blob);
+          a.download = "cvit_bulk_search.xlsx";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(a.href);
+          st.textContent = "Excel завантажено";
+          return;
+        }
+
+        const res = await fetch("/api/bulk-search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          st.textContent = data.message || "Помилка";
+          document.getElementById("preview-card").style.display = "none";
+          return;
+        }
+        st.textContent = "Розпізнано: " + data.count + " · знайдено в каталозі: " + data.found;
+        let html = "<table><thead><tr><th>№</th><th>Запит</th><th>Каталог</th><th>Ціна</th><th>Наявність</th>";
+        if (withRetail) html += "<th>Роздріб</th>";
+        html += "</tr></thead><tbody>";
+        (data.rows || []).forEach((r, i) => {
+          html += "<tr><td>" + (i+1) + "</td><td>" + esc(r.name) +
+            (r.sku ? "<br><small>" + esc(r.sku) + "</small>" : "") + "</td>";
+          if (r.found) {
+            html += "<td class=ok>" + esc(r.supplier_site || "") + "<br><small>" + esc(r.supplier_name || "") + "</small>";
+            if (r.url) html += " <a href=\"" + esc(r.url) + "\" target=_blank>↗</a>";
+            html += "</td><td class=price>" + money(r.supplier_price) + "</td><td>" + esc(r.stock || "—") + "</td>";
+          } else {
+            html += "<td class=no colspan=3>не знайдено</td>";
+          }
+          if (withRetail) html += "<td class=retail>" + money(r.retail_price) + "</td>";
+          html += "</tr>";
+        });
+        html += "</tbody></table>";
+        document.getElementById("preview").innerHTML = html;
+        document.getElementById("preview-card").style.display = "block";
+      } catch (e) {
+        st.textContent = "Помилка мережі або таймаут";
+      } finally {
+        btnGo.disabled = false;
+        btnXls.disabled = false;
+      }
+    }
+
+    document.getElementById("btn-go").addEventListener("click", () => doSearch(false));
+    document.getElementById("btn-xls").addEventListener("click", () => doSearch(true));
+  </script>
+</body>
+</html>
