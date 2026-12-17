@@ -1,0 +1,472 @@
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import auth, db
+from .bot import TelegramBot
+from .config import settings
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("crm")
+
+STATIC = Path(__file__).parent / "static"
+STATUSES = ("new", "in_progress", "done")
+PRIORITIES = ("low", "normal", "high")
+
+bot: TelegramBot | None = None
+
+
+_bot_task = None
+
+
+async def crm_startup():
+    """Ініціалізація бази й запуск Telegram-бота. Викликається з головного застосунку."""
+    global bot, _bot_task
+    if _bot_task is not None or bot is not None:
+        return
+    db.init()
+    pw = auth.ensure_admin()
+    if pw:
+        log.warning("CRM: створено адміністратора: логін '%s', пароль '%s'. Змініть пароль після входу",
+                    settings.ADMIN_LOGIN, pw)
+    if settings.BOT_TOKEN:
+        bot = TelegramBot(settings.BOT_TOKEN)
+        bot.transfer_fn = do_transfer
+        _bot_task = asyncio.create_task(bot.run())
+    else:
+        log.warning("CRM: CRM_BOT_TOKEN не задано, Telegram-бот вимкнений (веб-CRM працює)")
+
+
+async def crm_shutdown():
+    global bot, _bot_task
+    if _bot_task:
+        _bot_task.cancel()
+        _bot_task = None
+    if bot:
+        await bot.close()
+        bot = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # працює лише коли CRM запущено окремо: uvicorn crm.main:app
+    await crm_startup()
+    yield
+    await crm_shutdown()
+
+
+app = FastAPI(title="CRM", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+def fire(coro):
+    """Запустити сповіщення у фоні, не блокуючи відповідь."""
+    if coro is not None:
+        asyncio.create_task(coro)
+
+
+# ---------- auth ----------
+
+class LoginIn(BaseModel):
+    login: str
+    password: str
+
+
+@app.post("/api/login")
+async def login(data: LoginIn, response: Response):
+    u = db.q1("SELECT * FROM users WHERE lower(login)=? AND active=1", (data.login.strip().lower(),))
+    if not u or not auth.check_password(data.password, u["password_hash"]):
+        raise HTTPException(401, "Невірний логін або пароль")
+    token = auth.create_session(u["id"])
+    response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax",
+                        secure=settings.COOKIE_SECURE, max_age=settings.SESSION_DAYS * 86400)
+    return auth.public_user(u)
+
+
+@app.post("/api/logout")
+async def logout(request: Request, response: Response):
+    token = request.cookies.get(auth.COOKIE)
+    if token:
+        db.ex("DELETE FROM sessions WHERE token=?", (token,))
+    response.delete_cookie(auth.COOKIE)
+    return {"ok": True}
+
+
+@app.get("/api/me")
+async def me(u=Depends(auth.current_user)):
+    return {**auth.public_user(u), "bot_enabled": bool(settings.BOT_TOKEN),
+            "bot_username": (bot.me.get("username") if bot else None)}
+
+
+class PasswordIn(BaseModel):
+    old_password: str
+    new_password: str = Field(min_length=6)
+
+
+@app.post("/api/me/password")
+async def change_my_password(data: PasswordIn, u=Depends(auth.current_user)):
+    if not auth.check_password(data.old_password, u["password_hash"]):
+        raise HTTPException(400, "Старий пароль невірний")
+    db.ex("UPDATE users SET password_hash=? WHERE id=?", (auth.hash_password(data.new_password), u["id"]))
+    return {"ok": True}
+
+
+# ---------- користувачі ----------
+
+@app.get("/api/users")
+async def list_users(u=Depends(auth.current_user)):
+    rows = db.q("""SELECT u.*,
+                   (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id=u.id AND t.status!='done') AS open_tasks,
+                   (SELECT dm_chat_id IS NOT NULL FROM tg_users g WHERE g.id=u.tg_user_id) AS bot_started
+                   FROM users u ORDER BY u.active DESC, u.name""")
+    if u["role"] != "admin":
+        # співробітнику потрібен лише список людей, щоб передати задачу
+        return [{"id": r["id"], "name": r["name"], "active": r["active"]} for r in rows if r["active"]]
+    return [{**auth.public_user(r), "open_tasks": r["open_tasks"], "bot_started": bool(r["bot_started"])}
+            for r in rows]
+
+
+class UserIn(BaseModel):
+    login: str = Field(min_length=2)
+    name: str = Field(min_length=1)
+    password: str = Field(min_length=6)
+    role: str = "member"
+    tg_username: Optional[str] = None
+    tg_user_id: Optional[int] = None
+
+
+def _norm_username(v: Optional[str]) -> Optional[str]:
+    if v is None:
+        return None
+    v = v.strip().lstrip("@").strip()
+    return v or None
+
+
+def _check_tg_unique(tg_user_id, uid=None):
+    if tg_user_id:
+        other = db.q1("SELECT id, name FROM users WHERE tg_user_id=? AND id!=?", (tg_user_id, uid or 0))
+        if other:
+            raise HTTPException(400, f"Цей Telegram уже прив'язаний до: {other['name']}")
+
+
+@app.post("/api/users")
+async def create_user(data: UserIn, admin=Depends(auth.admin_user)):
+    if data.role not in ("admin", "member"):
+        raise HTTPException(400, "Невідома роль")
+    if db.q1("SELECT id FROM users WHERE lower(login)=?", (data.login.strip().lower(),)):
+        raise HTTPException(400, "Такий логін уже є")
+    tg_username = _norm_username(data.tg_username)
+    tg_user_id = data.tg_user_id
+    if not tg_user_id and tg_username:
+        seen = db.q1("SELECT id FROM tg_users WHERE lower(username)=?", (tg_username.lower(),))
+        tg_user_id = seen["id"] if seen else None
+    _check_tg_unique(tg_user_id)
+    uid = db.ex("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
+                "VALUES(?,?,?,?,?,?,?)",
+                (data.login.strip(), data.name.strip(), auth.hash_password(data.password), data.role,
+                 tg_username, tg_user_id, db.now()))
+    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    moved = db.assign_pending_tasks(user)
+    return {**auth.public_user(user), "assigned_pending": moved}
+
+
+class UserPatch(BaseModel):
+    name: Optional[str] = None
+    role: Optional[str] = None
+    password: Optional[str] = Field(default=None, min_length=6)
+    tg_username: Optional[str] = None
+    tg_user_id: Optional[int] = None
+    active: Optional[bool] = None
+
+
+@app.patch("/api/users/{uid}")
+async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
+    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    if not user:
+        raise HTTPException(404, "Користувача не знайдено")
+    f = data.model_dump(exclude_unset=True)
+    sets, params = [], []
+    if "name" in f and f["name"]:
+        sets.append("name=?"); params.append(f["name"].strip())
+    if "role" in f:
+        if f["role"] not in ("admin", "member"):
+            raise HTTPException(400, "Невідома роль")
+        if uid == admin["id"] and f["role"] != "admin":
+            raise HTTPException(400, "Не можна зняти права адміністратора з себе")
+        sets.append("role=?"); params.append(f["role"])
+    if f.get("password"):
+        sets.append("password_hash=?"); params.append(auth.hash_password(f["password"]))
+    if "tg_username" in f:
+        sets.append("tg_username=?"); params.append(_norm_username(f["tg_username"]))
+    if "tg_user_id" in f:
+        _check_tg_unique(f["tg_user_id"], uid)
+        sets.append("tg_user_id=?"); params.append(f["tg_user_id"] or None)
+    if "active" in f:
+        if uid == admin["id"] and not f["active"]:
+            raise HTTPException(400, "Не можна вимкнути власний акаунт")
+        sets.append("active=?"); params.append(1 if f["active"] else 0)
+        if not f["active"]:
+            db.ex("DELETE FROM sessions WHERE user_id=?", (uid,))
+    if sets:
+        db.ex(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
+    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    moved = db.assign_pending_tasks(user)
+    return {**auth.public_user(user), "assigned_pending": moved}
+
+
+@app.get("/api/tg-users")
+async def list_tg_users(admin=Depends(auth.admin_user)):
+    return db.q("""SELECT g.*, u.id AS crm_user_id, u.name AS crm_user_name
+                   FROM tg_users g LEFT JOIN users u ON u.tg_user_id=g.id
+                   ORDER BY g.last_seen DESC""")
+
+
+# ---------- задачі ----------
+
+def is_admin(u: dict) -> bool:
+    return u["role"] == "admin"
+
+
+def can_access(u: dict, t: dict) -> bool:
+    """Співробітник бачить і змінює лише задачі, де він виконавець або автор."""
+    return is_admin(u) or t["assignee_id"] == u["id"] or t["author_id"] == u["id"]
+
+
+def load_task_for(u: dict, tid: int) -> dict:
+    t = db.get_task(tid)
+    if not t or not can_access(u, t):
+        raise HTTPException(404, "Задачу не знайдено")
+    return t
+
+
+@app.get("/api/tasks")
+async def list_tasks(assignee: str = "me", status: str = "", q: str = "", done_days: int = 14,
+                     u=Depends(auth.current_user)):
+    where, params = [], []
+    if not is_admin(u):
+        # співробітник: лише свої задачі (призначені йому або створені ним)
+        if assignee == "created":
+            where.append("t.author_id=?"); params.append(u["id"])
+        elif assignee == "mine_all":
+            where.append("(t.assignee_id=? OR t.author_id=?)"); params += [u["id"], u["id"]]
+        else:
+            where.append("t.assignee_id=?"); params.append(u["id"])
+    elif assignee == "me":
+        where.append("t.assignee_id=?"); params.append(u["id"])
+    elif assignee == "none":
+        where.append("t.assignee_id IS NULL")
+    elif assignee == "created":
+        where.append("t.author_id=?"); params.append(u["id"])
+    elif assignee.isdigit():
+        where.append("t.assignee_id=?"); params.append(int(assignee))
+    if status in STATUSES:
+        where.append("t.status=?"); params.append(status)
+    if q.strip():
+        like = f"%{q.strip()}%"
+        where.append("(t.title LIKE ? OR t.description LIKE ? OR CAST(t.id AS TEXT)=?)")
+        params += [like, like, q.strip().lstrip("#")]
+    # виконані показуємо лише за останні N днів, щоб дошка не розросталась
+    where.append("(t.status!='done' OR t.done_at >= datetime('now','localtime', ?))")
+    params.append(f"-{max(done_days, 1)} days")
+    sql = db.TASK_SELECT + (" WHERE " + " AND ".join(where) if where else "")
+    sql += """ ORDER BY CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
+               COALESCE(t.due_date,'9999-12-31'), t.id DESC"""
+    return db.q(sql, params)
+
+
+@app.get("/api/tasks/counts")
+async def task_counts(u=Depends(auth.current_user)):
+    r = db.q1("""SELECT
+        SUM(CASE WHEN assignee_id=? AND status!='done' THEN 1 ELSE 0 END) AS mine,
+        SUM(CASE WHEN assignee_id IS NULL AND status!='done' THEN 1 ELSE 0 END) AS unassigned,
+        SUM(CASE WHEN assignee_id=? AND status!='done' AND due_date < date('now','localtime') THEN 1 ELSE 0 END) AS overdue
+        FROM tasks""", (u["id"], u["id"]))
+    out = {k: (v or 0) for k, v in r.items()}
+    if not is_admin(u):
+        out["unassigned"] = 0
+    return out
+
+
+class TaskIn(BaseModel):
+    title: str = Field(min_length=1, max_length=300)
+    description: Optional[str] = None
+    assignee_id: Optional[int] = None
+    priority: str = "normal"
+    due_date: Optional[str] = None
+    status: str = "new"
+
+
+def active_user(uid: int) -> dict:
+    t = db.q1("SELECT * FROM users WHERE id=? AND active=1", (uid,))
+    if not t:
+        raise HTTPException(400, "Такого активного співробітника немає")
+    return t
+
+
+@app.post("/api/tasks")
+async def create_task(data: TaskIn, u=Depends(auth.current_user)):
+    if data.priority not in PRIORITIES or data.status not in STATUSES:
+        raise HTTPException(400, "Невірний статус або пріоритет")
+    assignee_id = data.assignee_id
+    if assignee_id:
+        active_user(assignee_id)
+    elif not is_admin(u):
+        assignee_id = u["id"]  # співробітник без вибору — задача собі
+    tid = db.create_task(title=data.title.strip(), description=(data.description or "").strip() or None,
+                         assignee_id=assignee_id, priority=data.priority, status=data.status,
+                         due_date=data.due_date or None, author_id=u["id"], author_name=u["name"],
+                         source="web", done_at=db.now() if data.status == "done" else None)
+    task = db.get_task(tid)
+    if bot and task["assignee_id"] and task["assignee_id"] != u["id"]:
+        fire(bot.notify_assigned(task, u["name"]))
+    return task
+
+
+@app.get("/api/tasks/{tid}")
+async def get_task(tid: int, u=Depends(auth.current_user)):
+    task = load_task_for(u, tid)
+    task["comments"] = db.q("SELECT * FROM comments WHERE task_id=? ORDER BY id", (tid,))
+    task["can_delete"] = is_admin(u)
+    return task
+
+
+def add_system_comment(tid: int, actor: dict, text: str):
+    db.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+          (tid, None, actor["name"], text, db.now()))
+
+
+def do_transfer(task: dict, to_user: dict, actor: dict, reason: str = "") -> dict:
+    """Передати задачу іншій людині: запис в історії + сповіщення в Telegram."""
+    old_name = task["assignee_name"] or task.get("pending_label") or "—"
+    db.ex("UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=? WHERE id=?",
+          (to_user["id"], db.now(), task["id"]))
+    text = f"🔁 Передано: {old_name} → {to_user['name']}"
+    if reason:
+        text += f"\nПричина: {reason}"
+    add_system_comment(task["id"], actor, text)
+    new = db.get_task(task["id"])
+    if bot:
+        fire(bot.notify_transfer(new, old_assignee_id=task["assignee_id"], old_name=old_name,
+                                 actor=actor, reason=reason))
+    return new
+
+
+class TaskPatch(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    assignee_id: Optional[int] = None
+    priority: Optional[str] = None
+    due_date: Optional[str] = None
+    status: Optional[str] = None
+
+
+@app.patch("/api/tasks/{tid}")
+async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
+    old = load_task_for(u, tid)
+    f = data.model_dump(exclude_unset=True)
+    if "status" in f and f["status"] not in STATUSES:
+        raise HTTPException(400, "Невірний статус")
+    if "priority" in f and f["priority"] not in PRIORITIES:
+        raise HTTPException(400, "Невірний пріоритет")
+    if "title" in f and not (f["title"] or "").strip():
+        raise HTTPException(400, "Назва не може бути порожньою")
+
+    new_assignee = f.pop("assignee_id", old["assignee_id"])
+    if new_assignee != old["assignee_id"]:
+        if new_assignee is None:
+            if not is_admin(u):
+                raise HTTPException(400, "Оберіть, кому передати задачу")
+        else:
+            active_user(new_assignee)
+
+    sets, params = [], []
+    for k in ("title", "description", "priority", "due_date", "status"):
+        if k in f:
+            v = f[k]
+            if isinstance(v, str):
+                v = v.strip() or None
+            sets.append(f"{k}=?"); params.append(v)
+    if "status" in f and f["status"] != old["status"]:
+        sets.append("done_at=?"); params.append(db.now() if f["status"] == "done" else None)
+    if sets:
+        sets.append("updated_at=?"); params.append(db.now())
+        db.ex(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", (*params, tid))
+    task = db.get_task(tid)
+
+    if task["status"] != old["status"]:
+        names = {"new": "Нова", "in_progress": "В роботі", "done": "Виконано"}
+        add_system_comment(tid, u, f"⚙️ статус: {names[old['status']]} → {names[task['status']]}")
+        if bot and task["status"] == "done":
+            fire(bot.notify_done(task, u["name"]))
+
+    if new_assignee != old["assignee_id"]:
+        if new_assignee is None:
+            db.ex("UPDATE tasks SET assignee_id=NULL, updated_at=? WHERE id=?", (db.now(), tid))
+            add_system_comment(tid, u, f"⚙️ виконавця знято ({old['assignee_name'] or '—'})")
+            task = db.get_task(tid)
+        else:
+            task = do_transfer(task, active_user(new_assignee), u)
+
+    task["accessible"] = can_access(u, task)
+    return task
+
+
+class TransferIn(BaseModel):
+    task_ids: list[int] = Field(min_length=1, max_length=500)
+    to_user_id: int
+    reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+@app.post("/api/tasks/transfer")
+async def transfer_tasks(data: TransferIn, u=Depends(auth.current_user)):
+    """Передати одну або кілька задач іншому співробітнику (наприклад, коли не виходиш на роботу)."""
+    to_user = active_user(data.to_user_id)
+    reason = (data.reason or "").strip()
+    done, skipped = [], []
+    for tid in dict.fromkeys(data.task_ids):
+        t = db.get_task(tid)
+        if not t or not can_access(u, t):
+            skipped.append({"id": tid, "why": "немає доступу"})
+        elif t["assignee_id"] == to_user["id"]:
+            skipped.append({"id": tid, "why": "вже в цієї людини"})
+        else:
+            do_transfer(t, to_user, u, reason)
+            done.append(tid)
+    return {"transferred": done, "skipped": skipped, "to": to_user["name"]}
+
+
+@app.delete("/api/tasks/{tid}")
+async def delete_task(tid: int, admin=Depends(auth.admin_user)):
+    db.ex("DELETE FROM tasks WHERE id=?", (tid,))
+    return {"ok": True}
+
+
+class CommentIn(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+@app.post("/api/tasks/{tid}/comments")
+async def add_comment(tid: int, data: CommentIn, u=Depends(auth.current_user)):
+    task = load_task_for(u, tid)
+    cid = db.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+                (tid, u["id"], u["name"], data.text.strip(), db.now()))
+    db.ex("UPDATE tasks SET updated_at=? WHERE id=?", (db.now(), tid))
+    if bot:
+        fire(bot.notify_comment(task, u["name"], data.text.strip(), u["id"]))
+    return db.q1("SELECT * FROM comments WHERE id=?", (cid,))
+
+
+# ---------- фронтенд ----------
+
+@app.get("/")
+async def index():
+    return FileResponse(STATIC / "index.html")
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")

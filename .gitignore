@@ -3,6 +3,7 @@
 
 .env
 *.db
+crm/data/
 venv/
 .venv/
 __pycache__/

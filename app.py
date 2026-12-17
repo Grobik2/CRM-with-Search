@@ -34,6 +34,10 @@ load_dotenv()
 APP_DIR = Path(__file__).resolve().parent
 os.chdir(APP_DIR)
 
+# --- CRM задач (імпорт після load_dotenv, бо CRM читає налаштування CRM_* з .env) ---
+from fastapi.responses import RedirectResponse
+from crm.main import app as crm_app, crm_startup, crm_shutdown
+
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 ADMIN_USER = os.getenv("ADMIN_USER", "admin")
 
@@ -50,6 +54,24 @@ MAX_RESULTS = 100
 app = FastAPI(title="ЦВіТ Пошук", docs_url=None, redoc_url=None)
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="static")
+
+# CRM задач доступна за адресою /crm/ (свій логін для кожного співробітника)
+app.mount("/crm", crm_app)
+
+
+@app.get("/crm", include_in_schema=False)
+async def crm_redirect():
+    return RedirectResponse("/crm/")
+
+
+@app.on_event("startup")
+async def _crm_start():
+    await crm_startup()
+
+
+@app.on_event("shutdown")
+async def _crm_stop():
+    await crm_shutdown()
 security = HTTPBasic()
 engine = PartnerSyncEngine()
 last_sync_info = {"ok": None, "message": "Ще не синхронізовано", "at": None, "products": 0}
