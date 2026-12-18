@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="uk">
 <head>
+  <meta name="theme-color" content="#070d18" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ЦВіТ — Пошук товарів</title>
@@ -548,6 +549,8 @@
     .chat-input button:disabled { opacity: 0.5; }
   </style>
   <link rel="stylesheet" href="/crm/static/shell.css" />
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
@@ -1109,6 +1112,7 @@
     async function doAiSearch() {
       const q = qEl.value.trim();
       if (!q) { status.textContent = "Введіть, що шукати"; return; }
+      clearTimeout(timer);  // автопошук по каталогу не повинен перебити пошук в інтернеті
       btn.disabled = true; btnAi.disabled = true;
       aiBox.classList.remove("show");
       status.textContent = "🌐 Шукаю в Google, Google Shopping, магазинах України та DuckDuckGo…";

@@ -210,6 +210,8 @@ td .who{display:flex;align-items:center;gap:10px}
 }
 </style>
 <link rel="stylesheet" href="/crm/static/shell.css">
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
 <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
@@ -223,6 +225,7 @@ td .who{display:flex;align-items:center;gap:10px}
     <label>Пароль</label><input name="password" type="password" autocomplete="current-password" required>
     <div class="err" id="loginErr"></div>
     <button class="btn primary">Увійти</button>
+    <button type="button" class="btn ghost small" id="loginTheme" style="margin:12px auto 0;display:flex">☀️ Світла тема</button>
   </form>
 </div>
 
@@ -399,6 +402,11 @@ function openProfile(user){
 }
 document.querySelector('.userchip').onclick = () => openProfile(S.me);
 window.cvitOpenProfile = () => openProfile(S.me);
+
+// ---------- тема на сторінці входу ----------
+(function(){ const b = document.getElementById('loginTheme'); if (!b || !window.cvitTheme) return;
+  const lbl = () => b.textContent = window.cvitTheme.get() === 'light' ? '🌙 Темна тема' : '☀️ Світла тема';
+  lbl(); b.onclick = () => { window.cvitTheme.toggle(); lbl(); }; })();
 
 // ---------- вхід ----------
 function showLogin(){ $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); window.cvitShell && window.cvitShell.hide(); }

@@ -44,6 +44,7 @@
         <div class="sb-sec">Ще</div>
         ${MORE.filter(x => !x.admin || me.role === "admin").map(x => item(x, "small")).join("")}
       </nav>
+      <button type="button" class="sb-theme" title="Перемкнути світлу / темну тему"></button>
       <div class="sb-user" title="Мій профіль і фото">${av}
         <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.role === "admin" ? "Адміністратор" : "Співробітник"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
@@ -62,6 +63,14 @@
     document.body.appendChild(tb);
     tb.querySelector("[data-more]").onclick = () => sb.classList.add("open");
 
+    const themeBtn = sb.querySelector(".sb-theme");
+    const themeLabel = () => {
+      const light = window.cvitTheme && window.cvitTheme.get() === "light";
+      themeBtn.innerHTML = light ? '<span class="ic">🌙</span><span>Темна тема</span>' : '<span class="ic">☀️</span><span>Світла тема</span>';
+    };
+    themeLabel();
+    themeBtn.onclick = () => { window.cvitTheme && window.cvitTheme.toggle(); themeLabel(); };
+    window.addEventListener("storage", e => { if (e.key === "cvit_theme") themeLabel(); });
     sb.querySelector(".sb-out").onclick = async e => {
       e.stopPropagation();
       await fetch("/crm/api/logout", { method: "POST", credentials: "same-origin" });

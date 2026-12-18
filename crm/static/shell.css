@@ -41,6 +41,11 @@ body.cvit-shell{padding-left:var(--sb-w)}
 .cvit-sb .sb-out{margin-left:auto;border:0;background:none;color:var(--sb-muted);font-size:16px;padding:6px;border-radius:8px;cursor:pointer}
 .cvit-sb .sb-out:hover{color:#f87171;background:rgba(248,113,113,.1)}
 
+.cvit-sb .sb-theme{display:flex;align-items:center;gap:10px;margin:8px 12px 0;padding:8px 12px;border-radius:11px;border:1px solid var(--sb-line);
+  background:rgba(255,255,255,.03);color:var(--sb-text);font:600 13px "Segoe UI",system-ui,sans-serif;cursor:pointer;transition:.15s;text-align:left}
+.cvit-sb .sb-theme:hover{border-color:#3b5a8f;background:rgba(59,130,246,.10)}
+.cvit-sb .sb-theme .ic{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;font-size:13px;background:rgba(255,255,255,.05)}
+
 /* нижня панель на телефоні */
 .cvit-tabbar{display:none}
 @media (max-width:900px){
