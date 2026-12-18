@@ -249,11 +249,11 @@ class TelegramBot:
             return
 
         if crm:
-            await self.send(chat_id, f"Привіт, {html.escape(crm['name'])}! Ви підключені до CRM.\n"
+            await self.send(chat_id, f"Привіт, {html.escape(crm['name'])}! Ви підключені до CVIT CRM.\n"
                                      "Сюди приходитимуть нові задачі для вас.\n\n"
                                      + HELP)
         else:
-            await self.send(chat_id, "Привіт! Я бот CRM.\n"
+            await self.send(chat_id, "Привіт! Я бот CVIT CRM.\n"
                                      f"Ваш Telegram ID: <code>{sender.get('id')}</code>\n"
                                      "Передайте його адміністратору, щоб прив'язати акаунт.")
 

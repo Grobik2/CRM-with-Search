@@ -62,7 +62,7 @@ async def lifespan(app: FastAPI):
     await crm_shutdown()
 
 
-app = FastAPI(title="CRM", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="CVIT CRM", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 def fire(coro):
