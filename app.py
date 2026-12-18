@@ -1174,13 +1174,24 @@ async def nomenclature_page(request: Request):
 async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...)):
     name = file.filename or "upload.bin"
     ext = Path(name).suffix.lower()
-    if ext not in (".xlsx", ".xml"):
-        raise HTTPException(400, "Лише .xlsx або .xml")
+    if ext not in (".xlsx", ".xml", ".xls"):
+        raise HTTPException(400, "Лише .xlsx, .xls або .xml")
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
     dest = prices_path / Path(name).name
     dest.write_bytes(await file.read())
-    return {"ok": True, "message": f"Збережено: {dest.name}"}
+    msg = f"Збережено: {dest.name}"
+    if ext == ".xls":
+        import neo_price
+        if not neo_price.is_neo(dest):
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, "Цей .xls не схожий на прайс Neoservice. Інші прайси завантажуйте як .xlsx або .xml")
+        # старі прайси Neoservice більше не потрібні — лишаємо тільки новий
+        old = [f for f in prices_path.glob("*.xls") if f != dest and neo_price.is_neo(f)]
+        for f in old:
+            f.unlink(missing_ok=True)
+        msg += " (прайс Neoservice" + (f", замінено старий: {', '.join(f.name for f in old)}" if old else "") + "). Натисніть «Синхронізувати»."
+    return {"ok": True, "message": msg}
 
 
 

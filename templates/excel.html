@@ -164,7 +164,7 @@ function render(){
     const src = `<div class="nm">${esc(r.name)}</div><div class="s">${r.code ? "код " + esc(r.code) + " · " : r.sku ? "арт. " + esc(r.sku) + " · " : ""}${r.price_in_file ? "у документі " + money(r.price_in_file) + (r.discount_pct ? ` · знижка ${r.discount_pct}%` : "") : ""}</div>`;
     const match = (r.suppliers || []).length
       ? `<select data-pick="${r.i}">${r.suppliers.map((x, k) => `<option value="${k}" ${k === r.pick ? "selected" : ""}>${esc(x.site)} · ${money(x.price)} · ${esc(x.name).slice(0, 70)}</option>`).join("")}</select>
-         <div class="s" style="margin-top:4px">${s.approx ? `<span class="pill no" title="Точної моделі немає, знайдено схожу — перевірте">≈ схожий</span> ` : ""}${s.stock ? `<span class="pill ${/наявн|10\+|50\+/i.test(s.stock) ? "ok" : ""}">${esc(s.stock)}</span>` : ""} ${s.url && /^https?:/.test(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">відкрити ↗</a>` : ""}</div>`
+         <div class="s" style="margin-top:4px">${s.approx ? `<span class="pill no" title="Точної моделі немає, знайдено схожу — перевірте">≈ схожий</span> ` : ""}${s.stock ? `<span class="pill ${/немає|відсут/i.test(s.stock) ? "" : /наявн|10\+|50\+/i.test(s.stock) ? "ok" : ""}">${esc(s.stock)}</span>` : ""} ${s.url && /^https?:/.test(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">відкрити ↗</a>` : ""}</div>`
       : searched ? `<span class="pill no">Немає в прайсах</span> <span class="s">— додасться як власна позиція${r.price_in_file ? " з ціною з документа" : ", ціну впишете в пропозиції"}</span>`
                  : `<span class="s">пошук у прайсах вимкнено</span>`;
     return head + `<tr class="${(r.suppliers || []).length || !searched ? "" : "miss"}">

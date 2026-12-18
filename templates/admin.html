@@ -92,20 +92,20 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xml</p>
+      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xls / .xml</p>
       {% endif %}
     </div>
 
     <div class="card">
       <h2>1. Завантажити прайс</h2>
-      <p class="muted">Покладіть файл Brain (.xlsx) або Viatec (.xml) у базу файлів на сервері.</p>
-      <input type="file" id="file" accept=".xlsx,.xml" />
+      <p class="muted">Покладіть файл Brain (.xlsx), Neoservice (.xls) або Viatec (.xml) у базу файлів на сервері. Новий прайс Neoservice замінює старий.</p>
+      <input type="file" id="file" accept=".xlsx,.xls,.xml" />
       <button type="button" class="secondary" id="btn-upload">Завантажити файл</button>
     </div>
 
     <div class="card">
       <h2>2. Оновити базу з папки prices/</h2>
-      <p class="muted">Перечитує всі .xlsx і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
+      <p class="muted">Перечитує всі .xlsx, .xls і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
       <button type="button" id="btn-sync">Оновити базу зараз</button>
       <div id="msg"></div>
     </div>

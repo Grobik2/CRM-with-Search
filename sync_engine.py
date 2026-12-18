@@ -137,8 +137,9 @@ class PartnerSyncEngine:
     def _load_all_prices(self):
         xlsx_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx")))
         xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
+        xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
         has_megatech = bool(self.megatech_key)
-        if not xlsx_files and not xml_files and not has_megatech:
+        if not xlsx_files and not xml_files and not xls_files and not has_megatech:
             raise RuntimeError(
                 f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
                 f"або додайте MEGATECH_API_KEY у .env"
@@ -152,6 +153,7 @@ class PartnerSyncEngine:
             total += self._load_brain_xlsx(filepath)
         for filepath in xml_files:
             total += self._load_xml(filepath)
+        total += self._load_neo(xls_files)
         if has_megatech:
             total += self._load_megatech_api()
         if getattr(self, "fts", False):
@@ -161,6 +163,39 @@ class PartnerSyncEngine:
             finally:
                 conn.close()
         print(f"Синхронізація завершена! Усього товарів у базі: {total}")
+
+    def _load_neo(self, xls_files):
+        """Прайс Neoservice (.xls). Якщо файлів кілька — лише найсвіжіший."""
+        import neo_price
+        try:
+            neo = [f for f in xls_files if neo_price.is_neo(f)]
+        except Exception as e:
+            print(f"Neoservice: не вдалося прочитати .xls ({e}). Встановіть: pip install xlrd")
+            return 0
+        for f in xls_files:
+            if f not in neo:
+                print(f"Пропускаю {os.path.basename(f)}: невідомий формат .xls")
+        path = neo_price.newest(neo)
+        if not path:
+            return 0
+        print(f"Завантажую {path.name} (Neoservice, Excel)...")
+        try:
+            data = neo_price.parse(path)
+        except Exception as e:
+            logger.error("Neoservice: %s", e)
+            print(f"Neoservice: помилка — {e}")
+            return 0
+        conn = self._connect()
+        try:
+            conn.executemany(
+                "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                data["rows"],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        print(f"  Neoservice: {len(data['rows'])} товарів (прайс від {data['date']}, курс {data['rate']})")
+        return len(data["rows"])
 
     def _load_megatech_api(self):
         """Завантаження каталогу Мегатек (Odoo API)."""
@@ -617,7 +652,7 @@ class PartnerSyncEngine:
                 continue
             if in_stock_only:
                 sl = stock_s.lower()
-                if not ("наявност" in sl or "закінч" in sl or "10+" in sl or "50+" in sl):
+                if "немає" in sl or not ("наявност" in sl or "закінч" in sl or "10+" in sl or "50+" in sl):
                     if not (sl.startswith("в наявності") or "available" in sl):
                         continue
 
@@ -633,7 +668,7 @@ class PartnerSyncEngine:
                     score -= 20
             if stems and name_low.startswith(stems[0][:4]):
                 score += 15
-            if "наявност" in stock_s.lower():
+            if "наявност" in stock_s.lower() and "немає" not in stock_s.lower():
                 score += 6
             elif "закінч" in stock_s.lower():
                 score += 2

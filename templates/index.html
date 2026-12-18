@@ -703,6 +703,8 @@
     }
     function stockBadge(s) {
       const t = (s || "").toLowerCase();
+      if (/немає|нема\b|відсутн|out of stock/.test(t)) return '<span class="badge out">Немає в наявності</span>';
+      if (t.includes("менше 5")) return '<span class="badge few">Мало (менше 5 шт.)</span>';
       if (t.includes("наявност")) return '<span class="badge ok">В наявності</span>';
       if (t.includes("закінч")) return '<span class="badge few">Закінчується</span>';
       return '<span class="badge out">' + (s || "Під замовлення") + '</span>';

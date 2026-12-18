@@ -50,7 +50,7 @@ PORTALS: list[dict] = [
     {"key": "elko", "name": "ELKO", "base": "https://ecom.elko.ua/", "needs_login": True,
      "note": "JS-застосунок"},
     {"key": "neoservice", "name": "Neoservice", "base": "https://lportal.neoservice.ua/", "needs_login": True,
-     "note": "Вхід: «Код» + пароль. LOGIN = код дилера"},
+     "note": "Прайс Neoservice уже в каталозі; кабінет потрібен лише для живих залишків. Вхід: «Код» + пароль, LOGIN = код дилера"},
     {"key": "mti", "name": "MTI", "base": "https://distri.mti.ua/", "needs_login": True},
     {"key": "deps", "name": "DEPS", "base": "https://deps.ua/ua/", "login_url": "https://deps.ua/ua/login.html",
      "needs_login": True},
@@ -174,7 +174,7 @@ _rates = {"at": 0.0, "USD": 0.0, "EUR": 0.0}
 
 def rates() -> dict:
     env_usd, env_eur = os.getenv("SUP_USD_RATE"), os.getenv("SUP_EUR_RATE")
-    if time.time() - _rates["at"] > 6 * 3600:
+    if not (env_usd and env_eur) and time.time() - _rates["at"] > 6 * 3600:
         try:
             r = httpx.get("https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json", timeout=8)
             for x in r.json():

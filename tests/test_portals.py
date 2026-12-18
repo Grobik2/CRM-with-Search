@@ -31,3 +31,28 @@ def test_available_needs_creds(monkeypatch):
     monkeypatch.setenv("SUP_ZZ_ENABLED", "0")
     assert not sp.available(p)
     assert sp.available({"key": "yy", "name": "Y", "needs_login": False})
+
+
+def test_neo_price_sample(tmp_path):
+    import pytest
+    xlwt = pytest.importorskip("xlwt")
+    import neo_price
+    wb = xlwt.Workbook()
+    wb.add_sheet("news")
+    sh = wb.add_sheet("TDSheet")
+    sh.write(0, 3, "Neo-Service")
+    sh.write(2, 3, "20.11.2026 11:01:35")
+    sh.write(3, 4, 45.15)
+    for i, h in enumerate(["Група", "Виробник", "P/N", "Номенклатура", "Од.", "Гурт", "Розд гр.", "Гар.", "Скл", "", "Код"]):
+        sh.write(4, i, h)
+    sh.write(5, 0, "ББЖ"); sh.write(5, 8, "+")
+    for c, v in enumerate(["ББЖ", "APC", "BX1000MI", "ДБЖ APC Back-UPS 1000VA", "шт", 100.0, 5500.5, 24.0, "+", "/\\", 1234.0]):
+        sh.write(6, c, v)
+    f = tmp_path / "neo.xls"
+    wb.save(str(f))
+    assert neo_price.is_neo(f)
+    d = neo_price.parse(f)
+    assert d["rate"] == 45.15 and d["date"] == "20.11.2026" and len(d["rows"]) == 1
+    sku, name, site, price, stock, url, chars, cat = d["rows"][0]
+    assert (sku, site, price, cat) == ("BX1000MI", "Neoservice", 5500.5, "ББЖ")
+    assert "менше 5" in stock and "100 USD" in chars and "ціна зросла" in chars and "1234" in chars
