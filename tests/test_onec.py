@@ -93,3 +93,83 @@ def test_odata_paging_and_auth(onec, monkeypatch):
         bad = onec.sync(client=c)
     assert not bad["ok"] and "логін" in bad["message"]
     assert onec.status()["last"]["ok"] is False and onec.status()["items"] == 120  # старі дані лишились
+
+
+def _xlsx(rows):
+    from io import BytesIO
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    for r in rows:
+        ws.append(r)
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+@pytest.fixture()
+def onec_file(tmp_path, monkeypatch):
+    monkeypatch.setenv("ONEC_DB_PATH", str(tmp_path / "onec.db"))
+    monkeypatch.delenv("ONEC_MOCK_FILE", raising=False)
+    monkeypatch.delenv("ONEC_ODATA_URL", raising=False)
+    import onec as m
+    return m
+
+
+def test_import_excel_file_base(onec_file):
+    m = onec_file
+    assert not m.enabled()
+    items = _xlsx([
+        ["Найменування", "Код", "Артикул", "Одиниця виміру"],
+        ["Камера Hikvision DS-2CD1123G2-LIUF", "00-00000101", "DS-2CD1123G2-LIUF", "шт"],
+        ["Комутатор DS-3E2326P", "00-00000102", None, "шт"],
+        [None, None, None, None],
+    ])
+    r = m.import_excel(items, "items")
+    assert r["ok"] and r["count"] == 2, r
+    partners = _xlsx([
+        ["Контрагенти"],
+        [],
+        ["Найменування", "Код", "Код за ЄДРПОУ", "ІПН"],
+        ['ТОВ "Пепко Україна"', "00-0001", "12345678", ""],
+        ["ФОП Іваненко", "00-0003", "", "1234567890"],
+    ])
+    r = m.import_excel(partners, "partners")
+    assert r["ok"] and r["count"] == 2, r
+    assert m.enabled() and not m.configured()
+    res = m.match_items([{"sku": "DS-2CD1123G2-LIUF", "name": "", "site": "Viatec"},
+                         {"sku": "", "name": "комутатор ds 3e2326p", "site": "Brain"}])
+    assert [x["status"] for x in res] == ["sku", "name"]
+    assert res[0]["onec"]["code"] == "00-00000101"
+    p = m.search_partners("12345678")[0]
+    assert p["code"] == "00-0001" and m.get_partner(p["ref_key"])["edrpou"] == "12345678"
+    assert m.search_partners("1234567890")[0]["name"] == "ФОП Іваненко"
+    # повторне завантаження без товару → він позначається видаленим
+    m.import_excel(_xlsx([["Найменування", "Код"], ["Комутатор DS-3E2326P", "00-00000102"]]), "items")
+    assert m.status()["items"] == 1
+
+
+def test_import_excel_errors(onec_file):
+    m = onec_file
+    assert not m.import_excel(b"not an xlsx", "items")["ok"]
+    assert "Код" in m.import_excel(_xlsx([["Найменування"], ["x"]]), "items")["message"]
+    assert "Найменування" in m.import_excel(_xlsx([["a", "b"], [1, 2]]), "items")["message"]
+
+
+def test_file_then_odata_no_duplicates(onec_file, monkeypatch):
+    m = onec_file
+    m.import_excel(_xlsx([["Найменування", "Код", "Артикул"],
+                          ["Кабель UTP cat.5e 305м (сірий)", "00-00000105", "UTP5E-305"]]), "items")
+    file_ref = m.search_items("00-00000105")[0]["ref_key"]
+    assert file_ref == "code:00-00000105"
+    assert m.link_item("Brain", "ABC-1", file_ref)["ok"]
+    monkeypatch.setenv("ONEC_MOCK_FILE", str(MOCK))   # «підключили OData»
+    assert m.sync()["ok"]
+    found = m.search_items("00-00000105")
+    assert len(found) == 1 and found[0]["ref_key"] == "11111111-0000-0000-0000-000000000005"
+    r = m.match_items([{"sku": "ABC-1", "name": "", "site": "Brain"}])[0]
+    assert r["status"] == "linked" and r["onec"]["code"] == "00-00000105"
+    # і навпаки: файл після OData оновлює ті самі записи
+    m.import_excel(_xlsx([["Найменування", "Код"], ["Нова назва", "00-00000105"]]), "items")
+    found = m.search_items("00-00000105")
+    assert len(found) == 1 and found[0]["ref_key"].startswith("1111")

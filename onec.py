@@ -56,8 +56,26 @@ def settings() -> dict:
 
 
 def configured() -> bool:
+    """Є пряме підключення (OData) або тестові дані."""
     s = settings()
     return bool(s["url"] or s["mock_file"])
+
+
+def has_data() -> bool:
+    try:
+        conn = connect()
+        try:
+            return bool(conn.execute(
+                "SELECT (SELECT COUNT(*) FROM onec_items) + (SELECT COUNT(*) FROM onec_partners)").fetchone()[0])
+        finally:
+            conn.close()
+    except Exception:
+        return False
+
+
+def enabled() -> bool:
+    """Зіставлення працює: або є підключення, або довідники завантажені з файлу."""
+    return configured() or has_data()
 
 
 # ---------------------------------------------------------------- нормалізація
@@ -244,6 +262,16 @@ def sync(client: httpx.Client | None = None) -> dict:
                      deleted=excluded.deleted, seen_at=excluded.seen_at""",
                 [_partner_row(r, s, now) for r in partners if r.get("Ref_Key")],
             )
+            # записи, раніше завантажені з Excel (ключ «code:…»), замінюємо справжніми з OData за кодом 1С
+            conn.execute(
+                """UPDATE onec_links SET ref_key = (SELECT i.ref_key FROM onec_items i
+                       WHERE i.code = substr(onec_links.ref_key, 6) AND i.ref_key NOT LIKE 'code:%' LIMIT 1)
+                   WHERE ref_key LIKE 'code:%' AND EXISTS (SELECT 1 FROM onec_items i
+                       WHERE i.code = substr(onec_links.ref_key, 6) AND i.ref_key NOT LIKE 'code:%')""")
+            conn.execute("DELETE FROM onec_items WHERE ref_key LIKE 'code:%' AND code IN "
+                         "(SELECT code FROM onec_items WHERE ref_key NOT LIKE 'code:%')")
+            conn.execute("DELETE FROM onec_partners WHERE ref_key LIKE 'code:%' AND code IN "
+                         "(SELECT code FROM onec_partners WHERE ref_key NOT LIKE 'code:%')")
             # записи, яких більше немає в 1С, позначаємо видаленими (не стираємо — на них можуть бути прив'язки)
             conn.execute("UPDATE onec_items SET deleted = 1 WHERE seen_at < ?", (now,))
             conn.execute("UPDATE onec_partners SET deleted = 1 WHERE seen_at < ?", (now,))
@@ -269,8 +297,8 @@ def sync(client: httpx.Client | None = None) -> dict:
 
 
 def status() -> dict:
-    if not configured():
-        return {"configured": False}
+    if not enabled():
+        return {"configured": False, "enabled": False, "file_import": True}
     conn = connect()
     try:
         last = _meta_get(conn, "last_sync", {}) or {}
@@ -279,8 +307,138 @@ def status() -> dict:
         n_links = conn.execute("SELECT COUNT(*) FROM onec_links").fetchone()[0]
     finally:
         conn.close()
-    return {"configured": True, "last": last, "items": n_items, "partners": n_part, "links": n_links,
-            "mock": bool(settings()["mock_file"])}
+    return {"configured": configured(), "enabled": True, "last": last, "items": n_items, "partners": n_part,
+            "links": n_links, "mock": bool(settings()["mock_file"]), "file_import": True}
+
+
+# ---------------------------------------------------------------- імпорт з Excel (файлова база)
+# Файл — це список, вивантажений з BAS: «Ще → Вивести список…» → зберегти як .xlsx.
+# Ключ запису — код 1С (GUID у такому вивантаженні недоступний).
+_H_CODE = ["код"]
+_H_NAME = ["найменування", "наименование", "назва", "повне найменування"]
+_H_SKU = ["артикул"]
+_H_EDRPOU = ["єдрпоу", "едрпоу", "окпо"]
+_H_IPN = ["іпн", "ипн", "инн", "податковий номер"]
+_H_DEL = ["помітка вилучення", "пометка удаления", "помітка на вилучення"]
+_H_FOLDER = ["це група", "это группа", "група"]
+
+
+def _find_col(headers: list[str], keys: list[str], exact_first: bool = True):
+    hs = [str(h or "").strip().lower() for h in headers]
+    if exact_first:
+        for k in keys:
+            if k in hs:
+                return hs.index(k)
+    for i, h in enumerate(hs):
+        if any(k in h for k in keys):
+            return i
+    return None
+
+
+def _truthy(v) -> bool:
+    return str(v or "").strip().lower() in ("1", "так", "да", "true", "истина", "yes", "+")
+
+
+def import_excel(data: bytes, kind: str) -> dict:
+    """kind: 'items' (номенклатура) або 'partners' (контрагенти). Повна заміна списку з файлу."""
+    from io import BytesIO
+    import openpyxl
+
+    if kind not in ("items", "partners"):
+        return {"ok": False, "message": "Невідомий тип довідника"}
+    try:
+        wb = openpyxl.load_workbook(BytesIO(data), read_only=True, data_only=True)
+    except Exception:
+        return {"ok": False, "message": "Не вдалося прочитати файл. Збережіть список з 1С у форматі .xlsx"}
+    ws = wb.worksheets[0]
+    rows = list(ws.iter_rows(values_only=True))
+    wb.close()
+
+    # рядок заголовків — перший з колонкою «Найменування/Назва» серед перших 15 рядків
+    hdr_i = None
+    for i, r in enumerate(rows[:15]):
+        if _find_col(list(r), _H_NAME) is not None:
+            hdr_i = i
+            break
+    if hdr_i is None:
+        return {"ok": False, "message": "У файлі не знайдено колонку «Найменування» (або «Назва»)"}
+    hdr = list(rows[hdr_i])
+    c_name = _find_col(hdr, _H_NAME)
+    # «Код» — саме колонка коду, а не «Код за ЄДРПОУ»
+    c_code = next((i for i, h in enumerate(hdr) if str(h or "").strip().lower() == "код"), None)
+    if c_code is None:
+        return {"ok": False, "message": "У файлі немає колонки «Код» — додайте її у «Вивести список»"}
+    c_del = _find_col(hdr, _H_DEL)
+    c_fold = _find_col(hdr, _H_FOLDER)
+    if kind == "items":
+        c_sku = _find_col(hdr, _H_SKU)
+    else:
+        c_edr = _find_col(hdr, _H_EDRPOU, exact_first=False)
+        c_ipn = _find_col(hdr, _H_IPN, exact_first=False)
+
+    now = datetime.now().isoformat(timespec="microseconds")
+    out = []
+    for r in rows[hdr_i + 1:]:
+        r = list(r) + [None] * (len(hdr) - len(r))
+        code = str(r[c_code] or "").strip()
+        name = str(r[c_name] or "").strip()
+        if not code or not name:
+            continue
+        rec = {"Ref_Key": "code:" + code, "Code": code, "Description": name,
+               "DeletionMark": _truthy(r[c_del]) if c_del is not None else False,
+               "IsFolder": _truthy(r[c_fold]) if c_fold is not None else False}
+        if kind == "items":
+            rec["Артикул"] = r[c_sku] if c_sku is not None else ""
+        else:
+            rec["ЄДРПОУ"] = r[c_edr] if c_edr is not None else ""
+            rec["ІПН"] = r[c_ipn] if c_ipn is not None else ""
+        out.append(rec)
+    if not out:
+        return {"ok": False, "message": "У файлі не знайдено жодного рядка з кодом і назвою"}
+
+    s = {**settings(), "field_sku": "Артикул" if kind == "items" else "",
+         "field_edrpou": "ЄДРПОУ", "field_ipn": "ІПН"}
+    conn = connect()
+    try:
+        # якщо цей код уже прийшов з OData — оновлюємо той самий запис, а не створюємо дубль
+        table = "onec_items" if kind == "items" else "onec_partners"
+        known = dict(conn.execute(
+            f"SELECT code, ref_key FROM {table} WHERE ref_key NOT LIKE 'code:%' AND code <> ''").fetchall())
+        for x in out:
+            if x["Code"] in known:
+                x["Ref_Key"] = known[x["Code"]]
+        if kind == "items":
+            conn.executemany(
+                """INSERT INTO onec_items(ref_key, code, name, sku, sku_norm, name_norm, is_folder, deleted, seen_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(ref_key) DO UPDATE SET code=excluded.code, name=excluded.name, sku=excluded.sku,
+                     sku_norm=excluded.sku_norm, name_norm=excluded.name_norm, is_folder=excluded.is_folder,
+                     deleted=excluded.deleted, seen_at=excluded.seen_at""",
+                [_item_row(x, s, now) for x in out])
+            conn.execute("UPDATE onec_items SET deleted = 1 WHERE seen_at < ?", (now,))
+        else:
+            conn.executemany(
+                """INSERT INTO onec_partners(ref_key, code, name, name_norm, edrpou, ipn, is_folder, deleted, seen_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(ref_key) DO UPDATE SET code=excluded.code, name=excluded.name, name_norm=excluded.name_norm,
+                     edrpou=excluded.edrpou, ipn=excluded.ipn, is_folder=excluded.is_folder,
+                     deleted=excluded.deleted, seen_at=excluded.seen_at""",
+                [_partner_row(x, s, now) for x in out])
+            conn.execute("UPDATE onec_partners SET deleted = 1 WHERE seen_at < ?", (now,))
+        last = _meta_get(conn, "last_sync", {}) or {}
+        last.update({"ok": True, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "error": None,
+                     "source": "файл"})
+        _meta_set(conn, "last_sync", last)
+        conn.commit()
+    finally:
+        conn.close()
+    what = "товарів" if kind == "items" else "контрагентів"
+    extra = ""
+    if kind == "items" and c_sku is None:
+        extra = " (колонки «Артикул» у файлі немає — зіставлення лише за назвою)"
+    if kind == "partners" and c_edr is None and c_ipn is None:
+        extra = " (колонок ЄДРПОУ/ІПН у файлі немає — пошук лише за назвою й кодом)"
+    return {"ok": True, "count": len(out), "message": f"Завантажено з файлу: {len(out)} {what}{extra}"}
 
 
 # ---------------------------------------------------------------- зіставлення

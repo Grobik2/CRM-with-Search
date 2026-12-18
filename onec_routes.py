@@ -1,7 +1,7 @@
 """HTTP-маршрути для зв'язку з 1С (BAS). Підключаються в app.py: app.include_router(onec_router)."""
 import asyncio
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Request, UploadFile, File
 from fastapi.responses import JSONResponse
 
 import onec
@@ -27,7 +27,7 @@ async def onec_sync():
 
 @router.post("/match")
 async def onec_match(request: Request):
-    if not onec.configured():
+    if not onec.enabled():
         return {"configured": False, "results": []}
     try:
         body = await request.json()
@@ -39,14 +39,14 @@ async def onec_match(request: Request):
 
 @router.get("/items")
 async def onec_items(q: str = ""):
-    if not onec.configured():
+    if not onec.enabled():
         return {"results": []}
     return {"results": await asyncio.to_thread(onec.search_items, q)}
 
 
 @router.post("/link")
 async def onec_link(request: Request):
-    if not onec.configured():
+    if not onec.enabled():
         return _off()
     try:
         body = await request.json()
@@ -58,6 +58,16 @@ async def onec_link(request: Request):
 
 @router.get("/partners")
 async def onec_partners(q: str = ""):
-    if not onec.configured():
+    if not onec.enabled():
         return {"results": []}
     return {"results": await asyncio.to_thread(onec.search_partners, q)}
+
+
+@router.post("/import/{kind}")
+async def onec_import(kind: str, file: UploadFile = File(...)):
+    """Завантаження довідника, вивантаженого з BAS у .xlsx (для файлової бази без OData)."""
+    data = await file.read()
+    if len(data) > 50 * 1024 * 1024:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Файл завеликий (понад 50 МБ)"})
+    res = await asyncio.to_thread(onec.import_excel, data, kind)
+    return res if res.get("ok") else JSONResponse(status_code=400, content=res)

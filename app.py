@@ -905,7 +905,7 @@ async def api_export_1c(request: Request):
     headers = ["Артикул", "Назва", "Кількість", "Ціна", "Сума", "Од.", "Постачальник",
                "Код 1С", "Артикул 1С", "Назва в 1С", "Статус 1С"]
     items = [p for p in items if isinstance(p, dict)]
-    matches = onec.match_items(items) if onec.configured() else [None] * len(items)
+    matches = onec.match_items(items) if onec.enabled() else [None] * len(items)
     status_txt = {"linked": "є в 1С (прив'язка)", "sku": "є в 1С (артикул)", "name": "є в 1С (назва)",
                   "ambiguous": "кілька збігів — перевірити", "new": "НОВИЙ — немає в 1С"}
     new_fill = PatternFill("solid", fgColor="FFF2CC")
@@ -967,7 +967,7 @@ async def api_export_1c(request: Request):
     ws.freeze_panes = "A2"
 
     # Реквізити пропозиції та покупець з 1С — окремим аркушем, щоб таблиця товарів лишалась «чистою» для імпорту
-    buyer = onec.get_partner(body.get("customer_ref") or "") if onec.configured() else None
+    buyer = onec.get_partner(body.get("customer_ref") or "") if onec.enabled() else None
     req = wb.create_sheet("Реквізити")
     for row in [
         ("Покупець", (buyer or {}).get("name") or body.get("customer") or ""),

@@ -47,7 +47,10 @@
       <h1>🧾 Комерційна <span class="g">пропозиція</span></h1>
       <div class="sub">Товари, вибрані в «Пошуку» та «Проєкті з Excel», потрапляють сюди автоматично</div>
       <div class="c1 hidden" id="c1bar"><span class="dot" id="c1dot"></span><span id="c1txt"></span>
-        <button class="btn small" id="c1sync" type="button">Оновити з 1С</button></div>
+        <button class="btn small hidden" id="c1sync" type="button">Оновити з 1С</button>
+        <button class="btn small" id="c1fi" type="button" title="Список номенклатури, вивантажений з BAS у .xlsx">⬆ Номенклатура з 1С (Excel)</button>
+        <button class="btn small" id="c1fp" type="button" title="Список контрагентів, вивантажений з BAS у .xlsx">⬆ Контрагенти з 1С (Excel)</button>
+        <input type="file" id="c1file" accept=".xlsx" class="hidden"></div>
     </div>
   </div>
 
@@ -179,14 +182,27 @@ function render(){
 // --- 1С: стан, зіставлення товарів, покупець
 let C1 = { on:false };
 async function c1Status(){
-  try { const r = await fetch("/api/1c/status", { credentials:"same-origin" }); C1 = await r.json(); C1.on = !!C1.configured; } catch(e){ C1 = { on:false }; }
-  $("#c1bar").classList.toggle("hidden", !C1.on);
-  if (!C1.on) return;
+  try { const r = await fetch("/api/1c/status", { credentials:"same-origin" }); C1 = await r.json(); C1.on = !!C1.enabled; } catch(e){ C1 = { on:false }; }
+  $("#c1bar").classList.toggle("hidden", !C1.file_import && !C1.on);
+  $("#c1sync").classList.toggle("hidden", !C1.configured);
+  if (!C1.on) { $("#c1dot").className = "dot"; $("#c1txt").textContent = "1С: довідники ще не завантажені — вивантажте з BAS у Excel і завантажте сюди"; return; }
   const L = C1.last || {};
   $("#c1dot").className = "dot " + (L.ok === false ? "err" : (L.at ? "ok" : ""));
   $("#c1txt").textContent = (C1.mock ? "1С (тестові дані): " : "1С: ") + (L.at ? `оновлено ${L.at} · ${C1.items} товарів · ${C1.partners} контрагентів` : "ще не оновлювалось")
     + (L.ok === false && L.error ? ` · помилка: ${L.error}` : "");
 }
+let c1kind = "items";
+$("#c1fi").onclick = () => { c1kind = "items"; $("#c1file").value = ""; $("#c1file").click(); };
+$("#c1fp").onclick = () => { c1kind = "partners"; $("#c1file").value = ""; $("#c1file").click(); };
+$("#c1file").onchange = async () => {
+  const f = $("#c1file").files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f); toast("Завантажую " + f.name + "…");
+  try {
+    const r = await fetch("/api/1c/import/" + c1kind, { method:"POST", body: fd, credentials:"same-origin" });
+    const j = await r.json(); toast(j.message || (j.ok ? "Готово" : "Помилка"));
+  } catch(e){ toast("Помилка завантаження файлу"); }
+  await c1Status(); custInfo(); render();
+};
 $("#c1sync").onclick = async () => {
   $("#c1sync").disabled = true; toast("Оновлюю довідники з 1С…");
   try { const r = await fetch("/api/1c/sync", { method:"POST", credentials:"same-origin" }); const j = await r.json(); toast(j.message || "Готово"); }
