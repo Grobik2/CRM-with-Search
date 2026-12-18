@@ -315,7 +315,10 @@ def status() -> dict:
 # Файл — це список, вивантажений з BAS: «Ще → Вивести список…» → зберегти як .xlsx.
 # Ключ запису — код 1С (GUID у такому вивантаженні недоступний).
 _H_CODE = ["код"]
-_H_NAME = ["найменування", "наименование", "назва", "повне найменування"]
+_H_NAME = ["найменування", "наименование", "назва", "робоче найменування", "рабочее наименование",
+           "повне найменування", "полное наименование", "найменування повне", "найменування для друку"]
+_H_NAME_PARTNERS = ["контрагент", "партнер", "клієнт", "клиент", "покупець", "постачальник", "організація"]
+_H_NAME_ITEMS = ["номенклатура", "товар"]
 _H_SKU = ["артикул"]
 _H_EDRPOU = ["єдрпоу", "едрпоу", "окпо"]
 _H_IPN = ["іпн", "ипн", "инн", "податковий номер"]
@@ -354,16 +357,44 @@ def import_excel(data: bytes, kind: str) -> dict:
     rows = list(ws.iter_rows(values_only=True))
     wb.close()
 
-    # рядок заголовків — перший з колонкою «Найменування/Назва» серед перших 15 рядків
-    hdr_i = None
+    # рядок заголовків — перший з колонкою назви серед перших 15 рядків
+    extra_names = _H_NAME_ITEMS if kind == "items" else _H_NAME_PARTNERS
+    hdr_i = c_name = None
     for i, r in enumerate(rows[:15]):
-        if _find_col(list(r), _H_NAME) is not None:
-            hdr_i = i
+        hs = [str(h or "").strip().lower() for h in r]
+        c = next((hs.index(k) for k in _H_NAME + extra_names if k in hs), None)  # точний збіг
+        if c is None:
+            c = _find_col(list(r), _H_NAME)  # «Найменування (робоче)» тощо
+        if c is not None:
+            hdr_i, c_name = i, c
             break
+    guessed = None
     if hdr_i is None:
-        return {"ok": False, "message": "У файлі не знайдено колонку «Найменування» (або «Назва»)"}
+        # заголовок незвичний: рядок заголовків — перший з ≥2 заповненими клітинками,
+        # колонка назви — та, де найбільше «текстових» значень з літерами
+        for i, r in enumerate(rows[:15]):
+            if sum(1 for v in r if str(v or "").strip()) >= 2:
+                hdr_i = i
+                break
+        if hdr_i is None:
+            return {"ok": False, "message": "У файлі не знайдено рядка із заголовками колонок"}
+        body = rows[hdr_i + 1: hdr_i + 301]
+        best, best_score = None, 0.0
+        for ci in range(len(rows[hdr_i])):
+            vals = [str(rr[ci] or "").strip() for rr in body if ci < len(rr)]
+            vals = [v for v in vals if v]
+            if not vals:
+                continue
+            texty = sum(1 for v in vals if re.search(r"[A-Za-zА-Яа-яІіЇїЄєҐґ]{3,}", v) and len(v) > 4)
+            score = texty / max(1, len(body)) + 0.001 * (sum(map(len, vals)) / len(vals))
+            if score > best_score:
+                best, best_score = ci, score
+        if best is None or best_score < 0.3:
+            heads = ", ".join(f"«{h}»" for h in rows[hdr_i] if str(h or "").strip())
+            return {"ok": False, "message": f"Не знайдено колонку з назвою. Колонки у файлі: {heads}"}
+        c_name = best
+        guessed = str(rows[hdr_i][best] or f"колонка {best + 1}")
     hdr = list(rows[hdr_i])
-    c_name = _find_col(hdr, _H_NAME)
     # «Код» — саме код 1С, а не «Код за ЄДРПОУ», штрихкод чи УКТЗЕД
     _not_code = ("єдрпоу", "едрпоу", "окпо", "іпн", "инн", "податк", "штрих", "уктзед", "класиф", "кved", "квед")
     hl = [str(h or "").strip().lower() for h in hdr]
@@ -448,7 +479,7 @@ def import_excel(data: bytes, kind: str) -> dict:
     uniq = len({x["Ref_Key"] for x in out})
     n_del = sum(1 for x in out if x["DeletionMark"])
     n_fold = sum(1 for x in out if x["IsFolder"])
-    extra = ""
+    extra = f" (назву взято з колонки «{guessed}»)" if guessed else ""
     if uniq < len(out):
         extra += f" (з них {len(out) - uniq} повністю однакових рядків об'єднано)"
     if n_del or n_fold:

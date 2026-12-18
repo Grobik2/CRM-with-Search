@@ -152,7 +152,7 @@ def test_import_excel_file_base(onec_file):
 def test_import_excel_errors(onec_file):
     m = onec_file
     assert not m.import_excel(b"not an xlsx", "items")["ok"]
-    assert "Найменування" in m.import_excel(_xlsx([["a", "b"], [1, 2]]), "items")["message"]
+    assert not m.import_excel(_xlsx([["a", "b"], [1, 2]]), "items")["ok"]
 
 
 def test_file_then_odata_no_duplicates(onec_file, monkeypatch):
@@ -203,3 +203,18 @@ def test_same_sku_different_items_kept(onec_file):
     assert r["ok"] and "об'єднано" in r["message"]
     assert m.status()["items"] == 2
     assert m.match_items([{"sku": "UTP5E-305", "name": "", "site": "X"}])[0]["status"] == "ambiguous"
+
+
+def test_partner_headers_variants(onec_file):
+    m = onec_file
+    r = m.import_excel(_xlsx([["Контрагент", "Код за ЄДРПОУ", "ІПН"], ['ТОВ "Альфа"', "11111111", ""]]), "partners")
+    assert r["ok"] and m.search_partners("альфа")[0]["edrpou"] == "11111111"
+    r = m.import_excel(_xlsx([["Робоче найменування", "Код"], ['ТОВ "Бета"', "00-0002"]]), "partners")
+    assert r["ok"] and m.search_partners("бета")[0]["code"] == "00-0002"
+    # зовсім незвичний заголовок — назва вгадується за вмістом
+    r = m.import_excel(_xlsx([["№", "Що це", "ЄДРПОУ"], [1, 'ТОВ "Гамма Плюс"', "22223333"],
+                              [2, "ФОП Петренко Петро", ""]]), "partners")
+    assert r["ok"] and "Що це" in r["message"], r
+    assert m.search_partners("22223333")[0]["name"] == 'ТОВ "Гамма Плюс"'
+    bad = m.import_excel(_xlsx([["a", "b"], [1, 2], [3, 4]]), "partners")
+    assert not bad["ok"] and "«a»" in bad["message"]
