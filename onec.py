@@ -364,10 +364,12 @@ def import_excel(data: bytes, kind: str) -> dict:
         return {"ok": False, "message": "У файлі не знайдено колонку «Найменування» (або «Назва»)"}
     hdr = list(rows[hdr_i])
     c_name = _find_col(hdr, _H_NAME)
-    # «Код» — саме колонка коду, а не «Код за ЄДРПОУ»
-    c_code = next((i for i, h in enumerate(hdr) if str(h or "").strip().lower() == "код"), None)
+    # «Код» — саме код 1С, а не «Код за ЄДРПОУ», штрихкод чи УКТЗЕД
+    _not_code = ("єдрпоу", "едрпоу", "окпо", "іпн", "инн", "податк", "штрих", "уктзед", "класиф", "кved", "квед")
+    hl = [str(h or "").strip().lower() for h in hdr]
+    c_code = next((i for i, h in enumerate(hl) if h == "код"), None)
     if c_code is None:
-        return {"ok": False, "message": "У файлі немає колонки «Код» — додайте її у «Вивести список»"}
+        c_code = next((i for i, h in enumerate(hl) if "код" in h and not any(x in h for x in _not_code)), None)
     c_del = _find_col(hdr, _H_DEL)
     c_fold = _find_col(hdr, _H_FOLDER)
     if kind == "items":
@@ -380,11 +382,20 @@ def import_excel(data: bytes, kind: str) -> dict:
     out = []
     for r in rows[hdr_i + 1:]:
         r = list(r) + [None] * (len(hdr) - len(r))
-        code = str(r[c_code] or "").strip()
+        code = str(r[c_code] or "").strip() if c_code is not None else ""
         name = str(r[c_name] or "").strip()
-        if not code or not name:
+        if not name:
             continue
-        rec = {"Ref_Key": "code:" + code, "Code": code, "Description": name,
+        # ключ запису: код 1С → артикул → назва (якщо у файлі немає колонки «Код»)
+        if code:
+            key = "code:" + code
+        elif kind == "items" and c_sku is not None and norm_sku(r[c_sku]):
+            key = "sku:" + norm_sku(r[c_sku])
+        elif kind == "partners" and (norm_code(r[c_edr]) if c_edr is not None else ""):
+            key = "edrpou:" + norm_code(r[c_edr])
+        else:
+            key = "name:" + norm_name(name)
+        rec = {"Ref_Key": key, "Code": code, "Description": name,
                "DeletionMark": _truthy(r[c_del]) if c_del is not None else False,
                "IsFolder": _truthy(r[c_fold]) if c_fold is not None else False}
         if kind == "items":
@@ -394,7 +405,7 @@ def import_excel(data: bytes, kind: str) -> dict:
             rec["ІПН"] = r[c_ipn] if c_ipn is not None else ""
         out.append(rec)
     if not out:
-        return {"ok": False, "message": "У файлі не знайдено жодного рядка з кодом і назвою"}
+        return {"ok": False, "message": "У файлі не знайдено жодного рядка з назвою"}
 
     s = {**settings(), "field_sku": "Артикул" if kind == "items" else "",
          "field_edrpou": "ЄДРПОУ", "field_ipn": "ІПН"}
@@ -434,6 +445,9 @@ def import_excel(data: bytes, kind: str) -> dict:
         conn.close()
     what = "товарів" if kind == "items" else "контрагентів"
     extra = ""
+    if c_code is None:
+        extra += (" (колонки «Код» немає — у файлі для 1С код буде порожній; "
+                  "щоб був, додайте «Код» у «Вивести список»)")
     if kind == "items" and c_sku is None:
         extra = " (колонки «Артикул» у файлі немає — зіставлення лише за назвою)"
     if kind == "partners" and c_edr is None and c_ipn is None:

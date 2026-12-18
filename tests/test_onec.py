@@ -152,7 +152,6 @@ def test_import_excel_file_base(onec_file):
 def test_import_excel_errors(onec_file):
     m = onec_file
     assert not m.import_excel(b"not an xlsx", "items")["ok"]
-    assert "Код" in m.import_excel(_xlsx([["Найменування"], ["x"]]), "items")["message"]
     assert "Найменування" in m.import_excel(_xlsx([["a", "b"], [1, 2]]), "items")["message"]
 
 
@@ -173,3 +172,23 @@ def test_file_then_odata_no_duplicates(onec_file, monkeypatch):
     m.import_excel(_xlsx([["Найменування", "Код"], ["Нова назва", "00-00000105"]]), "items")
     found = m.search_items("00-00000105")
     assert len(found) == 1 and found[0]["ref_key"].startswith("1111")
+
+
+def test_import_without_code_column(onec_file):
+    m = onec_file
+    r = m.import_excel(_xlsx([["Найменування", "Артикул", "Одиниця"],
+                              ["Камера Hikvision DS-2CD1123G2-LIUF", "DS-2CD1123G2-LIUF", "шт"],
+                              ["Кабель без артикулу", None, "м"]]), "items")
+    assert r["ok"] and r["count"] == 2 and "Код" in r["message"]
+    res = m.match_items([{"sku": "ds-2cd1123g2-liuf", "name": "", "site": "X"},
+                         {"sku": "", "name": "кабель без артикулу", "site": "X"}])
+    assert [x["status"] for x in res] == ["sku", "name"]
+    # повторне завантаження того самого файлу не дублює
+    m.import_excel(_xlsx([["Найменування", "Артикул"], ["Камера Hikvision DS-2CD1123G2-LIUF", "DS-2CD1123G2-LIUF"],
+                          ["Кабель без артикулу", None]]), "items")
+    assert m.status()["items"] == 2
+    # «Код номенклатури» розпізнається як код, «Код УКТЗЕД» — ні
+    r = m.import_excel(_xlsx([["Найменування", "Код УКТЗЕД", "Код номенклатури"], ["Товар", "8517", "00-123"]]), "items")
+    assert r["ok"] and m.search_items("00-123")[0]["name"] == "Товар"
+    r = m.import_excel(_xlsx([["Найменування", "Код за ЄДРПОУ"], ["ТОВ Ромашка", "11112222"]]), "partners")
+    assert r["ok"] and m.search_partners("11112222")[0]["name"] == "ТОВ Ромашка"
