@@ -18,6 +18,9 @@ from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("crm")
+# httpx пише в лог повні адреси запитів до Telegram разом із токеном бота — вимикаємо ці рядки
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 STATIC = Path(__file__).parent / "static"
 STATUSES = ("new", "in_progress", "done")
