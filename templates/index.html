@@ -162,6 +162,17 @@
     }
     #btn { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
     #btn-ai { background: linear-gradient(135deg, #22d3ee, #3b82f6 55%, #8b5cf6); }
+    #btn-portals { background: linear-gradient(135deg, #8b5cf6, #6366f1 55%, #3b82f6); }
+    .pt-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
+    .pt-chip { font-size: .76rem; padding: .25rem .6rem; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(148,163,184,.2); }
+    .pt-chip.ok { color: #34d399; border-color: rgba(52,211,153,.4); }
+    .pt-chip.none { color: var(--muted); }
+    .pt-chip.bad { color: #fbbf24; border-color: rgba(251,191,36,.4); }
+    .pt-chip.wait { color: #7dd3fc; border-style: dashed; }
+    .pt-pick { margin-top: .5rem; font-size: .8rem; color: var(--muted); }
+    .pt-pick summary { cursor: pointer; }
+    .pt-pick label { display: inline-flex; gap: .3rem; align-items: center; margin: .3rem .8rem 0 0; cursor: pointer; }
+    .pt-pick input { width: auto; margin: 0; }
     .web-box { display: none; margin: 0 0 1rem; }
     .web-box.show { display: block; }
     .web-sum { padding: .85rem 1rem; border-radius: 12px; background: linear-gradient(135deg, rgba(59,130,246,.14), rgba(139,92,246,.12));
@@ -575,6 +586,7 @@
           <input id="q" type="search" placeholder="Камера, реєстратор, інвертор, відеокарта…" autocomplete="off" autofocus />
           <button id="btn" type="button">Шукати</button>
           <button id="btn-ai" type="button" title="Google, Google Shopping, магазини України, DuckDuckGo — з посиланнями й цінами">🌐 Пошук в інтернеті</button>
+          <button id="btn-portals" type="button" title="Шукати в B2B-кабінетах постачальників з нашого акаунта (може тривати до 1–2 хв)">🏢 Кабінети постачальників</button>
           <label class="btn-photo" {% if not ai_enabled %}style="opacity:0.5;pointer-events:none"{% endif %}>
             📷 Фото
             <input type="file" id="photo" accept="image/*" capture="environment" hidden {% if not ai_enabled %}disabled{% endif %} />
@@ -1137,6 +1149,88 @@
         btn.disabled = false; btnAi.disabled = false;
       }
     }
+
+    // ---- Пошук у кабінетах постачальників ----
+    const btnPortals = document.getElementById("btn-portals");
+    const PT_KEY = "cvit_portals_sel";
+    let ptList = null, ptJob = null, ptTimer = null;
+    function ptSel() { try { return JSON.parse(localStorage.getItem(PT_KEY) || "null"); } catch (e) { return null; } }
+    function ptPicker() {
+      const sel = ptSel();
+      const av = (ptList || []).filter(p => p.available);
+      if (!av.length) return `<div class="pt-pick">Жоден кабінет ще не підключено — <a href="/portals" style="color:#7dd3fc">налаштувати</a></div>`;
+      return `<details class="pt-pick"><summary>Де шукати (${sel ? av.filter(p => sel.includes(p.key)).length : av.length} з ${av.length}) · <a href="/portals" style="color:#7dd3fc">налаштування кабінетів</a></summary>
+        ${av.map(p => `<label><input type="checkbox" data-pt="${p.key}" ${!sel || sel.includes(p.key) ? "checked" : ""}>${escH(p.name)}</label>`).join("")}</details>`;
+    }
+    document.addEventListener("change", e => {
+      if (!e.target.matches("[data-pt]")) return;
+      localStorage.setItem(PT_KEY, JSON.stringify([...document.querySelectorAll("[data-pt]:checked")].map(x => x.dataset.pt)));
+    });
+    function ptRender(d) {
+      const chips = (d.results || []).map(r => {
+        const n = (r.items || []).length;
+        const cls = r.status === "ok" ? (n ? "ok" : "none") : "bad";
+        const PT_ST = { captcha: "🧩 потрібен ручний вхід", login_failed: "⛔ вхід не вдався", locked: "⏸️ пауза після помилки входу",
+          timeout: "⏱️ не встиг", error: "⚠️ помилка", no_creds: "🔑 немає логіна" };
+        const txt = r.status === "ok" ? (n ? `${n}` : "0") : (PT_ST[r.status] || r.status);
+        return `<span class="pt-chip ${cls}" title="${escH(r.message || "")}${r.cached ? " (з кешу)" : ""}">${escH(r.name)}: ${escH(txt)}</span>`;
+      }).concat((d.pending || []).map(n => `<span class="pt-chip wait">${escH(n)}: шукаю…</span>`)).join("");
+      const items = [].concat(...(d.results || []).map(r => r.items || []));
+      items.sort((a, b) => (b.score - a.score) || ((a.price || 1e12) - (b.price || 1e12)));
+      const priced = items.filter(x => x.price > 0);
+      let sum = d.done ? `Кабінети постачальників: знайдено ${items.length} позицій` : `Шукаю в кабінетах… ${d.elapsed || 0} с`;
+      if (priced.length) {
+        const best = priced.reduce((a, b) => (a.price <= b.price ? a : b));
+        sum += ` · найдешевше ${fmtUah(best.price)} (${best.site})`;
+      }
+      if (d.error) sum += ` · ${d.error}`;
+      webBox.innerHTML = `<div class="web-sum">${escH(sum)}<div class="pt-chips">${chips}</div>${ptPicker()}
+        <div class="src">Ціни в доларах/євро переведено за курсом НБУ; оригінал — у характеристиках товару.</div></div>`;
+      webBox.classList.add("show");
+      currentPage = 1; totalPages = items.length ? 1 : 0; pager.classList.remove("show");
+      if (items.length || d.done) renderCards(items);
+      if (!items.length && d.done) results.innerHTML = '<div class="empty">У кабінетах нічого не знайдено.</div>';
+      else if (!items.length) results.innerHTML = "";
+    }
+    async function doPortalSearch() {
+      const q = qEl.value.trim();
+      if (!q) { status.textContent = "Введіть, що шукати"; return; }
+      clearTimeout(timer); clearTimeout(ptTimer);
+      aiBox.classList.remove("show");
+      btnPortals.disabled = true;
+      try {
+        if (!ptList) { const r = await fetch("/api/portals"); ptList = (await r.json()).portals || []; }
+        const sel = ptSel();
+        const res = await fetch("/api/portal-search", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ q, portals: sel || null }) });
+        const d = await res.json();
+        if (!res.ok || !d.ok) {
+          status.textContent = d.message || "Помилка";
+          webBox.innerHTML = `<div class="web-sum">${escH(d.message || "Помилка")}${ptPicker()}</div>`; webBox.classList.add("show");
+          btnPortals.disabled = false; return;
+        }
+        ptJob = d.job;
+        status.textContent = "🏢 Шукаю в кабінетах постачальників… це може тривати до 1–2 хв, результати з'являються по мірі готовності";
+        const tick = async () => {
+          if (ptJob !== d.job) return;
+          try {
+            const r = await fetch("/api/portal-search/" + d.job); const v = await r.json();
+            ptRender(v);
+            if (v.done) {
+              btnPortals.disabled = false;
+              const n = [].concat(...v.results.map(x => x.items || [])).length;
+              status.textContent = `🏢 Кабінети: ${n} позицій з ${v.results.length} сайтів`;
+              return;
+            }
+          } catch (e) {}
+          ptTimer = setTimeout(tick, 2000);
+        };
+        tick();
+      } catch (e) {
+        status.textContent = "Помилка мережі"; btnPortals.disabled = false;
+      }
+    }
+    btnPortals.addEventListener("click", doPortalSearch);
 
     async function doPhotoSearch(file) {
       if (!file || !aiEnabled) return;

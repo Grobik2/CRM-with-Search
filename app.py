@@ -76,6 +76,17 @@ def _start_onec_sync():
     onec.start_auto_sync()
 
 
+# Пошук у кабінетах постачальників без API (Playwright, автологін з .env)
+import supplier_portals
+from crm.auth import admin_user as crm_admin_user
+app.include_router(supplier_portals.build_router(crm_admin_user))
+
+
+@app.get("/portals", response_class=HTMLResponse)
+async def portals_page(request: Request):
+    return templates.TemplateResponse(request, "portals.html", {})
+
+
 # Шаблони КП під замовників
 import kp_templates
 from kp_routes import router as kp_router
