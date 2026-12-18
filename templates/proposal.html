@@ -30,6 +30,14 @@
     .marg.neg .v{color:var(--red)!important;-webkit-text-fill-color:var(--red)}
     .gm{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
     @media (max-width:900px){ .tot{grid-template-columns:1fr 1fr} }
+    .c1{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:8px}
+    .c1 .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)} .c1 .dot.ok{background:#34d399} .c1 .dot.err{background:var(--red)}
+    .cust{position:relative}
+    .p1c{border:0;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:999px;white-space:nowrap}
+    .p1c.ok{background:rgba(52,211,153,.14);color:#34d399} .p1c.nw{background:rgba(251,191,36,.16);color:#fbbf24}
+    .p1c.amb{background:rgba(248,113,113,.14);color:var(--red)}
+    .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:50}
+    .modal .card{background:#111c32;border:1px solid var(--line2);border-radius:16px;padding:18px;width:min(640px,92vw);max-height:80vh;overflow:auto}
   </style>
 </head>
 <body>
@@ -38,12 +46,15 @@
     <div>
       <h1>🧾 Комерційна <span class="g">пропозиція</span></h1>
       <div class="sub">Товари, вибрані в «Пошуку» та «Проєкті з Excel», потрапляють сюди автоматично</div>
+      <div class="c1 hidden" id="c1bar"><span class="dot" id="c1dot"></span><span id="c1txt"></span>
+        <button class="btn small" id="c1sync" type="button">Оновити з 1С</button></div>
     </div>
   </div>
 
   <div class="box">
     <div class="grid g3">
-      <div><label class="f">Замовник</label><input id="customer" placeholder="Назва компанії або ПІБ" /></div>
+      <div class="cust"><label class="f">Замовник</label><input id="customer" placeholder="Назва компанії або ПІБ" autocomplete="off" />
+        <div class="dd hidden" id="cdd"></div><div class="s" id="custInfo" style="margin-top:4px"></div></div>
       <div><label class="f">№ пропозиції</label><input id="number" placeholder="авто" /></div>
       <div><label class="f">Примітка</label><input id="note" placeholder="Напр.: ціни дійсні 5 днів, доставка за рахунок постачальника" /></div>
     </div>
@@ -68,7 +79,7 @@
     <table>
       <thead><tr>
         <th>#</th><th>Найменування</th><th class="num">Закупка</th><th class="num">К-сть</th><th class="num">Націнка %</th>
-        <th class="num">Ціна клієнту</th><th class="num">Сума</th><th></th>
+        <th class="num">Ціна клієнту</th><th class="num">Сума</th><th class="c1col hidden">1С</th><th></th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
@@ -143,6 +154,7 @@ function render(){
       <td class="num"><input type="number" class="in" style="width:112px" step="0.01" min="0" data-f="client_price" data-k="${esc(k)}"
             value="${p.client_price != null && p.client_price !== "" ? p.client_price : ""}" placeholder="${fmt(sp)}"></td>
       <td class="num money"><b>${fmt(sp * q)}</b></td>
+      <td class="c1col hidden" data-c1="${esc(k)}"></td>
       <td><button class="del" data-del="${esc(k)}" title="Прибрати">×</button></td></tr>`;
   }).join("");
   const margin = sell - buy, pct = sell ? margin / sell * 100 : 0, vat = sell * 0.2 / 1.2;
@@ -161,7 +173,98 @@ function render(){
     save(m); render();
   });
   document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { const m = load(); delete m[el.dataset.del]; save(m); render(); });
+  c1Annotate();
 }
+
+// --- 1С: стан, зіставлення товарів, покупець
+let C1 = { on:false };
+async function c1Status(){
+  try { const r = await fetch("/api/1c/status", { credentials:"same-origin" }); C1 = await r.json(); C1.on = !!C1.configured; } catch(e){ C1 = { on:false }; }
+  $("#c1bar").classList.toggle("hidden", !C1.on);
+  if (!C1.on) return;
+  const L = C1.last || {};
+  $("#c1dot").className = "dot " + (L.ok === false ? "err" : (L.at ? "ok" : ""));
+  $("#c1txt").textContent = (C1.mock ? "1С (тестові дані): " : "1С: ") + (L.at ? `оновлено ${L.at} · ${C1.items} товарів · ${C1.partners} контрагентів` : "ще не оновлювалось")
+    + (L.ok === false && L.error ? ` · помилка: ${L.error}` : "");
+}
+$("#c1sync").onclick = async () => {
+  $("#c1sync").disabled = true; toast("Оновлюю довідники з 1С…");
+  try { const r = await fetch("/api/1c/sync", { method:"POST", credentials:"same-origin" }); const j = await r.json(); toast(j.message || "Готово"); }
+  catch(e){ toast("Помилка зв'язку з 1С"); }
+  $("#c1sync").disabled = false; await c1Status(); render();
+};
+let c1Tmr;
+function c1Annotate(){
+  document.querySelectorAll(".c1col").forEach(el => el.classList.toggle("hidden", !C1.on));
+  if (!C1.on) return;
+  clearTimeout(c1Tmr); c1Tmr = setTimeout(async () => {
+    const map = load(), keys = Object.keys(map); if (!keys.length) return;
+    let res = [];
+    try {
+      const r = await fetch("/api/1c/match", { method:"POST", headers:{"Content-Type":"application/json"}, credentials:"same-origin",
+        body: JSON.stringify({ items: keys.map(k => ({ sku: map[k].sku, name: map[k].name, site: map[k].site })) }) });
+      res = (await r.json()).results || [];
+    } catch(e){ return; }
+    keys.forEach((k, i) => {
+      const td = document.querySelector(`[data-c1="${CSS.escape(k)}"]`), m = res[i]; if (!td || !m) return;
+      if (m.onec) td.innerHTML = `<button class="p1c ok" data-lk="${esc(k)}" title="${esc(m.onec.name)}">✓ ${esc(m.onec.code || m.onec.sku || "є")}</button>`;
+      else if (m.status === "ambiguous") td.innerHTML = `<button class="p1c amb" data-lk="${esc(k)}">кілька — вибрати</button>`;
+      else td.innerHTML = `<button class="p1c nw" data-lk="${esc(k)}">новий</button>`;
+    });
+    document.querySelectorAll("[data-lk]").forEach(b => b.onclick = () => c1LinkDialog(b.dataset.lk));
+  }, 300);
+}
+function c1LinkDialog(k){
+  const p = load()[k]; if (!p) return;
+  if (!p.sku) { toast("У позиції немає артикулу постачальника — прив'язка неможлива"); return; }
+  const w = document.createElement("div"); w.className = "modal";
+  w.innerHTML = `<div class="card"><h3 style="margin-top:0">Прив'язати до товару 1С</h3>
+    <div class="s" style="margin-bottom:10px">${esc(p.name)} · ${esc(p.site)} · арт. ${esc(p.sku)}</div>
+    <input id="lq" placeholder="Назва, артикул або код у 1С" autocomplete="off" value="${esc(p.sku)}">
+    <div id="lres" style="margin-top:10px"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn small" id="lx" type="button">Закрити</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => w.remove(); w.querySelector("#lx").onclick = close; w.onclick = e => { if (e.target === w) close(); };
+  let t; const run = async () => {
+    const q = w.querySelector("#lq").value.trim(); if (q.length < 2) return;
+    const r = await fetch("/api/1c/items?q=" + encodeURIComponent(q), { credentials:"same-origin" });
+    const list = (await r.json()).results || [];
+    w.querySelector("#lres").innerHTML = list.length ? list.map((x, i) => `<div class="dd" style="position:static;box-shadow:none;margin-bottom:6px"><div class="it" data-i="${i}">
+      <div class="t"><div class="nm">${esc(x.name)}</div><div class="s">код ${esc(x.code)}${x.sku ? " · арт. " + esc(x.sku) : ""}</div></div><div class="plus">✓</div></div></div>`).join("")
+      : `<div class="s">Нічого не знайдено в 1С</div>`;
+    w.querySelectorAll("[data-i]").forEach(el => el.onclick = async () => {
+      const x = list[+el.dataset.i];
+      const r2 = await fetch("/api/1c/link", { method:"POST", headers:{"Content-Type":"application/json"}, credentials:"same-origin",
+        body: JSON.stringify({ site: p.site, sku: p.sku, ref_key: x.ref_key }) });
+      const j = await r2.json(); toast(j.ok ? "Прив'язано: " + x.name.slice(0, 40) : (j.message || "Помилка")); if (j.ok) { close(); render(); }
+    });
+  };
+  w.querySelector("#lq").oninput = () => { clearTimeout(t); t = setTimeout(run, 250); }; run(); w.querySelector("#lq").focus();
+}
+function custInfo(){
+  if (!C1.on) { $("#custInfo").textContent = ""; return; }
+  $("#custInfo").innerHTML = meta.customer_ref
+    ? `<span class="p1c ok">✓ з 1С · код ${esc(meta.customer_code || "")}${meta.customer_edrpou ? " · ЄДРПОУ " + esc(meta.customer_edrpou) : ""}</span>`
+    : (meta.customer ? `<span class="p1c nw">новий — немає в 1С</span>` : "");
+}
+let cTmr;
+$("#customer").addEventListener("input", () => {
+  meta.customer_ref = meta.customer_code = meta.customer_edrpou = ""; localStorage.setItem(META_KEY, JSON.stringify(meta)); custInfo();
+  if (!C1.on) return; clearTimeout(cTmr); cTmr = setTimeout(async () => {
+    const q = $("#customer").value.trim(); if (q.length < 2) { $("#cdd").classList.add("hidden"); return; }
+    const r = await fetch("/api/1c/partners?q=" + encodeURIComponent(q), { credentials:"same-origin" }); const list = (await r.json()).results || [];
+    $("#cdd").innerHTML = list.length ? list.map((x, i) => `<div class="it" data-ci="${i}"><div class="t"><div class="nm">${esc(x.name)}</div>
+      <div class="s">код ${esc(x.code)}${x.edrpou ? " · ЄДРПОУ " + esc(x.edrpou) : ""}${x.ipn ? " · ІПН " + esc(x.ipn) : ""}</div></div></div>`).join("")
+      : `<div class="none">У 1С не знайдено — буде новий контрагент</div>`;
+    $("#cdd").classList.remove("hidden");
+    document.querySelectorAll("[data-ci]").forEach(el => el.onclick = () => {
+      const x = list[+el.dataset.ci];
+      Object.assign(meta, { customer: x.name, customer_ref: x.ref_key, customer_code: x.code, customer_edrpou: x.edrpou || x.ipn || "" });
+      localStorage.setItem(META_KEY, JSON.stringify(meta)); $("#customer").value = x.name; $("#cdd").classList.add("hidden"); custInfo();
+    });
+  }, 250);
+});
+document.addEventListener("click", e => { if (!e.target.closest(".cust")) $("#cdd").classList.add("hidden"); });
 
 // --- додати з прайсів
 let tmr, found = [], kIdx = -1;
@@ -227,10 +330,11 @@ $("#kp").onclick = async () => {
   await download("/api/export-selected", { items: it, customer: meta.customer || "", note: meta.note || "", number: meta.number || "" }, "KP_CVIT.xlsx");
   toast("КП завантажено");
 };
-$("#x1c").onclick = () => download("/api/export-1c", { items: items() }, "1C_import.xlsx");
+$("#x1c").onclick = () => download("/api/export-1c", { items: items(), customer: meta.customer || "", customer_ref: meta.customer_ref || "", number: meta.number || "" }, "1C_import.xlsx");
 
 window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });
 render();
+c1Status().then(() => { custInfo(); render(); });
 </script>
 {% endraw %}
 </body>

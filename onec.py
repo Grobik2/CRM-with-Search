@@ -1,0 +1,432 @@
+"""
+Зв'язок CRM з BAS (1С) через стандартний інтерфейс OData.
+
+Що робить:
+  * читає з 1С довідники «Номенклатура» та «Контрагенти» (лише читання, в 1С нічого не пише);
+  * зберігає їх у окремій базі onec.db (вона НЕ очищається при оновленні прайсів);
+  * зіставляє товари з прайсів з номенклатурою 1С (прив'язка → артикул → назва),
+    щоб у 1С не створювались дублікати;
+  * шукає покупців/постачальників серед контрагентів 1С (назва, код, ЄДРПОУ/ІПН).
+
+Налаштування — у .env (див. .env.example, блок ONEC_*).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import sqlite3
+import threading
+import time
+from datetime import datetime
+from urllib.parse import quote
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+_lock = threading.Lock()
+
+SKU_PATTERNS = ["артикул", "sku"]
+EDRPOU_PATTERNS = ["єдрпоу", "едрпоу", "окпо", "edrpou"]
+IPN_PATTERNS = ["іпн", "ипн", "инн", "ipn"]
+
+
+# ---------------------------------------------------------------- налаштування
+def _env(name: str, default: str = "") -> str:
+    return (os.getenv(name, default) or default).strip()
+
+
+def settings() -> dict:
+    return {
+        "url": _env("ONEC_ODATA_URL").rstrip("/"),
+        "user": _env("ONEC_USER"),
+        "password": os.getenv("ONEC_PASSWORD", ""),
+        "verify_ssl": _env("ONEC_VERIFY_SSL", "1") != "0",
+        "items_entity": _env("ONEC_ENTITY_ITEMS", "Catalog_Номенклатура"),
+        "partners_entity": _env("ONEC_ENTITY_PARTNERS", "Catalog_Контрагенти"),
+        "field_sku": _env("ONEC_FIELD_SKU"),
+        "field_edrpou": _env("ONEC_FIELD_EDRPOU"),
+        "field_ipn": _env("ONEC_FIELD_IPN"),
+        "mock_file": _env("ONEC_MOCK_FILE"),
+        "db_path": _env("ONEC_DB_PATH", "onec.db"),
+        "page_size": int(_env("ONEC_PAGE_SIZE", "1000") or 1000),
+    }
+
+
+def configured() -> bool:
+    s = settings()
+    return bool(s["url"] or s["mock_file"])
+
+
+# ---------------------------------------------------------------- нормалізація
+def norm_sku(s) -> str:
+    return re.sub(r"[\s\-_./\\]+", "", str(s or "")).lower()
+
+
+def norm_name(s) -> str:
+    s = str(s or "").lower().replace("ё", "е")
+    s = re.sub(r"[^\w]+", " ", s, flags=re.UNICODE)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def norm_code(s) -> str:
+    return re.sub(r"\D+", "", str(s or ""))
+
+
+# ---------------------------------------------------------------- база
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS onec_items (
+    ref_key   TEXT PRIMARY KEY,
+    code      TEXT,
+    name      TEXT,
+    sku       TEXT,
+    sku_norm  TEXT,
+    name_norm TEXT,
+    is_folder INTEGER DEFAULT 0,
+    deleted   INTEGER DEFAULT 0,
+    seen_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_onec_items_sku  ON onec_items(sku_norm);
+CREATE INDEX IF NOT EXISTS idx_onec_items_name ON onec_items(name_norm);
+CREATE INDEX IF NOT EXISTS idx_onec_items_code ON onec_items(code);
+
+CREATE TABLE IF NOT EXISTS onec_partners (
+    ref_key   TEXT PRIMARY KEY,
+    code      TEXT,
+    name      TEXT,
+    name_norm TEXT,
+    edrpou    TEXT,
+    ipn       TEXT,
+    is_folder INTEGER DEFAULT 0,
+    deleted   INTEGER DEFAULT 0,
+    seen_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_onec_partners_name   ON onec_partners(name_norm);
+CREATE INDEX IF NOT EXISTS idx_onec_partners_edrpou ON onec_partners(edrpou);
+
+-- ручні прив'язки: «товар постачальника X з артикулом Y = товар 1С»
+CREATE TABLE IF NOT EXISTS onec_links (
+    supplier   TEXT NOT NULL,
+    sku_norm   TEXT NOT NULL,
+    ref_key    TEXT NOT NULL,
+    created_at TEXT,
+    PRIMARY KEY (supplier, sku_norm)
+);
+
+CREATE TABLE IF NOT EXISTS onec_meta (key TEXT PRIMARY KEY, value TEXT);
+"""
+
+
+def connect() -> sqlite3.Connection:
+    conn = sqlite3.connect(settings()["db_path"], timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(SCHEMA)
+    return conn
+
+
+def _meta_set(conn, key, value):
+    conn.execute(
+        "INSERT INTO onec_meta(key, value) VALUES(?, ?) "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (key, json.dumps(value, ensure_ascii=False)),
+    )
+
+
+def _meta_get(conn, key, default=None):
+    row = conn.execute("SELECT value FROM onec_meta WHERE key = ?", (key,)).fetchone()
+    if not row:
+        return default
+    try:
+        return json.loads(row["value"])
+    except Exception:
+        return default
+
+
+# ---------------------------------------------------------------- читання з 1С
+def _pick(row: dict, override: str, patterns: list[str]):
+    if override:
+        return row.get(override)
+    for k, v in row.items():
+        lk = k.lower()
+        if lk.endswith("_key") or lk.endswith("_type"):
+            continue
+        if any(p in lk for p in patterns):
+            return v
+    return None
+
+
+def fetch_all(entity: str, client: httpx.Client | None = None) -> list[dict]:
+    """Усі записи сутності OData (з посторінковим читанням)."""
+    s = settings()
+    if s["mock_file"]:
+        with open(s["mock_file"], encoding="utf-8") as f:
+            return list(json.load(f).get(entity, []))
+    if not s["url"]:
+        raise RuntimeError("Не задано ONEC_ODATA_URL у .env")
+
+    own = client is None
+    if own:
+        client = httpx.Client(
+            auth=(s["user"], s["password"]) if s["user"] else None,
+            verify=s["verify_ssl"],
+            timeout=httpx.Timeout(120.0, connect=20.0),
+        )
+    try:
+        out, skip, size = [], 0, max(50, s["page_size"])
+        url = f"{s['url']}/{quote(entity)}"
+        while True:
+            r = client.get(url, params={"$format": "json", "$top": size, "$skip": skip})
+            if r.status_code == 401:
+                raise RuntimeError("1С відхилила логін/пароль (ONEC_USER / ONEC_PASSWORD)")
+            if r.status_code == 404:
+                raise RuntimeError(
+                    f"Об'єкт «{entity}» не знайдено в OData. Перевірте назву в "
+                    f"{s['url']}/$metadata і чи ввімкнено його в складі OData"
+                )
+            r.raise_for_status()
+            page = r.json().get("value", [])
+            out.extend(page)
+            if len(page) < size:
+                return out
+            skip += size
+    finally:
+        if own:
+            client.close()
+
+
+def _item_row(r: dict, s: dict, now: str) -> tuple:
+    sku = _pick(r, s["field_sku"], SKU_PATTERNS) or ""
+    name = r.get("Description") or ""
+    return (
+        r.get("Ref_Key"), str(r.get("Code") or "").strip(), name, str(sku).strip(),
+        norm_sku(sku), norm_name(name), int(bool(r.get("IsFolder"))),
+        int(bool(r.get("DeletionMark"))), now,
+    )
+
+
+def _partner_row(r: dict, s: dict, now: str) -> tuple:
+    name = r.get("Description") or ""
+    return (
+        r.get("Ref_Key"), str(r.get("Code") or "").strip(), name, norm_name(name),
+        norm_code(_pick(r, s["field_edrpou"], EDRPOU_PATTERNS)),
+        norm_code(_pick(r, s["field_ipn"], IPN_PATTERNS)),
+        int(bool(r.get("IsFolder"))), int(bool(r.get("DeletionMark"))), now,
+    )
+
+
+def sync(client: httpx.Client | None = None) -> dict:
+    """Повне оновлення довідників з 1С. Повертає підсумок для інтерфейсу."""
+    if not _lock.acquire(blocking=False):
+        return {"ok": False, "message": "Синхронізація з 1С уже виконується"}
+    started = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        s = settings()
+        items = fetch_all(s["items_entity"], client)
+        partners = fetch_all(s["partners_entity"], client)
+        now = datetime.now().isoformat(timespec="microseconds")  # мітка цього прогону
+        conn = connect()
+        try:
+            conn.executemany(
+                """INSERT INTO onec_items(ref_key, code, name, sku, sku_norm, name_norm, is_folder, deleted, seen_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(ref_key) DO UPDATE SET code=excluded.code, name=excluded.name, sku=excluded.sku,
+                     sku_norm=excluded.sku_norm, name_norm=excluded.name_norm, is_folder=excluded.is_folder,
+                     deleted=excluded.deleted, seen_at=excluded.seen_at""",
+                [_item_row(r, s, now) for r in items if r.get("Ref_Key")],
+            )
+            conn.executemany(
+                """INSERT INTO onec_partners(ref_key, code, name, name_norm, edrpou, ipn, is_folder, deleted, seen_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(ref_key) DO UPDATE SET code=excluded.code, name=excluded.name, name_norm=excluded.name_norm,
+                     edrpou=excluded.edrpou, ipn=excluded.ipn, is_folder=excluded.is_folder,
+                     deleted=excluded.deleted, seen_at=excluded.seen_at""",
+                [_partner_row(r, s, now) for r in partners if r.get("Ref_Key")],
+            )
+            # записи, яких більше немає в 1С, позначаємо видаленими (не стираємо — на них можуть бути прив'язки)
+            conn.execute("UPDATE onec_items SET deleted = 1 WHERE seen_at < ?", (now,))
+            conn.execute("UPDATE onec_partners SET deleted = 1 WHERE seen_at < ?", (now,))
+            info = {"ok": True, "at": started, "items": len(items), "partners": len(partners), "error": None}
+            _meta_set(conn, "last_sync", info)
+            conn.commit()
+        finally:
+            conn.close()
+        return {**info, "message": f"1С: отримано {len(items)} записів номенклатури, {len(partners)} контрагентів"}
+    except Exception as e:
+        logger.exception("1С sync")
+        try:
+            conn = connect()
+            prev = _meta_get(conn, "last_sync", {}) or {}
+            _meta_set(conn, "last_sync", {**prev, "ok": False, "error": str(e), "error_at": started})
+            conn.commit()
+            conn.close()
+        except Exception:
+            pass
+        return {"ok": False, "message": str(e)}
+    finally:
+        _lock.release()
+
+
+def status() -> dict:
+    if not configured():
+        return {"configured": False}
+    conn = connect()
+    try:
+        last = _meta_get(conn, "last_sync", {}) or {}
+        n_items = conn.execute("SELECT COUNT(*) FROM onec_items WHERE deleted=0 AND is_folder=0").fetchone()[0]
+        n_part = conn.execute("SELECT COUNT(*) FROM onec_partners WHERE deleted=0 AND is_folder=0").fetchone()[0]
+        n_links = conn.execute("SELECT COUNT(*) FROM onec_links").fetchone()[0]
+    finally:
+        conn.close()
+    return {"configured": True, "last": last, "items": n_items, "partners": n_part, "links": n_links,
+            "mock": bool(settings()["mock_file"])}
+
+
+# ---------------------------------------------------------------- зіставлення
+_ITEM_COLS = "ref_key, code, name, sku"
+_ALIVE = "deleted = 0 AND is_folder = 0"
+
+
+def _item(r) -> dict:
+    return {"ref_key": r["ref_key"], "code": r["code"], "name": r["name"], "sku": r["sku"]}
+
+
+def match_items(items: list[dict]) -> list[dict]:
+    """
+    Для кожної позиції {sku, name, site} повертає:
+      status: linked | sku | name | ambiguous | new
+      onec:   {ref_key, code, name, sku} або None
+      candidates: до 5 варіантів, якщо збіг неоднозначний
+    """
+    conn = connect()
+    try:
+        out = []
+        for p in items:
+            sku_n = norm_sku(p.get("sku"))
+            name_n = norm_name(p.get("name"))
+            site = str(p.get("site") or "")
+            res = {"status": "new", "onec": None, "candidates": []}
+            if sku_n:
+                link = conn.execute(
+                    f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = "
+                    f"(SELECT ref_key FROM onec_links WHERE supplier = ? AND sku_norm = ?) AND deleted = 0",
+                    (site, sku_n),
+                ).fetchone()
+                if link:
+                    out.append({"status": "linked", "onec": _item(link), "candidates": []})
+                    continue
+                rows = conn.execute(
+                    f"SELECT {_ITEM_COLS} FROM onec_items WHERE sku_norm = ? AND {_ALIVE} LIMIT 6", (sku_n,)
+                ).fetchall()
+                if len(rows) == 1:
+                    out.append({"status": "sku", "onec": _item(rows[0]), "candidates": []})
+                    continue
+                if len(rows) > 1:
+                    res = {"status": "ambiguous", "onec": None, "candidates": [_item(r) for r in rows[:5]]}
+            if res["status"] == "new" and name_n:
+                rows = conn.execute(
+                    f"SELECT {_ITEM_COLS} FROM onec_items WHERE name_norm = ? AND {_ALIVE} LIMIT 6", (name_n,)
+                ).fetchall()
+                if len(rows) == 1:
+                    res = {"status": "name", "onec": _item(rows[0]), "candidates": []}
+                elif len(rows) > 1:
+                    res = {"status": "ambiguous", "onec": None, "candidates": [_item(r) for r in rows[:5]]}
+            out.append(res)
+        return out
+    finally:
+        conn.close()
+
+
+def search_items(q: str, limit: int = 20) -> list[dict]:
+    q = (q or "").strip()
+    if not q:
+        return []
+    conn = connect()
+    try:
+        rows = conn.execute(
+            f"""SELECT {_ITEM_COLS} FROM onec_items
+                WHERE {_ALIVE} AND (code = ? OR sku_norm = ? OR name_norm LIKE ?)
+                ORDER BY (code = ?) DESC, (sku_norm = ?) DESC, name LIMIT ?""",
+            (q, norm_sku(q), f"%{norm_name(q)}%", q, norm_sku(q), limit),
+        ).fetchall()
+        return [_item(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def link_item(supplier: str, sku: str, ref_key: str) -> dict:
+    sku_n = norm_sku(sku)
+    if not sku_n:
+        return {"ok": False, "message": "У позиції немає артикулу постачальника — прив'язати не можна"}
+    conn = connect()
+    try:
+        row = conn.execute(f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = ?", (ref_key,)).fetchone()
+        if not row:
+            return {"ok": False, "message": "Товар 1С не знайдено (оновіть довідники)"}
+        conn.execute(
+            "INSERT INTO onec_links(supplier, sku_norm, ref_key, created_at) VALUES(?,?,?,?) "
+            "ON CONFLICT(supplier, sku_norm) DO UPDATE SET ref_key = excluded.ref_key, created_at = excluded.created_at",
+            (str(supplier or ""), sku_n, ref_key, datetime.now().isoformat(timespec="seconds")),
+        )
+        conn.commit()
+        return {"ok": True, "onec": _item(row)}
+    finally:
+        conn.close()
+
+
+def search_partners(q: str, limit: int = 15) -> list[dict]:
+    q = (q or "").strip()
+    if not q:
+        return []
+    digits = norm_code(q)
+    conn = connect()
+    try:
+        rows = conn.execute(
+            """SELECT ref_key, code, name, edrpou, ipn FROM onec_partners
+               WHERE deleted = 0 AND is_folder = 0 AND (
+                   name_norm LIKE ? OR code = ? OR (? <> '' AND (edrpou = ? OR ipn = ?)))
+               ORDER BY (edrpou = ? OR code = ?) DESC, name LIMIT ?""",
+            (f"%{norm_name(q)}%", q, digits, digits, digits, digits, q, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def get_partner(ref_key: str) -> dict | None:
+    if not ref_key:
+        return None
+    conn = connect()
+    try:
+        r = conn.execute(
+            "SELECT ref_key, code, name, edrpou, ipn FROM onec_partners WHERE ref_key = ?", (ref_key,)
+        ).fetchone()
+        return dict(r) if r else None
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------- автооновлення
+def start_auto_sync():
+    if not configured():
+        print("[1С] не налаштовано (ONEC_ODATA_URL порожній) — синхронізація вимкнена")
+        return
+    try:
+        hours = float(_env("ONEC_SYNC_HOURS", "6") or 6)
+    except ValueError:
+        hours = 6.0
+    if hours <= 0:
+        print("[1С] автооновлення вимкнено (ONEC_SYNC_HOURS<=0)")
+        return
+    sec = max(600, int(hours * 3600))
+
+    def loop():
+        time.sleep(30)
+        while True:
+            res = sync()
+            print(f"[1С] {res.get('message')}")
+            time.sleep(sec)
+
+    threading.Thread(target=loop, daemon=True).start()
+    print(f"[1С] автооновлення довідників кожні {hours} год")

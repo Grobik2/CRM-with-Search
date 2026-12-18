@@ -63,6 +63,16 @@ app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="stati
 # CRM задач доступна за адресою /crm/ (свій логін для кожного співробітника)
 app.mount("/crm", crm_app)
 
+# Зв'язок з 1С (BAS): довідники номенклатури й контрагентів, зіставлення товарів
+import onec
+from onec_routes import router as onec_router
+app.include_router(onec_router)
+
+
+@app.on_event("startup")
+def _start_onec_sync():
+    onec.start_auto_sync()
+
 
 @app.get("/crm", include_in_schema=False)
 async def crm_redirect():
@@ -892,7 +902,13 @@ async def api_export_1c(request: Request):
     wb = Workbook()
     ws = wb.active
     ws.title = "1C"
-    headers = ["Артикул", "Назва", "Кількість", "Ціна", "Сума", "Од.", "Постачальник"]
+    headers = ["Артикул", "Назва", "Кількість", "Ціна", "Сума", "Од.", "Постачальник",
+               "Код 1С", "Артикул 1С", "Назва в 1С", "Статус 1С"]
+    items = [p for p in items if isinstance(p, dict)]
+    matches = onec.match_items(items) if onec.configured() else [None] * len(items)
+    status_txt = {"linked": "є в 1С (прив'язка)", "sku": "є в 1С (артикул)", "name": "є в 1С (назва)",
+                  "ambiguous": "кілька збігів — перевірити", "new": "НОВИЙ — немає в 1С"}
+    new_fill = PatternFill("solid", fgColor="FFF2CC")
     ws.append(headers)
     header_font = Font(bold=True, color="FFFFFF")
     fill = PatternFill("solid", fgColor="1A6FD4")
@@ -907,9 +923,7 @@ async def api_export_1c(request: Request):
         cell.font = header_font
         cell.fill = fill
         cell.alignment = Alignment(horizontal="center")
-    for p in items:
-        if not isinstance(p, dict):
-            continue
+    for p, m in zip(items, matches):
         try:
             qty = float(p.get("qty") or 1) or 1
         except (TypeError, ValueError):
@@ -937,17 +951,38 @@ async def api_export_1c(request: Request):
             round(qty * price, 2),
             "шт",
             p.get("site") or "",
+            *(((m or {}).get("onec") or {}).get(k, "") for k in ("code", "sku", "name")),
+            status_txt.get((m or {}).get("status"), "") if m else "1С не підключено",
         ])
-    for row in ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=7):
+        if m and m.get("status") in ("new", "ambiguous"):
+            for c in ws[ws.max_row]:
+                c.fill = new_fill
+    for row in ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=len(headers)):
         for cell in row:
             cell.border = thin
-    for col, w in enumerate([18, 55, 10, 12, 12, 8, 16], 1):
-        ws.column_dimensions[chr(64 + col) if col < 27 else "A"].width = w
     from openpyxl.utils import get_column_letter
-    for i, w in enumerate([18, 55, 10, 12, 12, 8, 16], 1):
+    for i, w in enumerate([18, 55, 10, 12, 12, 8, 16, 12, 16, 45, 24], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
-    ws.auto_filter.ref = f"A1:G{ws.max_row}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
     ws.freeze_panes = "A2"
+
+    # Реквізити пропозиції та покупець з 1С — окремим аркушем, щоб таблиця товарів лишалась «чистою» для імпорту
+    buyer = onec.get_partner(body.get("customer_ref") or "") if onec.configured() else None
+    req = wb.create_sheet("Реквізити")
+    for row in [
+        ("Покупець", (buyer or {}).get("name") or body.get("customer") or ""),
+        ("Код покупця в 1С", (buyer or {}).get("code") or ""),
+        ("ЄДРПОУ / ІПН", (buyer or {}).get("edrpou") or (buyer or {}).get("ipn") or ""),
+        ("Статус покупця", ("є в 1С" if buyer else ("НОВИЙ — немає в 1С" if body.get("customer") else ""))),
+        ("№ пропозиції", body.get("number") or ""),
+        ("Дата", _dt.now().strftime("%d.%m.%Y")),
+        ("Позицій нових (немає в 1С)", sum(1 for m in matches if m and m.get("status") == "new")),
+    ]:
+        req.append(row)
+    for c in req["A"]:
+        c.font = Font(bold=True)
+    req.column_dimensions["A"].width = 30
+    req.column_dimensions["B"].width = 50
 
     buf = BytesIO()
     wb.save(buf)
