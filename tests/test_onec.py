@@ -192,3 +192,14 @@ def test_import_without_code_column(onec_file):
     assert r["ok"] and m.search_items("00-123")[0]["name"] == "Товар"
     r = m.import_excel(_xlsx([["Найменування", "Код за ЄДРПОУ"], ["ТОВ Ромашка", "11112222"]]), "partners")
     assert r["ok"] and m.search_partners("11112222")[0]["name"] == "ТОВ Ромашка"
+
+
+def test_same_sku_different_items_kept(onec_file):
+    m = onec_file
+    r = m.import_excel(_xlsx([["Найменування", "Артикул"],
+                              ["Кабель UTP cat.5e 305м", "UTP5E-305"],
+                              ["Кабель UTP cat.5e 305м (сірий)", "UTP5E-305"],
+                              ["Кабель UTP cat.5e 305м", "UTP5E-305"]]), "items")
+    assert r["ok"] and "об'єднано" in r["message"]
+    assert m.status()["items"] == 2
+    assert m.match_items([{"sku": "UTP5E-305", "name": "", "site": "X"}])[0]["status"] == "ambiguous"

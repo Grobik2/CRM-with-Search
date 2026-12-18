@@ -390,9 +390,10 @@ def import_excel(data: bytes, kind: str) -> dict:
         if code:
             key = "code:" + code
         elif kind == "items" and c_sku is not None and norm_sku(r[c_sku]):
-            key = "sku:" + norm_sku(r[c_sku])
+            # різні товари 1С можуть мати однаковий артикул — тому ключ «артикул + назва»
+            key = "sku:" + norm_sku(r[c_sku]) + "|" + norm_name(name)
         elif kind == "partners" and (norm_code(r[c_edr]) if c_edr is not None else ""):
-            key = "edrpou:" + norm_code(r[c_edr])
+            key = "edrpou:" + norm_code(r[c_edr]) + "|" + norm_name(name)
         else:
             key = "name:" + norm_name(name)
         rec = {"Ref_Key": key, "Code": code, "Description": name,
@@ -444,7 +445,14 @@ def import_excel(data: bytes, kind: str) -> dict:
     finally:
         conn.close()
     what = "товарів" if kind == "items" else "контрагентів"
+    uniq = len({x["Ref_Key"] for x in out})
+    n_del = sum(1 for x in out if x["DeletionMark"])
+    n_fold = sum(1 for x in out if x["IsFolder"])
     extra = ""
+    if uniq < len(out):
+        extra += f" (з них {len(out) - uniq} повністю однакових рядків об'єднано)"
+    if n_del or n_fold:
+        extra += f" (позначених на вилучення: {n_del}, груп: {n_fold} — у пошуку не показуються)"
     if c_code is None:
         extra += (" (колонки «Код» немає — у файлі для 1С код буде порожній; "
                   "щоб був, додайте «Код» у «Вивести список»)")
