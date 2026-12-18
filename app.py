@@ -29,6 +29,8 @@ from html_price_compare import (
     rows_to_html_report,
 )
 from bulk_text import parse_product_lines, search_bulk, bulk_rows_to_excel
+from order_import import parse_1c_pdf, parse_1c_xlsx
+import kp_export
 
 load_dotenv()
 
@@ -1282,6 +1284,26 @@ async def proposal_page(request: Request):
     return templates.TemplateResponse(request, "proposal.html", {"product_count": _count_safe()})
 
 
+def _search_query(name: str) -> str:
+    """Довга назва з 1С → короткий пошуковий запит (без лапок, розмірів і зайвих чисел)."""
+    s = re.sub(r'["|()\[\],;:«»]', " ", name or "")
+    toks = [t for t in s.split() if re.search(r"[A-Za-zА-Яа-яІіЇїЄєҐґ]", t)]
+    return " ".join(toks[:6]) or (name or "")[:70]
+
+
+def _mark_approx(r):
+    """Збіг, у якому не сходяться числа з назви (8 роз. ↔ 6 роз.), позначаємо як «схожий»."""
+    nums = set(re.findall(r"\d+", r.get("name") or ""))
+    for sup in r.get("suppliers") or []:
+        if sup.get("approx"):
+            continue
+        other = set(re.findall(r"\d+", sup.get("name") or ""))
+        if nums and other and not (nums & other):
+            sup["approx"] = True
+        elif nums and len(nums - other) > max(1, len(nums) // 2):
+            sup["approx"] = True
+
+
 _MODEL_RE = re.compile(r"[A-Za-z0-9]+(?:[-/.][A-Za-z0-9]+)+|[A-Za-z]+\d[A-Za-z0-9]*|\d+[A-Za-z][A-Za-z0-9]*")
 
 
@@ -1324,22 +1346,33 @@ async def api_project_excel(
     file: UploadFile | None = File(None),
     text: str = Form(""),
     with_retail: int = Form(0),
+    search: int = Form(1),
     fmt: str = Form("json"),
 ):
-    """Проєкт (специфікація) з Excel або тексту → пошук кожної позиції в каталозі постачальників."""
+    """Проєкт (специфікація, замовлення з 1С) з Excel/PDF або тексту → пошук кожної позиції в каталозі постачальників."""
     products = []
+    meta = {}
     if file is not None and file.filename:
         raw = await file.read()
         if len(raw) > 8 * 1024 * 1024:
             return JSONResponse(status_code=400, content={"ok": False, "message": "Файл завеликий (макс. 8 МБ)"})
         name = file.filename.lower()
         try:
-            if name.endswith((".xlsx", ".xlsm")):
-                products = extract_products_from_excel(raw, max_items=200)
+            if name.endswith(".pdf"):
+                products, meta = parse_1c_pdf(raw)
+                if not products:
+                    return JSONResponse(status_code=400, content={"ok": False, "message":
+                        "У PDF не знайшов таблиці товарів. Підтримуються документи з 1С (замовлення, рахунок, КП)."})
+            elif name.endswith((".xlsx", ".xlsm")):
+                parsed = parse_1c_xlsx(raw)
+                if parsed:
+                    products, meta = parsed
+                else:
+                    products = extract_products_from_excel(raw, max_items=200)
             elif name.endswith((".html", ".htm")):
                 products = extract_products_from_html(raw.decode("utf-8", errors="ignore"), max_items=200)
             else:
-                return JSONResponse(status_code=400, content={"ok": False, "message": "Підтримуються .xlsx, .xlsm або .html"})
+                return JSONResponse(status_code=400, content={"ok": False, "message": "Підтримуються .xlsx, .xlsm, .pdf або .html"})
         except Exception as e:
             return JSONResponse(status_code=400, content={"ok": False, "message": f"Не вдалося прочитати файл: {e}"})
     elif text.strip():
@@ -1349,13 +1382,27 @@ async def api_project_excel(
     if not products:
         return JSONResponse(status_code=400, content={"ok": False, "message": "Не знайшов товарів. Перевірте колонки «Назва» / «Артикул»."})
 
+    products = products[:200]
     import asyncio
-    rows = await asyncio.to_thread(search_bulk, products, engine, bool(with_retail), 15)
-    await asyncio.to_thread(_project_fallback, rows)
-    # зберегти кількість і ціну з файлу
+    if search:
+        queries = [{"name": _search_query(p.get("name") or ""), "sku": p.get("sku") or "", "qty": p.get("qty") or 1}
+                   for p in products]
+        rows = await asyncio.to_thread(search_bulk, queries, engine, bool(with_retail), 15)
+        await asyncio.to_thread(_project_fallback, rows)
+    else:
+        rows = [{"suppliers": [], "best_supplier": None, "found": False, "retail_price": None} for _ in products]
+    # повернути дані з документа: назва, розділ, код, од., ціна, знижка
     for r, p in zip(rows, products):
+        r["name"] = p.get("name")
+        r["sku"] = p.get("sku") or ""
         r["qty"] = p.get("qty") or 1
-        r["price_in_file"] = p.get("price_in_file")
+        r["price_in_file"] = p.get("price_in_file") if p.get("price_in_file") is not None else p.get("price")
+        r["section"] = p.get("section") or ""
+        r["code"] = p.get("code") or ""
+        r["unit"] = p.get("unit") or "шт"
+        gross = (r["price_in_file"] or 0) * (r["qty"] or 1)
+        r["discount_pct"] = round((p.get("discount") or 0) / gross * 100, 8) if gross else 0
+        _mark_approx(r)
 
     if fmt == "xlsx":
         xlsx = bulk_rows_to_excel(rows, title="Проєкт з Excel · ЦВіТ")
@@ -1368,14 +1415,45 @@ async def api_project_excel(
     return {
         "ok": True,
         "count": len(rows),
-        "found": sum(1 for r in rows if r.get("found")),
+        "found": sum(1 for r in rows if r.get("suppliers")),
+        "meta": meta,
+        "searched": bool(search),
         "rows": [{
             "name": r.get("name"), "sku": r.get("sku"), "qty": r.get("qty"),
             "price_in_file": r.get("price_in_file"), "retail_price": r.get("retail_price"),
+            "section": r.get("section"), "code": r.get("code"), "unit": r.get("unit"),
+            "discount_pct": r.get("discount_pct"),
             "suppliers": r.get("suppliers") or [],
             "best": r.get("best_supplier"),
         } for r in rows],
     }
+
+
+@app.post("/api/export-kp")
+async def api_export_kp(request: Request):
+    """КП у вигляді документа 1С: розділи, код, знижка, сума прописом. fmt = xlsx | html (друк / PDF)."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Невірний запит"})
+    if not body.get("items"):
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Пропозиція порожня"})
+    me = crm_user_from_request(request) or {}
+    tpl = None
+    if body.get("template_id"):
+        try:
+            tpl = kp_templates.get_template(int(body.get("template_id")))
+        except (TypeError, ValueError):
+            tpl = None
+    model = kp_export.build_model(body, manager=me.get("name") or "", tpl=tpl or {})
+    if body.get("fmt") == "html":
+        return HTMLResponse(kp_export.to_html(model))
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    return StreamingResponse(
+        BytesIO(kp_export.to_xlsx(model)),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="KP_{stamp}.xlsx"'},
+    )
 
 
 @app.get("/bulk", response_class=HTMLResponse)

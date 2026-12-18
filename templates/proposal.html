@@ -51,6 +51,14 @@
     .chk-item h4{margin:0 0 6px;font-size:14px}
     .how{font-size:11px;padding:1px 6px;border-radius:6px;background:rgba(139,92,246,.15);color:#c4b5fd;margin-left:6px}
     th.n2{font-size:11px}
+    tr.sech td{background:linear-gradient(90deg,rgba(59,130,246,.16),rgba(139,92,246,.10));border-bottom:1px solid var(--line2);padding:8px 12px}
+    tr.sech input{background:transparent;border-color:transparent;font-weight:700;font-size:14.5px;padding:5px 8px;max-width:420px;width:100%}
+    tr.sech input:hover{border-color:var(--line2)} tr.sech input:focus{background:var(--bg2)}
+    .secsel{width:auto;padding:2px 6px;font-size:12px;border-radius:7px;background:transparent;color:var(--muted);border-color:transparent}
+    .secsel:hover{border-color:var(--line2)}
+    .in.u{width:52px;text-align:center}
+    .addsec{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
+    .addsec select{width:auto;min-width:170px}
   </style>
 </head>
 <body>
@@ -79,12 +87,13 @@
   </div>
 
   <div class="box">
-    <div class="grid g3">
+    <div class="grid" style="grid-template-columns:1.3fr 1.3fr .6fr">
       <div class="cust"><label class="f">Замовник</label><input id="customer" placeholder="Назва компанії або ПІБ" autocomplete="off" />
         <div class="dd hidden" id="cdd"></div><div class="s" id="custInfo" style="margin-top:4px"></div></div>
+      <div><label class="f">Об'єкт / проєкт</label><input id="object" placeholder="Напр.: Pepco_UA_Mukachevo_Silver_Park" /></div>
       <div><label class="f">№ пропозиції</label><input id="number" placeholder="авто" /></div>
-      <div><label class="f">Примітка</label><input id="note" placeholder="Напр.: ціни дійсні 5 днів, доставка за рахунок постачальника" /></div>
     </div>
+    <div style="margin-top:12px"><label class="f">Примітка</label><input id="note" placeholder="Напр.: ціни дійсні 5 днів, доставка за рахунок постачальника" /></div>
   </div>
 
   <div class="box">
@@ -100,13 +109,20 @@
         <button class="btn small" id="applyMarkup" type="button">Застосувати</button>
       </div>
     </div>
+    <div class="add" style="margin-top:12px">
+      <div class="addsec">Додавати в розділ
+        <select id="curSec"></select>
+        <button class="btn small" id="newSec" type="button">＋ Новий розділ</button>
+      </div>
+      <span class="s">Розділи (Мережеве обладнання, Відеоспостереження, Роботи…) з підсумками потрапляють у «КП як у 1С» і друк</span>
+    </div>
   </div>
 
   <div id="tableWrap" class="tw hidden">
     <table>
       <thead><tr>
         <th>#</th><th>Найменування</th><th class="num">Закупка</th><th class="num">Роздріб</th><th class="num n2">Знижка %</th>
-        <th class="num n2">Націнка %</th><th class="num">К-сть</th><th class="num">Ціна клієнту</th><th class="num">Сума</th>
+        <th class="num n2">Націнка %</th><th class="num">К-сть</th><th class="num">Од.</th><th class="num">Ціна клієнту</th><th class="num">Сума</th>
         <th class="c1col hidden">1С</th><th></th>
       </tr></thead>
       <tbody id="rows"></tbody>
@@ -126,6 +142,8 @@
     <span class="sp"></span>
     <button class="btn" id="chk" type="button">🔎 Перевірити у постачальників</button>
     <button class="btn" id="x1c" type="button">Excel для 1С</button>
+    <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">🖨 Друк / PDF</button>
+    <button class="btn" id="kp1c" type="button" title="Excel у вигляді документа 1С: розділи, код, знижка, сума прописом">📑 КП як у 1С</button>
     <button class="btn primary" id="kp" type="button">📄 Завантажити КП (Excel)</button>
   </div>
 </div>
@@ -149,7 +167,7 @@ const keyOf = p => p.onec_ref ? "1c||" + p.onec_ref : [p.sku || "", p.site || ""
 // --- реквізити КП (+ параметри шаблону)
 const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch(e){ return {}; } })();
 const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
-["customer","number","note"].forEach(k => {
+["customer","object","number","note"].forEach(k => {
   $("#"+k).value = meta[k] || "";
   $("#"+k).oninput = () => { meta[k] = $("#"+k).value; saveMeta(); };
 });
@@ -164,16 +182,59 @@ function sale(p){
 }
 
 // --- таблиця
+// сума рядка: від роздробу знижка рахується на весь рядок (як у 1С), інакше ціна × к-сть
+function lineSum(p){
+  const q = Number(p.qty) || 1, cp = num(p.client_price), retail = num(p.retail) || 0;
+  if (!(cp !== null && cp > 0) && retail > 0) {
+    let d = num(p.discount_pct); if (d === null) d = num(meta.tpl_discount) || 0;
+    return Math.round(retail * q * (1 - d/100) * 100) / 100;
+  }
+  return Math.round(sale(p) * q * 100) / 100;
+}
+// --- розділи
+meta.sections = meta.sections || [];
+function sectionList(map){
+  const list = meta.sections.filter(s => s);
+  Object.values(map).forEach(p => { if (p.section && !list.includes(p.section)) list.push(p.section); });
+  return list;
+}
+function renderSecSelect(map){
+  const list = sectionList(map), cur = meta.curSec || "";
+  $("#curSec").innerHTML = `<option value="">— без розділу —</option>` + list.map(s => `<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("");
+  if (!list.includes(cur)) $("#curSec").value = "";
+}
+$("#curSec").onchange = () => { meta.curSec = $("#curSec").value; saveMeta(); };
+$("#newSec").onclick = () => {
+  const name = (prompt("Назва розділу (напр.: Відеоспостереження, СКД, Роботи):") || "").trim();
+  if (!name) return;
+  if (!meta.sections.includes(name)) meta.sections.push(name);
+  meta.curSec = name; saveMeta(); render(); toast(`Розділ «${name}» додано — нові позиції підуть у нього`);
+};
+
 function render(){
   const map = load(), keys = Object.keys(map);
+  renderSecSelect(map);
   $("#tableWrap").classList.toggle("hidden", !keys.length);
   $("#totals").classList.toggle("hidden", !keys.length);
   $("#empty").classList.toggle("hidden", !!keys.length);
-  $("#kp").disabled = $("#x1c").disabled = $("#chk").disabled = !keys.length;
-  let buy = 0, sell = 0, noBuy = 0;
-  $("#rows").innerHTML = keys.map((k, i) => {
-    const p = map[k], q = Number(p.qty) || 1, sp = sale(p);
-    buy += (num(p.price)||0) * q; sell += sp * q; if (!(num(p.price) > 0)) noBuy++;
+  $("#kp").disabled = $("#x1c").disabled = $("#chk").disabled = $("#kp1c").disabled = $("#print").disabled = !keys.length;
+  let buy = 0, sell = 0, noBuy = 0, sellKnown = 0;
+  const secs = ["", ...sectionList(map)], groups = {};
+  keys.forEach(k => (groups[map[k].section || ""] ||= []).push(k));
+  const secOptions = cur => `<option value="">без розділу</option>` + secs.filter(s=>s).map(s => `<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("");
+  let html = "";
+  secs.forEach(sec => {
+    const ks = groups[sec] || [];
+    if (!sec && !ks.length) return;
+    if (sec) {
+      html += `<tr class="sech"><td colspan="9"><input data-secname="${esc(sec)}" value="${esc(sec)}" title="Перейменувати розділ"></td>
+        <td class="num"><b class="money">${fmt(ks.reduce((a,k) => a + lineSum(map[k]), 0))}</b></td><td class="c1col hidden"></td>
+        <td><button class="del" data-delsec="${esc(sec)}" title="Прибрати розділ (позиції лишаться)">×</button></td></tr>`;
+      if (!ks.length) html += `<tr><td></td><td colspan="10" class="s">Порожній розділ — оберіть його в «Додавати в розділ» і додайте позиції</td></tr>`;
+    }
+    html += ks.map((k, i) => {
+    const p = map[k], q = Number(p.qty) || 1, sp = sale(p), ls = lineSum(p);
+    buy += (num(p.price)||0) * q; sell += ls; if (!(num(p.price) > 0)) noBuy++; else sellKnown += ls;
     const manual = p.manual || p.site === "Вручну";
     const name = manual
       ? `<input class="in w" data-f="name" data-k="${esc(k)}" value="${esc(p.name)}" placeholder="Назва позиції">`
@@ -182,23 +243,28 @@ function render(){
     if (manual) tags.push(`<span class="pill vi">власна позиція</span>`);
     if (p.code) tags.push(`<span class="s">код 1С ${esc(p.code)}</span>`);
     if (p.sku) tags.push(`<span class="s">арт. ${esc(p.sku)}</span>`);
+    if (p.approx) tags.push(`<span class="pill no" title="Знайдено схожий товар, не точну модель">≈ схожий</span>`);
     if (p.site && !manual) tags.push(`<span class="pill cy" title="${esc(p.stock || "")}">${esc(p.site)}</span>${p.stock ? ` <span class="s">${esc(p.stock)}</span>` : ""}`);
     else if (!manual && !(num(p.price) > 0)) tags.push(`<span class="s" style="color:var(--amber)">закупка не вказана</span>`);
     const inp = (f, v, cls = "in", ph = "") => `<input type="number" class="${cls}" step="0.01" data-f="${f}" data-k="${esc(k)}" value="${v ?? ""}" placeholder="${ph}">`;
     return `<tr>
       <td class="s">${i+1}</td>
-      <td style="min-width:280px">${name}<div style="margin-top:4px">${tags.join(" · ")}</div></td>
+      <td style="min-width:280px">${name}<div style="margin-top:4px">${tags.join(" · ")} <select class="secsel" data-f="section" data-k="${esc(k)}" title="Перемістити в розділ">${secOptions(p.section||"")}</select></div></td>
       <td class="num">${inp("price", num(p.price) || "", "in", "0")}</td>
       <td class="num">${inp("retail", num(p.retail) || "", "in", "—")}</td>
-      <td class="num">${inp("discount_pct", num(p.discount_pct) ?? "", "in sm", num(meta.tpl_discount) ? String(meta.tpl_discount) : "")}</td>
+      <td class="num">${inp("discount_pct", num(p.discount_pct) === null ? "" : +num(p.discount_pct).toFixed(2), "in sm", num(meta.tpl_discount) ? String(meta.tpl_discount) : "")}</td>
       <td class="num">${inp("markup", num(p.markup) ?? "", "in sm", num(meta.tpl_markup) ? String(meta.tpl_markup) : "0")}</td>
       <td class="num"><input type="number" class="in sm" min="0.01" step="1" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
+      <td class="num"><input class="in u" data-f="unit" data-k="${esc(k)}" value="${esc(p.unit || "шт")}"></td>
       <td class="num">${inp("client_price", num(p.client_price) ?? "", "in", fmt(sp))}</td>
-      <td class="num money"><b>${fmt(sp * q)}</b></td>
+      <td class="num money"><b>${fmt(ls)}</b></td>
       <td class="c1col hidden" data-c1="${esc(k)}"></td>
       <td><button class="del" data-del="${esc(k)}" title="Прибрати">×</button></td></tr>`;
-  }).join("");
-  const margin = sell - buy, pct = sell ? margin / sell * 100 : 0, vat = sell * 0.2 / 1.2;
+    }).join("");
+  });
+  $("#rows").innerHTML = html;
+  // маржа — лише по позиціях з відомою закупкою
+  const margin = sellKnown - buy, pct = sellKnown ? margin / sellKnown * 100 : 0, vat = sell * 0.2 / 1.2;
   $("#totals").innerHTML =
     `<div class="stat"><div class="k">Закупівля${noBuy ? ` <span style="color:var(--amber)">(без ціни: ${noBuy})</span>` : ""}</div><div class="v money">${money(buy)}</div></div>` +
     `<div class="stat acc"><div class="k">Сума КП</div><div class="v money">${money(sell)}</div></div>` +
@@ -207,13 +273,26 @@ function render(){
   document.querySelectorAll("[data-f]").forEach(el => el.onchange = () => {
     const m = load(), it = m[el.dataset.k]; if (!it) return;
     const f = el.dataset.f;
-    if (f === "name") it.name = el.value;
+    if (f === "name" || f === "unit" || f === "section") it[f] = el.value;
     else if (f === "qty") it.qty = Math.max(0.01, Number(el.value) || 1);
     else if (["client_price","discount_pct","markup","retail"].includes(f)) it[f] = el.value === "" ? null : Number(el.value);
     else it[f] = Number(el.value) || 0;
     save(m); render();
   });
   document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { const m = load(); delete m[el.dataset.del]; save(m); render(); });
+  document.querySelectorAll("[data-secname]").forEach(el => el.onchange = () => {
+    const old = el.dataset.secname, nw = el.value.trim(); if (!nw || nw === old) { el.value = old; return; }
+    const m = load(); Object.values(m).forEach(p => { if ((p.section||"") === old) p.section = nw; });
+    meta.sections = meta.sections.map(s => s === old ? nw : s); if (!meta.sections.includes(nw)) meta.sections.push(nw);
+    if (meta.curSec === old) meta.curSec = nw;
+    saveMeta(); save(m); render();
+  });
+  document.querySelectorAll("[data-delsec]").forEach(el => el.onclick = () => {
+    const sec = el.dataset.delsec, m = load();
+    Object.values(m).forEach(p => { if ((p.section||"") === sec) p.section = ""; });
+    meta.sections = meta.sections.filter(s => s !== sec); if (meta.curSec === sec) meta.curSec = "";
+    saveMeta(); save(m); render();
+  });
   c1Annotate();
 }
 
@@ -346,13 +425,14 @@ function addFound(i){
   const it = p._src === "1c"
     ? { onec_ref: p.ref_key, code: p.code || "", sku: p.sku || "", name: p.name, site: "", price: 0, retail: null, discount_pct: null, markup: null, qty: 1, unit: "шт", client_price: null }
     : { sku:p.sku||"", name:p.name||"", site:p.site||"", price:p.price||0, stock:p.stock||"", url:p.url||"", qty:1, markup:null, client_price:null, unit:"шт" };
+  it.section = $("#curSec").value || "";
   const m = load(), k = keyOf(it);
   if (m[k]) m[k].qty = (Number(m[k].qty) || 1) + 1; else m[k] = it;
-  save(m); render(); toast("Додано: " + (p.name || "").slice(0, 50));
+  save(m); render(); toast("Додано: " + (p.name || "").slice(0, 50) + (it.section ? ` → ${it.section}` : ""));
 }
 $("#addManual").onclick = () => {
   const m = load(), id = Date.now().toString(36);
-  m["||Вручну||" + id] = { sku:"", name:"", site:"Вручну", price:0, qty:1, markup:null, client_price:null, manual:true, mid:id, unit:"шт" };
+  m["||Вручну||" + id] = { sku:"", name:"", site:"Вручну", price:0, qty:1, markup:null, client_price:null, manual:true, mid:id, unit:"шт", section: $("#curSec").value || "" };
   save(m); render();
   const inp = document.querySelector(`[data-k="||Вручну||${id}"][data-f="name"]`); inp && inp.focus();
 };
@@ -362,7 +442,7 @@ $("#applyMarkup").onclick = () => {
 };
 $("#clear").onclick = () => {
   if (!confirm("Прибрати всі позиції з пропозиції?")) return;
-  save({}); delete meta.template_id; delete meta.tpl_markup; delete meta.tpl_discount; saveMeta(); $("#tpl").value = ""; tplInfo(); render();
+  save({}); delete meta.template_id; delete meta.tpl_markup; delete meta.tpl_discount; meta.sections = []; meta.curSec = ""; saveMeta(); $("#tpl").value = ""; tplInfo(); render();
 };
 
 // --- шаблони замовників
@@ -480,6 +560,23 @@ $("#kp").onclick = async () => {
   toast("КП завантажено");
 };
 $("#x1c").onclick = () => download("/api/export-1c", { items: items(), customer: meta.customer || "", customer_ref: meta.customer_ref || "", number: meta.number || "", template_id: meta.template_id || null }, "1C_import.xlsx");
+
+function kpPayload(fmt){
+  const map = load();
+  return { fmt, items: items(), sections: sectionList(map), template_id: meta.template_id || null,
+           customer: meta.customer || "", object: meta.object || "", number: meta.number || "", note: meta.note || "" };
+}
+function zeroOk(){ return !Object.values(load()).some(p => !(sale(p) > 0)) || confirm("У деяких позиціях ціна 0. Все одно сформувати КП?"); }
+$("#kp1c").onclick = async () => { if (!zeroOk()) return; await download("/api/export-kp", kpPayload("xlsx"), "KP.xlsx"); toast("КП завантажено"); };
+$("#print").onclick = async () => {
+  if (!zeroOk()) return;
+  const w = window.open("", "_blank");
+  const r = await fetch("/api/export-kp", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(kpPayload("html")), credentials:"same-origin" });
+  if (!r.ok) { w && w.close(); let m = "Помилка формування"; try { m = (await r.json()).message || m; } catch(e){} toast(m); return; }
+  const html = await r.text();
+  if (w) { w.document.open(); w.document.write(html); w.document.close(); }
+  else toast("Браузер заблокував нове вікно — дозвольте спливаючі вікна для цього сайту");
+};
 
 window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });
 render();
