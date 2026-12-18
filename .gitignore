@@ -7,3 +7,4 @@ crm/data/
 venv/
 .venv/
 __pycache__/
+static/kp_logos/

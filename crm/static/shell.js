@@ -11,6 +11,7 @@
   const MORE = [
     { href: "/bulk", match: /^\/bulk\/?$/, ic: "⚡", label: "Масовий пошук" },
     { href: "/nomenclature", match: /^\/nomenclature\/?$/, ic: "📚", label: "Номенклатура" },
+    { href: "/templates", match: /^\/templates\/?$/, ic: "🗂️", label: "Шаблони КП", admin: true },
     { href: "/admin", match: /^\/admin\/?$/, ic: "⚙️", label: "Прайси (адмін)", admin: true },
   ];
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Шаблони КП · CVIT CRM</title>
+  <link rel="stylesheet" href="/crm/static/pages.css" />
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
+  <style>
+    .lay{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
+    @media (max-width:1000px){ .lay{grid-template-columns:1fr} }
+    .list .ti{padding:10px 12px;border-radius:12px;cursor:pointer;border:1px solid transparent}
+    .list .ti:hover{background:rgba(59,130,246,.08)}
+    .list .ti.on{border-color:var(--line2);background:rgba(59,130,246,.12)}
+    .list .ti .nm{font-weight:600}
+    .sec{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);margin:18px 0 8px}
+    textarea{width:100%;min-height:70px;resize:vertical}
+    .rel{position:relative}
+    .dd{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;background:#111c32;border:1px solid var(--line2);border-radius:14px;
+      box-shadow:0 20px 50px rgba(0,0,0,.55);max-height:380px;overflow:auto;padding:6px}
+    .dd .it{display:flex;gap:12px;align-items:center;padding:9px 10px;border-radius:10px;cursor:pointer}
+    .dd .it:hover{background:rgba(59,130,246,.12)}
+    .dd .it .t{flex:1;min-width:0}
+    .dd .it .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .dd .none{padding:14px;color:var(--muted);text-align:center}
+    .in{width:88px;text-align:right;padding:7px 9px}
+    .in.sm{width:64px}
+    .in.u{width:56px;text-align:center}
+    .del{border:0;background:none;color:var(--dim);font-size:18px;padding:4px 8px;border-radius:8px;cursor:pointer}
+    .del:hover{color:var(--red);background:rgba(248,113,113,.1)}
+    .logo{display:flex;gap:12px;align-items:center}
+    .logo img{max-height:48px;border-radius:6px;background:#fff;padding:4px}
+    .ro{padding:14px;border-radius:12px;background:rgba(251,191,36,.1);color:#fbbf24;margin-bottom:12px}
+    .help{font-size:12px;color:var(--muted);margin-top:4px}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="ph">
+    <div>
+      <h1>🗂️ Шаблони <span class="g">КП</span></h1>
+      <div class="sub">Набір товарів, ціни й вигляд комерційної пропозиції під конкретного замовника</div>
+    </div>
+  </div>
+  <div id="ro" class="ro hidden">Шаблони може змінювати лише адміністратор CRM. Ви можете їх переглядати й застосовувати в «Створити пропозицію».</div>
+
+  <div class="lay">
+    <div class="box list">
+      <button class="btn primary" id="new" type="button" style="width:100%;margin-bottom:10px">＋ Новий шаблон</button>
+      <div id="list"></div>
+    </div>
+
+    <div class="box" id="ed">
+      <div class="grid g3">
+        <div><label class="f">Назва шаблону</label><input id="name" placeholder="Напр.: Pepco — стандартний магазин"></div>
+        <div class="rel"><label class="f">Замовник (з 1С)</label><input id="customer" placeholder="Почніть вводити назву або ЄДРПОУ" autocomplete="off">
+          <div class="dd hidden" id="cdd"></div><div class="help" id="custInfo"></div></div>
+        <div class="grid" style="grid-template-columns:1fr 1fr;gap:10px">
+          <div><label class="f">Знижка від роздрібу, %</label><input id="discount_pct" type="number" step="0.1"></div>
+          <div><label class="f">Націнка на закупку, %</label><input id="markup_pct" type="number" step="0.1"></div>
+        </div>
+      </div>
+      <div class="help">Ціна для замовника: фіксована ціна позиції → роздріб мінус знижка → закупка плюс націнка. Знижку/націнку можна задати й окремо для позиції.</div>
+
+      <div class="sec">Товари шаблону</div>
+      <div class="rel"><input id="q" placeholder="Додати товар з номенклатури 1С: назва, артикул або код…" autocomplete="off"><div class="dd hidden" id="dd"></div></div>
+      <div class="tw" style="margin-top:10px">
+        <table>
+          <thead><tr><th>#</th><th>Найменування</th><th>Од.</th><th class="num">К-сть</th><th class="num">Вхідна</th><th class="num">Роздріб</th>
+            <th class="num">Знижка %</th><th class="num">Націнка %</th><th class="num">Фікс. ціна</th><th class="num">Ціна клієнту</th><th></th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div class="help" id="tot"></div>
+
+      <div class="sec">Вигляд КП (Excel)</div>
+      <div class="grid g3">
+        <div><label class="f">Заголовок</label><input id="title" placeholder="Комерційна пропозиція"></div>
+        <div><label class="f">Колір акценту</label><input id="accent" type="color" value="#1F4E79" style="height:40px;padding:4px"></div>
+        <div><label class="f">Логотип (PNG/JPG)</label>
+          <div class="logo"><img id="logoImg" class="hidden" alt=""><button class="btn small" id="logoBtn" type="button">Завантажити</button>
+            <input type="file" id="logoFile" accept=".png,.jpg,.jpeg" class="hidden"></div>
+          <div class="help">Логотип замінює лівий блок шапки. Доступно після першого збереження.</div></div>
+      </div>
+      <div class="grid" style="grid-template-columns:1fr 1fr;gap:12px;margin-top:10px">
+        <div><label class="f">Шапка зліва</label><textarea id="header_left" placeholder="Порожньо — стандартна шапка ЦВіТ"></textarea></div>
+        <div><label class="f">Шапка справа</label><textarea id="header_right" placeholder="Порожньо — стандартна шапка ЦВіТ"></textarea></div>
+        <div><label class="f">Вступний текст (над таблицею)</label><textarea id="intro" placeholder="Напр.: Пропонуємо комплект обладнання для відкриття магазину згідно стандарту LPP…"></textarea></div>
+        <div><label class="f">Умови (під таблицею)</label><textarea id="terms" placeholder="Напр.: Ціни дійсні 5 робочих днів. Оплата 100% передоплата. Монтаж…"></textarea></div>
+        <div><label class="f">Підпис</label><input id="signature" placeholder='ПП "Центр високих інформаційних технологій"'></div>
+      </div>
+
+      <div class="bar" style="margin-top:16px">
+        <button class="btn danger small hidden" id="delete" type="button">Видалити шаблон</button>
+        <span class="sp"></span>
+        <span class="s" id="upd"></span>
+        <a class="btn hidden" id="open" href="#">Відкрити в пропозиції</a>
+        <button class="btn primary" id="save" type="button">💾 Зберегти</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% raw %}
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = v => new Intl.NumberFormat("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)||0);
+const num = v => (v === null || v === undefined || v === "" || isNaN(Number(v))) ? null : Number(v);
+function toast(t){ const d=document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2800); }
+const api = async (url, opt={}) => { const r = await fetch(url, { credentials:"same-origin", ...opt }); let j = {}; try { j = await r.json(); } catch(e){} if (!r.ok && !j.message) j.message = "Помилка " + r.status; return j; };
+const TEXT = ["name","title","header_left","header_right","intro","terms","signature"];
+let canEdit = false, cur = null;
+
+function blank(){ return { id:null, name:"", customer_name:"", customer_ref:"", markup_pct:0, discount_pct:0, title:"Комерційна пропозиція",
+  header_left:"", header_right:"", intro:"", terms:"", signature:"", accent:"1F4E79", logo:"", items:[] }; }
+
+async function loadList(sel){
+  const j = await api("/api/kp-templates"); canEdit = !!j.can_edit;
+  $("#ro").classList.toggle("hidden", canEdit);
+  $("#new").classList.toggle("hidden", !canEdit);
+  $("#list").innerHTML = (j.results || []).map(t => `<div class="ti ${String(t.id) === String(sel) ? "on" : ""}" data-id="${t.id}">
+      <div class="nm">${esc(t.name)}</div><div class="s">${esc(t.customer_name || "без замовника")} · ${t.n_items} поз.${t.updated_at ? " · " + esc(t.updated_at) : ""}</div></div>`).join("")
+    || `<div class="s" style="padding:10px">Шаблонів ще немає</div>`;
+  document.querySelectorAll(".ti").forEach(el => el.onclick = () => openTpl(el.dataset.id));
+  document.querySelectorAll("#ed input, #ed textarea, #ed button:not(#open)").forEach(el => { if (el.id !== "q") el.disabled = !canEdit; });
+  $("#q").disabled = !canEdit;
+}
+async function openTpl(id){
+  const t = id ? await api("/api/kp-templates/" + id) : blank();
+  if (id && !t.id) { toast(t.message || "Шаблон не знайдено"); return; }
+  cur = t; fill(); loadList(t.id);
+}
+function fill(){
+  TEXT.forEach(k => $("#"+k).value = cur[k] || "");
+  $("#customer").value = cur.customer_name || "";
+  $("#discount_pct").value = cur.discount_pct || ""; $("#markup_pct").value = cur.markup_pct || "";
+  $("#accent").value = "#" + (cur.accent || "1F4E79");
+  $("#custInfo").textContent = cur.customer_ref ? "✓ контрагент з 1С" : (cur.customer_name ? "немає в 1С" : "");
+  $("#logoImg").classList.toggle("hidden", !cur.logo); if (cur.logo) $("#logoImg").src = "/static/kp_logos/" + cur.logo + "?" + Date.now();
+  $("#delete").classList.toggle("hidden", !cur.id || !canEdit);
+  $("#open").classList.toggle("hidden", !cur.id); $("#open").href = "/proposal?tpl=" + (cur.id || "");
+  $("#upd").textContent = cur.updated_at ? `змінено ${cur.updated_at}${cur.updated_by ? " · " + cur.updated_by : ""}` : "";
+  renderItems();
+}
+function collect(){
+  TEXT.forEach(k => cur[k] = $("#"+k).value);
+  cur.discount_pct = num($("#discount_pct").value) || 0; cur.markup_pct = num($("#markup_pct").value) || 0;
+  cur.accent = $("#accent").value.replace("#", "");
+  if ($("#customer").value !== cur.customer_name) { cur.customer_name = $("#customer").value; cur.customer_ref = ""; }
+}
+function cprice(it){
+  const cp = num(it.client_price); if (cp !== null && cp > 0) return cp;
+  const r = num(it.retail) || 0;
+  if (r > 0) { const d = num(it.discount_pct) ?? (num($("#discount_pct").value) || 0); return r * (1 - d/100); }
+  const m = num(it.markup_pct) ?? (num($("#markup_pct").value) || 0); return (num(it.purchase) || 0) * (1 + m/100);
+}
+function renderItems(){
+  const its = cur.items || []; let sum = 0, buy = 0;
+  $("#rows").innerHTML = its.map((it, i) => {
+    const cp = cprice(it); sum += cp * (num(it.qty) || 1); buy += (num(it.purchase) || 0) * (num(it.qty) || 1);
+    const inp = (f, cls = "in", ph = "") => `<input type="number" step="0.01" class="${cls}" data-i="${i}" data-f="${f}" value="${it[f] ?? ""}" placeholder="${ph}" ${canEdit ? "" : "disabled"}>`;
+    return `<tr><td class="s">${i+1}</td>
+      <td style="min-width:260px"><div class="nm">${esc(it.name)}</div><div class="s">${it.code ? "код 1С " + esc(it.code) : ""}${it.sku ? " · арт. " + esc(it.sku) : ""}</div></td>
+      <td><input class="in u" data-i="${i}" data-f="unit" value="${esc(it.unit || "шт")}" ${canEdit ? "" : "disabled"}></td>
+      <td class="num">${inp("qty", "in sm")}</td><td class="num">${inp("purchase")}</td><td class="num">${inp("retail", "in", "—")}</td>
+      <td class="num">${inp("discount_pct", "in sm", $("#discount_pct").value || "")}</td><td class="num">${inp("markup_pct", "in sm", $("#markup_pct").value || "")}</td>
+      <td class="num">${inp("client_price", "in", "—")}</td><td class="num money"><b>${fmt(cp)}</b></td>
+      <td>${canEdit ? `<button class="del" data-del="${i}" title="Прибрати">×</button>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan="11" class="s" style="text-align:center;padding:16px">Додайте товари з номенклатури 1С через поле вище</td></tr>`;
+  $("#tot").textContent = its.length ? `Разом для замовника: ${fmt(sum)} грн · закупка ${fmt(buy)} грн · маржа ${fmt(sum - buy)} грн` : "";
+  document.querySelectorAll("#rows [data-f]").forEach(el => el.onchange = () => {
+    const it = cur.items[+el.dataset.i], f = el.dataset.f;
+    it[f] = f === "unit" ? el.value : (el.value === "" ? null : Number(el.value));
+    if (f === "qty" && !(it.qty > 0)) it.qty = 1;
+    renderItems();
+  });
+  document.querySelectorAll("#rows [data-del]").forEach(el => el.onclick = () => { cur.items.splice(+el.dataset.del, 1); renderItems(); });
+}
+["discount_pct","markup_pct"].forEach(k => $("#"+k).addEventListener("input", renderItems));
+
+// пошук у номенклатурі 1С
+let t1, found = [];
+$("#q").oninput = () => { clearTimeout(t1); t1 = setTimeout(async () => {
+  const q = $("#q").value.trim(); if (q.length < 2) { $("#dd").classList.add("hidden"); return; }
+  found = (await api("/api/1c/items?q=" + encodeURIComponent(q))).results || [];
+  $("#dd").innerHTML = found.length ? found.map((x, i) => `<div class="it" data-i="${i}"><div class="t"><div class="nm">${esc(x.name)}</div>
+      <div class="s">${x.code ? "код " + esc(x.code) : ""}${x.sku ? " · арт. " + esc(x.sku) : ""}</div></div></div>`).join("")
+    : `<div class="none">У номенклатурі 1С не знайдено. Завантажте номенклатуру на сторінці «Номенклатура».</div>`;
+  $("#dd").classList.remove("hidden");
+  document.querySelectorAll("#dd .it").forEach(el => el.onclick = () => {
+    const x = found[+el.dataset.i], ex = cur.items.find(it => it.onec_ref && it.onec_ref === x.ref_key);
+    if (ex) ex.qty = (num(ex.qty) || 1) + 1;
+    else cur.items.push({ onec_ref: x.ref_key, code: x.code || "", sku: x.sku || "", name: x.name, unit: "шт", qty: 1, purchase: 0, retail: null, discount_pct: null, markup_pct: null, client_price: null });
+    $("#dd").classList.add("hidden"); $("#q").value = ""; renderItems();
+  });
+}, 250); };
+document.addEventListener("click", e => { if (!e.target.closest(".rel")) document.querySelectorAll(".dd").forEach(d => d.classList.add("hidden")); });
+
+// замовник з 1С
+let t2;
+$("#customer").oninput = () => { clearTimeout(t2); t2 = setTimeout(async () => {
+  const q = $("#customer").value.trim(); $("#custInfo").textContent = ""; if (q.length < 2) { $("#cdd").classList.add("hidden"); return; }
+  const list = (await api("/api/1c/partners?q=" + encodeURIComponent(q))).results || [];
+  $("#cdd").innerHTML = list.length ? list.map((x, i) => `<div class="it" data-i="${i}"><div class="t"><div class="nm">${esc(x.name)}</div>
+      <div class="s">${x.code ? "код " + esc(x.code) : ""}${x.edrpou ? " · ЄДРПОУ " + esc(x.edrpou) : ""}</div></div></div>`).join("")
+    : `<div class="none">У 1С не знайдено</div>`;
+  $("#cdd").classList.remove("hidden");
+  document.querySelectorAll("#cdd .it").forEach(el => el.onclick = () => {
+    const x = list[+el.dataset.i]; cur.customer_name = x.name; cur.customer_ref = x.ref_key;
+    $("#customer").value = x.name; $("#custInfo").textContent = "✓ контрагент з 1С"; $("#cdd").classList.add("hidden");
+    if (!$("#name").value) $("#name").value = x.name + " — стандарт";
+  });
+}, 250); };
+
+$("#new").onclick = () => { cur = blank(); fill(); loadList(null); $("#name").focus(); };
+$("#save").onclick = async () => {
+  collect();
+  const j = await api("/api/kp-templates", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(cur) });
+  if (!j.ok) { toast(j.message || "Не вдалося зберегти"); return; }
+  toast(`Збережено (${j.items} поз.)`); await openTpl(j.id);
+};
+$("#delete").onclick = async () => {
+  if (!cur.id || !confirm(`Видалити шаблон «${cur.name}»?`)) return;
+  await api("/api/kp-templates/" + cur.id, { method:"DELETE" }); toast("Шаблон видалено"); cur = blank(); fill(); loadList(null);
+};
+$("#logoBtn").onclick = () => { if (!cur.id) { toast("Спершу збережіть шаблон"); return; } $("#logoFile").value = ""; $("#logoFile").click(); };
+$("#logoFile").onchange = async () => {
+  const f = $("#logoFile").files[0]; if (!f) return;
+  collect(); await api("/api/kp-templates", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(cur) });
+  const fd = new FormData(); fd.append("file", f);
+  const j = await api(`/api/kp-templates/${cur.id}/logo`, { method:"POST", body: fd });
+  toast(j.ok ? "Логотип завантажено" : (j.message || "Помилка")); if (j.ok) openTpl(cur.id);
+};
+
+const startId = new URLSearchParams(location.search).get("id");
+cur = blank(); fill();
+loadList(startId).then(() => { if (startId) openTpl(startId); else fill(); });
+</script>
+{% endraw %}
+</body>
+</html>

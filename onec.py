@@ -550,6 +550,12 @@ def match_items(items: list[dict]) -> list[dict]:
     try:
         out = []
         for p in items:
+            if p.get("onec_ref"):  # позицію додано прямо з номенклатури 1С
+                row = conn.execute(f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = ?",
+                                   (p["onec_ref"],)).fetchone()
+                if row:
+                    out.append({"status": "linked", "onec": _item(row), "candidates": []})
+                    continue
             sku_n = norm_sku(p.get("sku"))
             name_n = norm_name(p.get("name"))
             site = str(p.get("site") or "")
@@ -586,16 +592,22 @@ def match_items(items: list[dict]) -> list[dict]:
 
 
 def search_items(q: str, limit: int = 20) -> list[dict]:
+    """Пошук у номенклатурі 1С: код, артикул (повний або частина), слова назви в будь-якому порядку."""
     q = (q or "").strip()
     if not q:
         return []
+    sku_n = norm_sku(q)
+    words = [w for w in norm_name(q).split() if len(w) >= 2] or [norm_name(q)]
+    name_cond = " AND ".join(["name_norm LIKE ?"] * len(words))
+    params = [q, sku_n, f"%{sku_n}%" if len(sku_n) >= 3 else "\x00", *[f"%{w}%" for w in words]]
     conn = connect()
     try:
         rows = conn.execute(
             f"""SELECT {_ITEM_COLS} FROM onec_items
-                WHERE {_ALIVE} AND (code = ? OR sku_norm = ? OR name_norm LIKE ?)
-                ORDER BY (code = ?) DESC, (sku_norm = ?) DESC, name LIMIT ?""",
-            (q, norm_sku(q), f"%{norm_name(q)}%", q, norm_sku(q), limit),
+                WHERE {_ALIVE} AND (code = ? OR sku_norm = ? OR sku_norm LIKE ? OR ({name_cond}))
+                ORDER BY (code = ?) DESC, (sku_norm = ?) DESC, (name_norm LIKE ?) DESC, length(name), name
+                LIMIT ?""",
+            (*params, q, sku_n, norm_name(q) + "%", limit),
         ).fetchall()
         return [_item(r) for r in rows]
     finally:

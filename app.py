@@ -74,6 +74,90 @@ def _start_onec_sync():
     onec.start_auto_sync()
 
 
+# Шаблони КП під замовників
+import kp_templates
+from kp_routes import router as kp_router
+app.include_router(kp_router)
+
+
+def _stock_rank(stock: str) -> int:
+    t = (stock or "").lower()
+    if any(x in t for x in ("немає", "нема", "відсут", "нет", "закінч", "під замовл")):
+        return 2
+    if any(x in t for x in ("наявн", "є ", "в наявності", "склад", "достатньо", "багато")) or t.strip() in ("є", "+", "так"):
+        return 0
+    return 1
+
+
+_SKU_CACHE = {"stamp": None, "index": {}}
+_SKU_LOCK = threading.Lock()
+
+
+def _sku_index(conn) -> dict:
+    """Індекс «нормалізований артикул → товари постачальників»; перебудовується лише після оновлення прайсів."""
+    stamp = (last_sync_info.get("at"), conn.execute("SELECT COUNT(*), MAX(id) FROM products").fetchone())
+    with _SKU_LOCK:
+        if _SKU_CACHE["stamp"] != stamp:
+            idx = {}
+            for r in conn.execute("SELECT sku,name,site_name,price,in_stock,url FROM products WHERE IFNULL(sku,'') <> ''"):
+                idx.setdefault(onec.norm_sku(r[0]), []).append(r)
+            _SKU_CACHE.update(stamp=stamp, index=idx)
+        return _SKU_CACHE["index"]
+
+
+def _supplier_offers(items: list, per_item: int = 6) -> list:
+    """Для кожної позиції — пропозиції з прайсів постачальників: за артикулом, артикулом у назві, схожою назвою."""
+    conn = engine._connect()
+    try:
+        by_sku = _sku_index(conn)
+        out = []
+        for p in items:
+            sku_n = onec.norm_sku(p.get("sku"))
+            seen, offers = set(), []
+
+            def add(r, how):
+                key = (r[2], r[0], r[1])
+                if key in seen:
+                    return
+                seen.add(key)
+                offers.append({"sku": r[0] or "", "name": r[1] or "", "site": r[2] or "", "price": float(r[3] or 0),
+                               "stock": r[4] or "", "url": r[5] or "", "how": how})
+
+            for r in by_sku.get(sku_n, []) if sku_n else []:
+                add(r, "артикул")
+            raw_sku = str(p.get("sku") or "").strip()
+            if len(offers) < per_item and len(sku_n) >= 5 and raw_sku.isascii():
+                # вбудований LIKE SQLite (без Python-функції) — швидкий і нечутливий до регістру для латиниці
+                for r in conn.execute("SELECT sku,name,site_name,price,in_stock,url FROM products "
+                                      "WHERE name LIKE ? LIMIT 20", (f"%{raw_sku}%",)):
+                    add(r, "артикул у назві")
+            if not offers and p.get("name"):  # схожі назви — лише якщо за артикулом нічого немає
+                for r in engine.search_product(str(p.get("name")), limit=per_item):
+                    add(r, "схожа назва")
+            order = {"артикул": 0, "артикул у назві": 1, "схожа назва": 2}
+            offers.sort(key=lambda o: (order[o["how"]], _stock_rank(o["stock"]), o["price"] <= 0, o["price"]))
+            out.append(offers[:per_item])
+        return out
+    finally:
+        conn.close()
+
+
+@app.post("/api/supplier-check")
+async def api_supplier_check(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Невірний JSON"})
+    items = [p for p in (body.get("items") or [])[:300] if isinstance(p, dict)]
+    import asyncio as _aio
+    return {"ok": True, "results": await _aio.to_thread(_supplier_offers, items)}
+
+
+@app.get("/templates", response_class=HTMLResponse)
+async def templates_page(request: Request):
+    return templates.TemplateResponse(request, "kp_templates.html", {})
+
+
 @app.get("/crm", include_in_schema=False)
 async def crm_redirect():
     return RedirectResponse("/crm/")
@@ -636,6 +720,13 @@ async def api_export_selected(request: Request):
     customer = (body.get("customer") or "").strip() or "________________"
     note = (body.get("note") or "").strip()
     proposal_no = (body.get("number") or "").strip()
+    tpl = None
+    if body.get("template_id"):
+        try:
+            tpl = kp_templates.get_template(int(body.get("template_id")))
+        except (TypeError, ValueError):
+            tpl = None
+    tpl = tpl or {}
     # кількість за замовчуванням 1, можна передати qty в items
     vat_rate = 0.20  # ПДВ 20%
 
@@ -659,11 +750,19 @@ async def api_export_selected(request: Request):
     header_fill = PatternFill("solid", fgColor="D9E2F3")
     total_fill = PatternFill("solid", fgColor="C6EFCE")
     section_fill = PatternFill("solid", fgColor="FFF2CC")
-    blue_font = Font(name="Arial", size=11, bold=True, color="1F4E79")
+    accent = tpl.get("accent") or "1F4E79"
+    blue_font = Font(name="Arial", size=11, bold=True, color=accent)
     title_font = Font(name="Arial", size=16, bold=True)
     normal = Font(name="Arial", size=10)
     bold = Font(name="Arial", size=10, bold=True)
     small = Font(name="Arial", size=9)
+
+    # друк: на одну сторінку завширшки, А4 книжкова
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
 
     # Ширини колонок: A №  B Назва  C К-сть  D Од.  E Ціна  F Сума
     widths = {"A": 5, "B": 55, "C": 8, "D": 10, "E": 12, "F": 14}
@@ -688,6 +787,21 @@ async def api_export_selected(request: Request):
         "Тел./факс (032) 233-86-32\n"
         "www.cvt.com.ua, sales@cvt.com.ua"
     )
+    if tpl.get("header_left"):
+        left = tpl["header_left"]
+    if tpl.get("header_right"):
+        right = tpl["header_right"]
+    logo = kp_templates.logo_path(tpl)
+    if logo:
+        try:
+            from openpyxl.drawing.image import Image as _XLImage
+            img = _XLImage(logo)
+            ratio = 60 / max(1, img.height)
+            img.height, img.width = 60, int(img.width * ratio)
+            ws.add_image(img, "A1")
+            left = ""  # логотип замість лівого блоку
+        except Exception as e:
+            print(f"[КП] логотип не вставлено: {e}")
     ws["A1"] = left
     ws["D1"] = right
     ws["A1"].font = small
@@ -697,10 +811,10 @@ async def api_export_selected(request: Request):
 
     # Лінія
     for col in range(1, 7):
-        ws.cell(5, col).border = Border(bottom=Side(style="medium", color="1F4E79"))
+        ws.cell(5, col).border = Border(bottom=Side(style="medium", color=accent))
 
     ws.merge_cells("A7:F7")
-    ws["A7"] = "Комерційна пропозиція"
+    ws["A7"] = tpl.get("title") or "Комерційна пропозиція"
     ws["A7"].font = title_font
     ws["A7"].alignment = Alignment(horizontal="center")
 
@@ -716,21 +830,26 @@ async def api_export_selected(request: Request):
     ws["A8"].font = Font(name="Arial", size=11)
     ws["A8"].alignment = Alignment(horizontal="center")
 
-    ws["A10"] = "Замовник:"
-    ws["A10"].font = bold
-    ws.merge_cells("B10:F10")
-    ws["B10"] = customer
-    ws["B10"].font = normal
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+    ws.merge_cells("A10:F10")
+    ws["A10"] = CellRichText(TextBlock(InlineFont(rFont="Arial", sz=10, b=True), "Замовник: "),
+                             TextBlock(InlineFont(rFont="Arial", sz=10), customer))
 
+    r_ = 11
     if note:
-        ws["A11"] = "Примітка:"
-        ws["A11"].font = bold
-        ws.merge_cells("B11:F11")
-        ws["B11"] = note
-        ws["B11"].font = normal
-        header_row = 13
-    else:
-        header_row = 12
+        ws.merge_cells(start_row=r_, start_column=1, end_row=r_, end_column=6)
+        ws.cell(r_, 1, CellRichText(TextBlock(InlineFont(rFont="Arial", sz=10, b=True), "Примітка: "),
+                                    TextBlock(InlineFont(rFont="Arial", sz=10), note)))
+        r_ += 1
+    if tpl.get("intro"):
+        ws.merge_cells(start_row=r_, start_column=1, end_row=r_, end_column=6)
+        c = ws.cell(r_, 1, tpl["intro"])
+        c.font = normal
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[r_].height = max(15, 15 * (tpl["intro"].count("\n") + 1 + len(tpl["intro"]) // 110))
+        r_ += 1
+    header_row = r_ + 1
 
     # Заголовки таблиці
     headers = ["№", "Назва", "К-сть", "Од. вим.", "Ціна, грн.", "Сума, грн."]
@@ -762,18 +881,12 @@ async def api_export_selected(request: Request):
             markup = float(p.get("markup") or 0)
         except (TypeError, ValueError):
             markup = 0.0
-        # ціна для клієнта: явна client_price або база + націнка %
-        if p.get("client_price") not in (None, ""):
-            try:
-                price = float(p.get("client_price"))
-            except (TypeError, ValueError):
-                price = round(base * (1 + markup / 100.0), 2)
-        else:
-            price = round(base * (1 + markup / 100.0), 2)
+        # ціна для клієнта: фіксована → роздріб − знижка → закупка + націнка
+        price = kp_templates.client_price(p, tpl)
         line_sum = round(qty * price, 2)
         grand_total += line_sum
 
-        values = [i, name, qty, "шт", price, line_sum]
+        values = [i, name, qty, p.get("unit") or "шт", price, line_sum]
         for col, val in enumerate(values, 1):
             cell = ws.cell(row, col, val)
             cell.font = normal
@@ -827,11 +940,21 @@ async def api_export_selected(request: Request):
     cell_vat.number_format = "#,##0.00"
     row += 2
 
+    if tpl.get("terms"):
+        ws.cell(row, 1, "Умови:").font = bold
+        row += 1
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+        c = ws.cell(row, 1, tpl["terms"])
+        c.font = normal
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[row].height = max(15, 15 * (tpl["terms"].count("\n") + 1 + len(tpl["terms"]) // 110))
+        row += 2
+
     ws.cell(row, 1, "Виписав:")
     ws.cell(row, 1).font = normal
     row += 2
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
-    ws.cell(row, 1, 'ПП "Центр високих інформаційних технологій"')
+    ws.cell(row, 1, tpl.get("signature") or 'ПП "Центр високих інформаційних технологій"')
     ws.cell(row, 1).font = small
     ws.merge_cells(start_row=row, start_column=4, end_row=row, end_column=6)
     ws.cell(row, 4, "________________________")
@@ -840,8 +963,9 @@ async def api_export_selected(request: Request):
 
     # Другий аркуш — деталі з постачальниками (внутрішній)
     ws2 = wb.create_sheet("Деталі (внутрішнє)")
-    ws2.append(["№", "Назва", "Артикул", "К-сть", "Ціна", "Сума", "Наявність", "Постачальник", "Посилання"])
-    for col in range(1, 10):
+    ws2.append(["№", "Назва", "Артикул", "Код 1С", "К-сть", "Закупка", "Роздріб", "Знижка %", "Ціна клієнту",
+                "Сума", "Маржа", "Наявність", "Постачальник", "Посилання"])
+    for col in range(1, 15):
         ws2.cell(1, col).font = bold
         ws2.cell(1, col).fill = header_fill
     for i, p in enumerate(items, 1):
@@ -855,18 +979,24 @@ async def api_export_selected(request: Request):
             price = float(p.get("price") or 0)
         except (TypeError, ValueError):
             price = 0
+        cp = kp_templates.client_price(p, tpl)
         ws2.append([
             i,
             p.get("name") or "",
             p.get("sku") or "",
+            p.get("code") or "",
             qty,
             price,
-            round(qty * price, 2),
+            float(p.get("retail") or 0) or "",
+            p.get("discount_pct") if p.get("discount_pct") not in (None, "") and float(p.get("retail") or 0) > 0 else "",
+            cp,
+            round(qty * cp, 2),
+            round(qty * (cp - price), 2) if price else "",
             p.get("stock") or "",
             p.get("site") or "",
             p.get("url") or "",
         ])
-    for col, w in enumerate([5, 50, 16, 8, 12, 12, 16, 14, 30], 1):
+    for col, w in enumerate([5, 50, 16, 12, 8, 12, 12, 9, 12, 12, 12, 16, 14, 30], 1):
         ws2.column_dimensions[get_column_letter(col)].width = w
 
     buf = BytesIO()
@@ -906,7 +1036,7 @@ async def api_export_1c(request: Request):
                "Код 1С", "Артикул 1С", "Назва в 1С", "Статус 1С"]
     items = [p for p in items if isinstance(p, dict)]
     matches = onec.match_items(items) if onec.enabled() else [None] * len(items)
-    status_txt = {"linked": "є в 1С (прив'язка)", "sku": "є в 1С (артикул)", "name": "є в 1С (назва)",
+    status_txt = {"linked": "є в 1С", "sku": "є в 1С (артикул)", "name": "є в 1С (назва)",
                   "ambiguous": "кілька збігів — перевірити", "new": "НОВИЙ — немає в 1С"}
     new_fill = PatternFill("solid", fgColor="FFF2CC")
     ws.append(headers)
@@ -936,13 +1066,7 @@ async def api_export_1c(request: Request):
             markup = float(p.get("markup") or 0)
         except (TypeError, ValueError):
             markup = 0.0
-        if p.get("client_price") not in (None, ""):
-            try:
-                price = float(p.get("client_price"))
-            except (TypeError, ValueError):
-                price = round(base * (1 + markup / 100.0), 2)
-        else:
-            price = round(base * (1 + markup / 100.0), 2)
+        price = kp_templates.client_price(p)
         ws.append([
             p.get("sku") or "",
             p.get("name") or "",
