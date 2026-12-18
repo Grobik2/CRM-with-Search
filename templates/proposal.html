@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/crm/static/shell.css" />
   <link rel="stylesheet" href="/crm/static/theme.css" />
   <script src="/crm/static/theme.js"></script>
+  <script src="/crm/static/company.js"></script>
   <script src="/crm/static/shell.js" defer></script>
   <style>
     .add{position:relative;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -91,7 +92,10 @@
 
   <div class="box">
     <div class="grid" style="grid-template-columns:1.3fr 1.3fr .6fr">
-      <div class="cust"><label class="f">Замовник</label><input id="customer" placeholder="Назва компанії або ПІБ" autocomplete="off" />
+      <div class="cust"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <label class="f">Замовник</label>
+          <button type="button" class="btn ghost small hidden" id="custFull" style="padding:0 4px;margin:-4px 0 1px;font-size:12px" title="Повна назва, реквізити, дані з 1С">ℹ️ Повна інформація</button></div>
+        <input id="customer" placeholder="Назва компанії або ПІБ" autocomplete="off" />
         <div class="dd hidden" id="cdd"></div><div class="s" id="custInfo" style="margin-top:4px"></div></div>
       <div><label class="f">Об'єкт / проєкт</label><input id="object" placeholder="Напр.: Pepco_UA_Mukachevo_Silver_Park" /></div>
       <div><label class="f">№ пропозиції</label><input id="number" placeholder="авто" /></div>
@@ -318,7 +322,7 @@ $("#c1file").onchange = async () => {
   const f = $("#c1file").files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f); toast("Завантажую " + f.name + "…");
   const j = await api("/api/1c/import/" + c1kind, { method:"POST", body: fd }); toast(j.message || (j.ok ? "Готово" : "Помилка"));
-  await c1Status(); custInfo(); render();
+  await c1Status(); normalizeCustomer(); custInfo(); render();
 };
 $("#c1sync").onclick = async () => {
   $("#c1sync").disabled = true; toast("Оновлюю довідники з 1С…");
@@ -368,6 +372,58 @@ function c1LinkDialog(k){
   };
   w.querySelector("#lq").oninput = () => { clearTimeout(t); t = setTimeout(run, 250); }; run(); w.querySelector("#lq").focus();
 }
+// у полі — лише назва компанії; повна назва з реквізитами зберігається окремо (кнопка «Повна інформація»)
+function normalizeCustomer(){
+  const full = meta.customer || "", short = cvitCompany.shortName(full);
+  if (short && short !== full) {
+    meta.customer_full = meta.customer_full || full;
+    const ids = cvitCompany.ids(full);
+    if (!meta.customer_edrpou) meta.customer_edrpou = ids.edrpou || ids.ipn || "";
+    meta.customer = short; saveMeta(); $("#customer").value = short;
+  }
+  $("#custFull").classList.toggle("hidden", !meta.customer);
+}
+$("#customer").addEventListener("blur", () => setTimeout(() => { normalizeCustomer(); custInfo(); }, 200));
+$("#custFull").onclick = async () => {
+  let p = null;
+  if (meta.customer_ref && C1.on) { try { p = await api("/api/1c/partner?ref=" + encodeURIComponent(meta.customer_ref)); } catch (e) {} }
+  const det0 = (p && p.details) || {};
+  const fullKey = Object.keys(det0).find(k => /повн|полн|full/i.test(k));
+  const rawFull = (fullKey && det0[fullKey]) || meta.customer_full || (p && p.name) || meta.customer || "";
+  // назва окремо, реквізити (ІПН, ЄДРПОУ, адреса…) окремо
+  const cut = rawFull.search(/,\s*(?=(?:ІПН|ИНН|ЄДРПОУ|ЕДРПОУ|код\b|р\/р|IBAN|адреса|вул\.?|м\.\s|тел|\d{5}\b))/i);
+  const full = cut > 0 ? rawFull.slice(0, cut).trim() : rawFull;
+  const requisites = cut > 0 ? rawFull.slice(cut + 1).trim() : "";
+  const ids = cvitCompany.ids(rawFull + " " + (meta.customer_full || ""));
+  const edrpou = (p && p.edrpou) || ids.edrpou || (/^\d{8}$/.test(meta.customer_edrpou || "") ? meta.customer_edrpou : "");
+  const ipn = (p && p.ipn) || ids.ipn || (/^\d{10,12}$/.test(meta.customer_edrpou || "") ? meta.customer_edrpou : "");
+  const rows = [["У пропозиції", meta.customer], ["Повна назва", full], ["Код у 1С", (p && p.code) || meta.customer_code],
+                ["ЄДРПОУ", edrpou], ["ІПН", ipn]];
+  if (p && p.name && p.name !== full) rows.push(["Назва в 1С", p.name]);
+  // реквізити без ЄДРПОУ/ІПН, які вже показано окремими рядками
+  const reqRest = requisites.replace(/(?:ІПН|ИНН|ЄДРПОУ|ЕДРПОУ|РНОКПП|код за ЄДРПОУ)\s*:?\s*\d{8,12}/gi, "").replace(/^[\s,;]+|[\s,;]+$/g, "").replace(/,\s*,/g, ",");
+  if (reqRest) rows.push(["Реквізити", reqRest]);
+  const det = Object.fromEntries(Object.entries(det0).filter(([k]) => k !== fullKey));
+  const skip = /^(найменування|наименование|назва|description|код|code|єдрпоу|едрпоу|іпн|инн)$/i;
+  const detRows = Object.entries(det).filter(([k, v]) => !skip.test(k.trim()) && String(v).trim() && String(v) !== full);
+  const links = edrpou ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn small" href="https://opendatabot.ua/c/${edrpou}" target="_blank" rel="noopener">🔎 Opendatabot</a>
+      <a class="btn small" href="https://youcontrol.com.ua/catalog/company_details/${edrpou}/" target="_blank" rel="noopener">🔎 YouControl</a>
+      <span class="s" style="align-self:center">перевірити компанію в реєстрах за ЄДРПОУ</span></div>` : "";
+  const w = document.createElement("div"); w.className = "modal";
+  w.innerHTML = `<div class="card" style="width:min(620px,94vw)"><h3 style="margin-top:0">ℹ️ ${esc(meta.customer || "Замовник")}</h3>
+    <table style="width:100%"><tbody>${rows.filter(r => r[1]).map(([k, v]) => `<tr><td class="s" style="width:150px;vertical-align:top">${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join("")}</tbody></table>
+    ${detRows.length ? `<div class="s" style="margin:14px 0 6px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Дані з 1С</div>
+      <table style="width:100%"><tbody>${detRows.map(([k, v]) => `<tr><td class="s" style="width:150px;vertical-align:top">${esc(k)}</td><td style="white-space:pre-wrap">${esc(v)}</td></tr>`).join("")}</tbody></table>`
+      : (meta.customer_ref ? "" : `<div class="s" style="margin-top:10px">${C1.on ? "Контрагента не вибрано з довідника 1С — почніть вводити назву й оберіть зі списку, щоб бачити всі його дані." : "Довідник контрагентів 1С не завантажено."}</div>`)}
+    ${links}
+    <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" id="cfClose" type="button">Закрити</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => w.remove();
+  w.onclick = e => { if (e.target === w) close(); };
+  w.querySelector("#cfClose").onclick = close;
+};
+
 function custInfo(){
   if (!C1.on) { $("#custInfo").textContent = ""; return; }
   $("#custInfo").innerHTML = meta.customer_ref
@@ -376,7 +432,8 @@ function custInfo(){
 }
 let cTmr;
 $("#customer").addEventListener("input", () => {
-  meta.customer_ref = meta.customer_code = meta.customer_edrpou = ""; saveMeta(); custInfo();
+  meta.customer_ref = meta.customer_code = meta.customer_edrpou = meta.customer_full = ""; saveMeta(); custInfo();
+  $("#custFull").classList.toggle("hidden", !$("#customer").value.trim());
   if (!C1.on) return; clearTimeout(cTmr); cTmr = setTimeout(async () => {
     const q = $("#customer").value.trim(); if (q.length < 2) { $("#cdd").classList.add("hidden"); return; }
     const list = (await api("/api/1c/partners?q=" + encodeURIComponent(q))).results || [];
@@ -386,8 +443,9 @@ $("#customer").addEventListener("input", () => {
     $("#cdd").classList.remove("hidden");
     document.querySelectorAll("[data-ci]").forEach(el => el.onclick = () => {
       const x = list[+el.dataset.ci];
-      Object.assign(meta, { customer: x.name, customer_ref: x.ref_key, customer_code: x.code, customer_edrpou: x.edrpou || x.ipn || "" });
-      saveMeta(); $("#customer").value = x.name; $("#cdd").classList.add("hidden"); custInfo();
+      Object.assign(meta, { customer: cvitCompany.shortName(x.name), customer_full: x.name, customer_ref: x.ref_key,
+                            customer_code: x.code, customer_edrpou: x.edrpou || x.ipn || "" });
+      saveMeta(); $("#customer").value = meta.customer; $("#cdd").classList.add("hidden"); custInfo();
     });
   }, 250);
 });
@@ -478,7 +536,8 @@ $("#tplApply").onclick = async () => {
     if (m[k]) m[k].qty = (Number(m[k].qty) || 1) + Number(it.qty || 1); else m[k] = it;
   });
   Object.assign(meta, { template_id: t.id, tpl_markup: t.markup_pct || 0, tpl_discount: t.discount_pct || 0 });
-  if (t.customer_name) Object.assign(meta, { customer: t.customer_name, customer_ref: t.customer_ref || "", customer_code: "", customer_edrpou: "" });
+  if (t.customer_name) Object.assign(meta, { customer: cvitCompany.shortName(t.customer_name), customer_full: t.customer_name,
+                                             customer_ref: t.customer_ref || "", customer_code: "", customer_edrpou: "" });
   saveMeta(); $("#customer").value = meta.customer || ""; custInfo(); save(m); tplInfo(); render();
   toast(`Шаблон «${t.name}»: ${t.items.length} позицій`);
 };
@@ -582,9 +641,10 @@ $("#print").onclick = async () => {
 };
 
 window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });
+normalizeCustomer();
 render();
 Promise.all([c1Status(), tplLoad()]).then(() => {
-  custInfo(); render();
+  normalizeCustomer(); custInfo(); render();
   const want = new URLSearchParams(location.search).get("tpl");  // «Відкрити в пропозиції» зі сторінки шаблонів
   if (want && [...$("#tpl").options].some(o => o.value === want)) { $("#tpl").value = want; history.replaceState(null, "", "/proposal"); $("#tplApply").click(); }
 });

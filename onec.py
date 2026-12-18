@@ -141,7 +141,28 @@ def connect() -> sqlite3.Connection:
     conn = sqlite3.connect(settings()["db_path"], timeout=30)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    if "details" not in {r[1] for r in conn.execute("PRAGMA table_info(onec_partners)")}:
+        conn.execute("ALTER TABLE onec_partners ADD COLUMN details TEXT")
     return conn
+
+
+def _details_from_odata(r: dict) -> dict:
+    """Усі «людські» поля контрагента з OData: без службових ключів і посилань."""
+    out = {}
+    for k, v in r.items():
+        if k.startswith(("odata", "@")) or k.endswith("_Key") or k in ("Ref_Key", "DataVersion", "Predefined", "PredefinedDataName"):
+            continue
+        if isinstance(v, bool) or v in (None, "", 0) or isinstance(v, (dict, list)):
+            continue
+        sv = str(v).strip()
+        if sv and len(sv) <= 500 and sv != "00000000-0000-0000-0000-000000000000" and not sv.startswith("0001-01-01"):
+            out[k] = sv
+    return out
+
+
+def _save_details(conn, pairs):
+    conn.executemany("UPDATE onec_partners SET details = ? WHERE ref_key = ?",
+                     [(json.dumps(d, ensure_ascii=False), ref) for ref, d in pairs if ref and d])
 
 
 def _meta_set(conn, key, value):
@@ -243,6 +264,7 @@ def sync(client: httpx.Client | None = None) -> dict:
         s = settings()
         items = fetch_all(s["items_entity"], client)
         partners = fetch_all(s["partners_entity"], client)
+        partner_details = [(r.get("Ref_Key"), _details_from_odata(r)) for r in partners]
         now = datetime.now().isoformat(timespec="microseconds")  # мітка цього прогону
         conn = connect()
         try:
@@ -262,6 +284,7 @@ def sync(client: httpx.Client | None = None) -> dict:
                      deleted=excluded.deleted, seen_at=excluded.seen_at""",
                 [_partner_row(r, s, now) for r in partners if r.get("Ref_Key")],
             )
+            _save_details(conn, partner_details)
             # записи, раніше завантажені з Excel (ключ «code:…»), замінюємо справжніми з OData за кодом 1С
             conn.execute(
                 """UPDATE onec_links SET ref_key = (SELECT i.ref_key FROM onec_items i
@@ -467,6 +490,9 @@ def import_excel(data: bytes, kind: str) -> dict:
         else:
             rec["ЄДРПОУ"] = _edr_of(r)
             rec["ІПН"] = _ipn_of(r)
+            rec["_details"] = {str(h).strip(): str(v).strip() for h, v in zip(hdr, r)
+                               if str(h or "").strip() and v not in (None, "") and str(v).strip()
+                               and len(str(v)) <= 1000}
         out.append(rec)
     if not out:
         return {"ok": False, "message": "У файлі не знайдено жодного рядка з назвою"}
@@ -499,6 +525,7 @@ def import_excel(data: bytes, kind: str) -> dict:
                      edrpou=excluded.edrpou, ipn=excluded.ipn, is_folder=excluded.is_folder,
                      deleted=excluded.deleted, seen_at=excluded.seen_at""",
                 [_partner_row(x, s, now) for x in out])
+            _save_details(conn, [(x["Ref_Key"], x.get("_details")) for x in out])
             conn.execute("UPDATE onec_partners SET deleted = 1 WHERE seen_at < ?", (now,))
         last = _meta_get(conn, "last_sync", {}) or {}
         last.update({"ok": True, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "error": None,
@@ -659,9 +686,16 @@ def get_partner(ref_key: str) -> dict | None:
     conn = connect()
     try:
         r = conn.execute(
-            "SELECT ref_key, code, name, edrpou, ipn FROM onec_partners WHERE ref_key = ?", (ref_key,)
+            "SELECT ref_key, code, name, edrpou, ipn, details FROM onec_partners WHERE ref_key = ?", (ref_key,)
         ).fetchone()
-        return dict(r) if r else None
+        if not r:
+            return None
+        d = dict(r)
+        try:
+            d["details"] = json.loads(d.get("details") or "{}")
+        except ValueError:
+            d["details"] = {}
+        return d
     finally:
         conn.close()
 

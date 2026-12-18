@@ -108,13 +108,15 @@ def parse_1c_text(text: str) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
 
 
 def _meta_from_text(text: str) -> Dict[str, str]:
-    meta = {"number": "", "customer": "", "object": ""}
+    meta = {"number": "", "customer": "", "customer_full": "", "object": ""}
     m = re.search(r"(?:Замовлення покупця|Рахунок на оплату|Рахунок|Комерційна пропозиція)\s*№\s*([\w/-]+)", text)
     if m:
         meta["number"] = m.group(1)
     m = re.search(r"Замовник:\s*\n?\s*(.+)", text)
     if m:
-        meta["customer"] = re.split(r",\s*(?:ІПН|ЄДРПОУ|код)", m.group(1).strip())[0].strip(' ,')
+        full = " ".join(m.group(1).split()).strip(" ,")
+        meta["customer_full"] = full
+        meta["customer"] = re.split(r",\s*(?:ІПН|ЄДРПОУ|код)", full)[0].strip(' ,')
     m = re.search(r"(?:Замовлення|Об['’]єкт|Проєкт|Проект):\s*(.+)", text)
     if m:
         meta["object"] = " ".join(m.group(1).split())

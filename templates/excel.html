@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/crm/static/shell.css" />
   <link rel="stylesheet" href="/crm/static/theme.css" />
   <script src="/crm/static/theme.js"></script>
+  <script src="/crm/static/company.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
@@ -135,7 +136,7 @@ $("#run").onclick = async () => {
     const hasMeta = docMeta.number || docMeta.customer || docMeta.object;
     $("#metaBox").classList.toggle("hidden", !hasMeta);
     $("#mNum").textContent = docMeta.number ? "№ " + docMeta.number : "—";
-    $("#mCust").textContent = docMeta.customer || "—"; $("#mObj").textContent = docMeta.object || "—";
+    $("#mCust").textContent = docMeta.customer ? cvitCompany.shortName(docMeta.customer_full || docMeta.customer) : "—"; $("#mObj").textContent = docMeta.object || "—";
     $("#priceOpt").classList.toggle("hidden", !rows.some(r => r.price_in_file));
     render();
     setStatus("");
@@ -216,7 +217,11 @@ $("#toKp").onclick = () => {
   // реквізити документа → у пропозицію (лише порожні поля)
   try {
     const meta = JSON.parse(localStorage.getItem("cvit_kp_meta") || "{}");
-    if (docMeta.customer && !meta.customer) meta.customer = docMeta.customer;
+    if (docMeta.customer && !meta.customer) {
+      const full = docMeta.customer_full || docMeta.customer, ids = cvitCompany.ids(full);
+      Object.assign(meta, { customer: cvitCompany.shortName(full), customer_full: full, customer_ref: "", customer_code: "",
+                            customer_edrpou: ids.edrpou || ids.ipn || "" });
+    }
     if (docMeta.object && !meta.object) meta.object = docMeta.object;
     const secs = meta.sections || [];
     rows.forEach(r => { if (r.section && !secs.includes(r.section)) secs.push(r.section); });

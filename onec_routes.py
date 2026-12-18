@@ -63,6 +63,15 @@ async def onec_partners(q: str = ""):
     return {"results": await asyncio.to_thread(onec.search_partners, q)}
 
 
+@router.get("/partner")
+async def onec_partner(ref: str = ""):
+    """Повна картка контрагента з 1С (усі поля з вивантаження / OData)."""
+    p = await asyncio.to_thread(onec.get_partner, ref)
+    if not p:
+        return JSONResponse(status_code=404, content={"ok": False, "message": "Контрагента не знайдено"})
+    return {"ok": True, **p}
+
+
 @router.post("/import/{kind}")
 async def onec_import(kind: str, file: UploadFile = File(...)):
     """Завантаження довідника, вивантаженого з BAS у .xlsx (для файлової бази без OData)."""

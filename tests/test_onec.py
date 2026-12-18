@@ -242,3 +242,26 @@ def test_bas_partner_list_layout(onec_file):
     cols = [c[1] for c in conn.execute("PRAGMA table_info(onec_partners)")]
     conn.close()
     assert not any("борг" in c.lower() for c in cols)
+
+
+def test_partner_full_details_from_excel(onec_file):
+    m = onec_file
+    data = _xlsx([
+        ["Найменування", "Код", "Повне найменування", "Основні відомості", "Телефон", "Адреса"],
+        ['ТОВ "Пепко Україна"', "00-0001", 'ТОВАРИСТВО З ОБМЕЖЕНОЮ ВІДПОВІДАЛЬНІСТЮ "ПЕПКО УКРАЇНА"',
+         "Код за ЄДРПОУ 12345678", "+380 44 000 00 00", "м. Київ, вул. Хрещатик, 1"],
+    ])
+    assert m.import_excel(data, "partners")["ok"]
+    p = m.search_partners("пепко")[0]
+    full = m.get_partner(p["ref_key"])
+    assert full["edrpou"] == "12345678"
+    assert full["details"]["Телефон"] == "+380 44 000 00 00"
+    assert full["details"]["Повне найменування"].startswith("ТОВАРИСТВО")
+
+
+def test_partner_details_from_odata(onec):
+    onec.sync()
+    p = onec.search_partners("12345678")[0]
+    full = onec.get_partner(p["ref_key"])
+    assert isinstance(full["details"], dict) and full["details"].get("Description", "").startswith("ТОВ")
+    assert not any(k.endswith("_Key") for k in full["details"])
