@@ -100,3 +100,31 @@ def test_parse_customer_spec(kt):
 def test_parse_bad(kt):
     assert not kt.parse_excel(b"nope")["ok"]
     assert not kt.parse_excel(_xlsx({"A": [["x", "y"], [1, 2]]}))["ok"]
+
+
+def test_parse_1c_order_sections_and_discount_amount(kt):
+    """Вивантаження з 1С: рядки розділів із сумою — не товари; «Знижка» в гривнях → % від роздробу."""
+    data = _xlsx({"Замовлення": [
+        ["Замовлення покупця № 446 від 7 грудня 2026 р."],
+        ["Замовник:", 'ТОВ "АЛЕКС-БУД", ІПН 327697526521'],
+        [],
+        ["№", "Дата", "Товари (роботи, послуги)", "Код", "Кіл-ть", "Од.", "Ціна", "Знижка", "Сума"],
+        [None, None, "Мережеве обладнання", None, None, None, None, None, 9222.58],     # розділ
+        [1, "25.12.26", "Шафа настінна 12U", "00000017581", 1, "шт", 10334.10, 1550.12, 8783.98],
+        [2, "25.12.26", "Шнур живлення 3 м", "00000015275", 1, "шт", 516.00, 77.40, 438.60],
+        [None, None, "Роботи", None, None, None, None, None, 152844.44],               # розділ
+        [1, "25.12.26", "Влаштування мережі", "00000016291", 1, "шт", 155963.71, 3119.27, 152844.44],
+        ["Разом:", None, None, None, None, None, None, None, 162067.02],
+    ]})
+    r = kt.parse_excel(data)
+    assert r["ok"], r
+    assert [i["name"] for i in r["items"]] == ["Шафа настінна 12U", "Шнур живлення 3 м", "Влаштування мережі"]
+    shafa = r["items"][0]
+    assert shafa["retail"] == 10334.10 and shafa["price"] == 8783.98 and round(shafa["discount_pct"], 2) == 15.0
+    total = sum(round(i["retail"] * i["qty"] * (1 - i["discount_pct"] / 100), 2) for i in r["items"])
+    assert round(total, 2) == 162067.02
+
+
+def test_parse_explains_unknown_layout(kt):
+    r = kt.parse_excel(_xlsx({"A": [["Артикул", "Щось", "Ще щось"], ["x1", "y", "z"]]}))
+    assert not r["ok"] and "Ось що видно" in r["message"]

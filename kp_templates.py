@@ -209,12 +209,12 @@ def logo_path(tpl: dict | None) -> str | None:
 # ---------------------------------------------------------------- імпорт погодженої КП з Excel
 _COLS = {
     "name": ["найменування", "назва", "наименование", "товар", "опис", "найменування товару", "назва товару",
-             "найменування товарів", "номенклатура", "description", "name"],
-    "qty": ["к-сть", "кількість", "кол-во", "количество", "к-ть", "qty", "кіл-ть", "кільк"],
+             "найменування товарів", "номенклатура", "description", "name", "item description", "product", "article description", "найменування товарів (робіт, послуг)", "товари (роботи, послуги)"],
+    "qty": ["к-сть", "кількість", "кол-во", "количество", "к-ть", "qty", "кіл-ть", "кільк", "q-ty", "q'ty", "quantity", "кол.", "к-во", "кількість, шт"],
     "unit": ["од. вим.", "од.вим.", "од", "од.", "ед.", "ед. изм.", "одиниця", "одиниця виміру", "unit"],
     "price": ["ціна", "ціна, грн.", "ціна, грн", "ціна з пдв", "ціна клієнту", "цена", "price", "ціна за од.",
-              "ціна за одиницю", "ціна, грн з пдв"],
-    "sum": ["сума", "сума, грн.", "сума, грн", "сума з пдв", "сумма", "всього", "total"],
+              "ціна за одиницю", "ціна, грн з пдв", "unit price", "price per unit", "ціна за шт", "ціна, грн з пдв", "ціна без пдв"],
+    "sum": ["сума", "сума, грн.", "сума, грн", "сума з пдв", "сумма", "всього", "total", "amount", "total price", "сума з пдв, грн"],
     "sku": ["артикул", "модель", "part number", "p/n", "pn", "код товару", "артикул постачальника"],
     "code": ["код 1с", "код"],
     "retail": ["роздріб", "роздрібна", "роздрібна ціна", "ррц", "rrp", "розница", "розничная цена"],
@@ -231,28 +231,88 @@ def _norm_h(h) -> str:
 def _map_header(row) -> dict:
     hs = [_norm_h(h) for h in row]
     found = {}
+    # спершу точні збіги для всіх колонок, потім «починається з» (напр. «Ціна, грн. з ПДВ»),
+    # щоб «Unit price» не забрала колонка «Од.» (unit) раніше, ніж «Ціна» (unit price)
     for key, names in _COLS.items():
-        # спершу точний збіг, потім «починається з» (напр. «Ціна, грн. з ПДВ»)
         idx = next((i for i, h in enumerate(hs) if h in names and i not in found.values()), None)
-        if idx is None:
-            idx = next((i for i, h in enumerate(hs) if h and any(h.startswith(n) for n in names)
-                        and i not in found.values()), None)
         if idx is not None:
             found[key] = idx
+    for key, names in _COLS.items():
+        if key in found:
+            continue
+        # найдовша назва, з якої починається заголовок — найточніший збіг
+        best = None
+        for i, h in enumerate(hs):
+            if not h or i in found.values():
+                continue
+            ln = max((len(n) for n in names if h.startswith(n)), default=0)
+            if ln and (best is None or ln > best[0]):
+                best = (ln, i)
+        if best:
+            found[key] = best[1]
     # «Код» не плутати з «Кодом за ЄДРПОУ», УКТЗЕД тощо
     if "code" in found and any(x in hs[found["code"]] for x in ("єдрпоу", "уктзед", "штрих")):
         del found["code"]
     return found
 
 
-def parse_excel(data: bytes) -> dict:
-    """Розбирає погоджену КП / специфікацію. Повертає рядки з назвою, к-стю, цінами, знижкою."""
+def _from_order(items: list, meta: dict, source: str) -> dict:
+    """Позиції з order_import (документ 1С) → формат шаблону: ціна 1С = роздріб, знижка 1С = знижка від роздробу."""
+    out = []
+    for it in items:
+        qty = it.get("qty") or 1
+        price = it.get("price") or 0
+        disc = it.get("discount") or 0
+        pct = round(disc / (price * qty) * 100, 6) if price and qty and disc else None
+        out.append({"name": it["name"], "qty": qty, "unit": it.get("unit") or "шт", "sku": it.get("sku") or "",
+                    "code": it.get("code") or "", "section": it.get("section") or "",
+                    "price": round(price * (1 - (pct or 0) / 100), 2) if price else None,
+                    "retail": price or None, "discount_pct": pct, "purchase": None})
+    return {"ok": True, "customer": meta.get("customer") or "", "sheet": source, "header_row": None, "items": out,
+            "columns": {"name": "Товари (роботи, послуги)", "qty": "Кіл-ть", "price": "Ціна", "discount": "Знижка"}}
+
+
+def _preview_rows(data: bytes) -> str:
+    """Короткий опис перших рядків файлу — щоб у помилці було видно, що програма бачить."""
     from io import BytesIO
     import openpyxl
     try:
         wb = openpyxl.load_workbook(BytesIO(data), data_only=True, read_only=True)
+        lines = []
+        for ws in wb.worksheets[:3]:
+            n = 0
+            for r in ws.iter_rows(values_only=True):
+                cells = [str(v).strip()[:25] for v in r if v not in (None, "")]
+                if len(cells) >= 3:
+                    lines.append(f"«{ws.title}»: " + " | ".join(cells[:8]))
+                    n += 1
+                if n >= 3:
+                    break
+        wb.close()
+        return "\n".join(lines[:6])
     except Exception:
-        return {"ok": False, "message": "Не вдалося прочитати файл. Потрібен .xlsx"}
+        return ""
+
+
+def parse_excel(data: bytes) -> dict:
+    """Розбирає погоджену КП / специфікацію (Excel або PDF з 1С). Повертає рядки з назвою, к-стю, цінами, знижкою."""
+    from io import BytesIO
+    import openpyxl
+    if data[:4] == b"%PDF":
+        try:
+            from order_import import parse_1c_pdf
+            items, meta = parse_1c_pdf(data)
+        except Exception as e:
+            return {"ok": False, "message": f"Не вдалося прочитати PDF: {e}"}
+        if not items:
+            return {"ok": False, "message": "У PDF не знайдено таблиці товарів (підтримуються документи з 1С)"}
+        return _from_order(items, meta, "PDF")
+    if data[:4] == b"\xd0\xcf\x11\xe0":
+        return {"ok": False, "message": "Це старий формат Excel (.xls). Відкрийте файл в Excel і збережіть як «Книга Excel (.xlsx)»."}
+    try:
+        wb = openpyxl.load_workbook(BytesIO(data), data_only=True, read_only=True)
+    except Exception:
+        return {"ok": False, "message": "Не вдалося прочитати файл. Потрібен .xlsx або PDF з 1С"}
     best, customer = None, ""
     for ws in wb.worksheets:
         rows = [list(r) for r in ws.iter_rows(values_only=True)]
@@ -266,8 +326,15 @@ def parse_excel(data: bytes) -> dict:
                         break
                 if customer:
                     break
-        for hi, r in enumerate(rows[:40]):
+        for hi, r in enumerate(rows[:80]):
             cols = _map_header(r)
+            if ("name" not in cols or not ({"qty", "price", "sum"} & set(cols))) and hi + 1 < len(rows):
+                # шапка у двох рядках (об'єднані клітинки): склеюємо з наступним рядком
+                nxt = rows[hi + 1] + [None] * (len(r) - len(rows[hi + 1]))
+                merged = [" ".join(str(x).strip() for x in (a, b) if x not in (None, "")) for a, b in zip(r + [None] * (len(nxt) - len(r)), nxt)]
+                cols2 = _map_header(merged)
+                if "name" in cols2 and {"qty", "price", "sum"} & set(cols2):
+                    cols, r, hi = cols2, merged, hi + 1
             if "name" not in cols or not ({"qty", "price", "sum"} & set(cols)):
                 continue
             items = []
@@ -282,12 +349,19 @@ def parse_excel(data: bytes) -> dict:
                 g = lambda k: _num(rr[cols[k]], True) if k in cols else None
                 qty, price, total = g("qty"), g("price"), g("sum")
                 retail, disc, purchase = g("retail"), g("discount"), g("purchase")
-                if qty is None and price is None and total is None:
-                    continue  # заголовок розділу
+                if qty is None and price is None:
+                    continue  # заголовок розділу (у 1С тут може стояти сума розділу)
                 qty = qty if qty and qty > 0 else 1
                 if (price is None or price == 0) and total:
                     price = round(total / qty, 2)
-                if disc is not None and 0 < disc < 1:  # 0.1 у відсотковому форматі Excel
+                gross = (qty * price) if price else 0
+                if (disc and disc >= 1 and total and gross - total > 0.005
+                        and abs(gross - disc - total) <= max(0.05, total * 0.0005)):
+                    # «Знижка» в гривнях, як у 1С: ціна × к-сть − знижка = сума → ціна стає роздробом, знижка — у %
+                    retail = retail or price
+                    disc = round(disc / (qty * price) * 100, 6)
+                    price = round(total / qty, 2)
+                elif disc is not None and 0 < disc < 1:  # 0.1 у відсотковому форматі Excel
                     disc = round(disc * 100, 4)
                 if retail and price and disc is None and retail > price:
                     disc = round((1 - price / retail) * 100, 2)
@@ -304,6 +378,16 @@ def parse_excel(data: bytes) -> dict:
             break  # заголовок на цьому аркуші знайдено
     wb.close()
     if not best:
-        return {"ok": False, "message": "Не знайдено таблицю з колонками «Назва» та «Кількість»/«Ціна»"}
+        # запасний варіант — розбір документів 1С з «Проєкту з Excel» (ширший пошук колонок і розділів)
+        try:
+            from order_import import parse_1c_xlsx
+            parsed = parse_1c_xlsx(data)
+        except Exception:
+            parsed = None
+        if parsed and parsed[0]:
+            return _from_order(parsed[0], parsed[1], "Excel 1С")
+        preview = _preview_rows(data)
+        return {"ok": False, "message": "Не знайдено таблицю з колонками «Назва» та «Кількість»/«Ціна»."
+                + (f"\nОсь що видно на початку файлу:\n{preview}" if preview else " Файл порожній або без тексту.")}
     customer = "" if set(customer) <= set("_ ") else customer
     return {"ok": True, "customer": customer, **{k: best[k] for k in ("sheet", "header_row", "items", "columns")}}

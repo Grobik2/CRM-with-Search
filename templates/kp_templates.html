@@ -77,7 +77,7 @@
       <div class="addrow">
         <div class="rel"><input id="q" placeholder="Додати товар з номенклатури 1С: назва, артикул або код…" autocomplete="off"><div class="dd hidden" id="dd"></div></div>
         <button class="btn" id="xlsBtn" type="button" title="КП або специфікація, погоджена замовником (.xlsx)">📥 Завантажити погоджену КП (Excel)</button>
-        <input type="file" id="xlsFile" accept=".xlsx" class="hidden">
+        <input type="file" id="xlsFile" accept=".xlsx,.xlsm,.pdf" class="hidden">
       </div>
       <div class="help">Знижка задається окремо для кожного товару в колонці «Знижка %» (від роздрібної ціни). Порожнє поле — береться знижка шаблону.</div>
       <div class="tw" style="margin-top:10px">
@@ -220,12 +220,12 @@ $("#xlsFile").onchange = async () => {
   const f = $("#xlsFile").files[0]; if (!f) return;
   const fd = new FormData(); fd.append("file", f); toast("Читаю " + f.name + "…");
   const j = await api("/api/kp-templates/parse-excel", { method:"POST", body: fd });
-  if (!j.ok) { toast(j.message || "Не вдалося розібрати файл"); return; }
+  if (!j.ok) { const m = j.message || "Не вдалося розібрати файл"; if (m.includes("\n")) alert(m); else toast(m); return; }
   const its = j.items, nOk = its.filter(x => x.onec).length, hasRetail = its.some(x => num(x.retail) > 0);
   const cols = Object.entries(j.columns).map(([k, v]) => `«${esc(v)}»`).join(", ");
   const w = document.createElement("div"); w.className = "modal";
   w.innerHTML = `<div class="card"><h3 style="margin-top:0">Погоджена КП: ${esc(f.name)}</h3>
-    <div class="s">Аркуш «${esc(j.sheet)}», рядок заголовків ${j.header_row}. Розпізнані колонки: ${cols}.${j.customer ? `<br>Замовник у файлі: <b>${esc(j.customer)}</b>` : ""}<br>
+    <div class="s">${j.header_row ? `Аркуш «${esc(j.sheet)}», рядок заголовків ${j.header_row}.` : `Документ: ${esc(j.sheet)}.`} Розпізнані колонки: ${cols}.${j.customer ? `<br>Замовник у файлі: <b>${esc(j.customer)}</b>` : ""}<br>
       Знайдено ${its.length} позицій, з них у номенклатурі 1С — ${nOk}.</div>
     <div class="opts">
       <label><input type="radio" name="mode" value="replace" ${cur.items.length ? "" : "checked"}> Замінити товари шаблону</label>
