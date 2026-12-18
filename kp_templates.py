@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 from datetime import datetime
 
@@ -203,3 +204,106 @@ def logo_path(tpl: dict | None) -> str | None:
         return None
     p = os.path.join(LOGO_DIR, os.path.basename(tpl["logo"]))
     return p if os.path.isfile(p) else None
+
+
+# ---------------------------------------------------------------- імпорт погодженої КП з Excel
+_COLS = {
+    "name": ["найменування", "назва", "наименование", "товар", "опис", "найменування товару", "назва товару",
+             "найменування товарів", "номенклатура", "description", "name"],
+    "qty": ["к-сть", "кількість", "кол-во", "количество", "к-ть", "qty", "кіл-ть", "кільк"],
+    "unit": ["од. вим.", "од.вим.", "од", "од.", "ед.", "ед. изм.", "одиниця", "одиниця виміру", "unit"],
+    "price": ["ціна", "ціна, грн.", "ціна, грн", "ціна з пдв", "ціна клієнту", "цена", "price", "ціна за од.",
+              "ціна за одиницю", "ціна, грн з пдв"],
+    "sum": ["сума", "сума, грн.", "сума, грн", "сума з пдв", "сумма", "всього", "total"],
+    "sku": ["артикул", "модель", "part number", "p/n", "pn", "код товару", "артикул постачальника"],
+    "code": ["код 1с", "код"],
+    "retail": ["роздріб", "роздрібна", "роздрібна ціна", "ррц", "rrp", "розница", "розничная цена"],
+    "discount": ["знижка", "знижка %", "знижка, %", "скидка", "скидка %", "discount"],
+    "purchase": ["закупка", "вхідна", "вхідна ціна", "закупівельна", "закупівля", "собівартість", "закупочная"],
+}
+_SKIP_WORDS = ("разом", "всього", "итого", "усього", "пдв", "в тому числі", "у тому числі", "total", "сума прописом")
+
+
+def _norm_h(h) -> str:
+    return re.sub(r"\s+", " ", str(h or "").strip().lower().replace("\n", " "))
+
+
+def _map_header(row) -> dict:
+    hs = [_norm_h(h) for h in row]
+    found = {}
+    for key, names in _COLS.items():
+        # спершу точний збіг, потім «починається з» (напр. «Ціна, грн. з ПДВ»)
+        idx = next((i for i, h in enumerate(hs) if h in names and i not in found.values()), None)
+        if idx is None:
+            idx = next((i for i, h in enumerate(hs) if h and any(h.startswith(n) for n in names)
+                        and i not in found.values()), None)
+        if idx is not None:
+            found[key] = idx
+    # «Код» не плутати з «Кодом за ЄДРПОУ», УКТЗЕД тощо
+    if "code" in found and any(x in hs[found["code"]] for x in ("єдрпоу", "уктзед", "штрих")):
+        del found["code"]
+    return found
+
+
+def parse_excel(data: bytes) -> dict:
+    """Розбирає погоджену КП / специфікацію. Повертає рядки з назвою, к-стю, цінами, знижкою."""
+    from io import BytesIO
+    import openpyxl
+    try:
+        wb = openpyxl.load_workbook(BytesIO(data), data_only=True, read_only=True)
+    except Exception:
+        return {"ok": False, "message": "Не вдалося прочитати файл. Потрібен .xlsx"}
+    best, customer = None, ""
+    for ws in wb.worksheets:
+        rows = [list(r) for r in ws.iter_rows(values_only=True)]
+        if not customer:  # «Замовник: ТОВ …» у шапці файлу
+            for r in rows[:25]:
+                cells = [str(v).strip() for v in r if v not in (None, "")]
+                for ci, v in enumerate(cells):
+                    m = re.match(r"^(замовник|покупець|заказчик|покупатель)\s*:?\s*(.*)$", v, re.I)
+                    if m:
+                        customer = (m.group(2) or (cells[ci + 1] if ci + 1 < len(cells) else "")).strip()
+                        break
+                if customer:
+                    break
+        for hi, r in enumerate(rows[:40]):
+            cols = _map_header(r)
+            if "name" not in cols or not ({"qty", "price", "sum"} & set(cols)):
+                continue
+            items = []
+            for rr in rows[hi + 1:]:
+                rr = rr + [None] * (len(r) - len(rr))
+                name = str(rr[cols["name"]] or "").strip()
+                if not name or len(name) < 2 or name.replace(".", "").isdigit():
+                    continue
+                low = name.lower()
+                if any(low.startswith(w) for w in _SKIP_WORDS):
+                    continue
+                g = lambda k: _num(rr[cols[k]], True) if k in cols else None
+                qty, price, total = g("qty"), g("price"), g("sum")
+                retail, disc, purchase = g("retail"), g("discount"), g("purchase")
+                if qty is None and price is None and total is None:
+                    continue  # заголовок розділу
+                qty = qty if qty and qty > 0 else 1
+                if (price is None or price == 0) and total:
+                    price = round(total / qty, 2)
+                if disc is not None and 0 < disc < 1:  # 0.1 у відсотковому форматі Excel
+                    disc = round(disc * 100, 4)
+                if retail and price and disc is None and retail > price:
+                    disc = round((1 - price / retail) * 100, 2)
+                items.append({
+                    "name": name, "qty": qty, "unit": str(rr[cols["unit"]] or "шт").strip() if "unit" in cols else "шт",
+                    "sku": str(rr[cols["sku"]] or "").strip() if "sku" in cols else "",
+                    "code": str(rr[cols["code"]] or "").strip() if "code" in cols else "",
+                    "price": price, "retail": retail, "discount_pct": disc, "purchase": purchase,
+                })
+            score = len(items) * 10 + len(cols)
+            if items and (best is None or score > best["score"]):
+                best = {"score": score, "sheet": ws.title, "header_row": hi + 1, "items": items,
+                        "columns": {k: str(r[i] or "") for k, i in cols.items()}}
+            break  # заголовок на цьому аркуші знайдено
+    wb.close()
+    if not best:
+        return {"ok": False, "message": "Не знайдено таблицю з колонками «Назва» та «Кількість»/«Ціна»"}
+    customer = "" if set(customer) <= set("_ ") else customer
+    return {"ok": True, "customer": customer, **{k: best[k] for k in ("sheet", "header_row", "items", "columns")}}

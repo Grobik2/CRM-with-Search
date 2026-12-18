@@ -33,6 +33,16 @@
     .logo img{max-height:48px;border-radius:6px;background:#fff;padding:4px}
     .ro{padding:14px;border-radius:12px;background:rgba(251,191,36,.1);color:#fbbf24;margin-bottom:12px}
     .help{font-size:12px;color:var(--muted);margin-top:4px}
+    .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:50}
+    .modal .card{background:#111c32;border:1px solid var(--line2);border-radius:16px;padding:18px;width:min(1150px,96vw);max-height:86vh;overflow:auto}
+    .p1c{font-size:12px;padding:3px 8px;border-radius:999px;white-space:nowrap;display:inline-block}
+    .p1c.ok{background:rgba(52,211,153,.14);color:#34d399} .p1c.nw{background:rgba(251,191,36,.16);color:#fbbf24}
+    .opts{display:flex;gap:18px;flex-wrap:wrap;margin:10px 0;color:var(--muted);font-size:13px}
+    .opts label{display:flex;gap:6px;align-items:center;cursor:pointer;white-space:nowrap;width:auto;margin:0;font-size:13px;text-transform:none;letter-spacing:0}
+    .opts input, .modal td input[type=checkbox], .modal th input[type=checkbox]{width:auto;margin:0}
+    .in.warn{border-color:var(--amber)}
+    .addrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+    .addrow .rel{flex:1;min-width:260px}
   </style>
 </head>
 <body>
@@ -64,7 +74,12 @@
       <div class="help">Ціна для замовника: фіксована ціна позиції → роздріб мінус знижка → закупка плюс націнка. Знижку/націнку можна задати й окремо для позиції.</div>
 
       <div class="sec">Товари шаблону</div>
-      <div class="rel"><input id="q" placeholder="Додати товар з номенклатури 1С: назва, артикул або код…" autocomplete="off"><div class="dd hidden" id="dd"></div></div>
+      <div class="addrow">
+        <div class="rel"><input id="q" placeholder="Додати товар з номенклатури 1С: назва, артикул або код…" autocomplete="off"><div class="dd hidden" id="dd"></div></div>
+        <button class="btn" id="xlsBtn" type="button" title="КП або специфікація, погоджена замовником (.xlsx)">📥 Завантажити погоджену КП (Excel)</button>
+        <input type="file" id="xlsFile" accept=".xlsx" class="hidden">
+      </div>
+      <div class="help">Знижка задається окремо для кожного товару в колонці «Знижка %» (від роздрібної ціни). Порожнє поле — береться знижка шаблону.</div>
       <div class="tw" style="margin-top:10px">
         <table>
           <thead><tr><th>#</th><th>Найменування</th><th>Од.</th><th class="num">К-сть</th><th class="num">Вхідна</th><th class="num">Роздріб</th>
@@ -160,12 +175,13 @@ function renderItems(){
   const its = cur.items || []; let sum = 0, buy = 0;
   $("#rows").innerHTML = its.map((it, i) => {
     const cp = cprice(it); sum += cp * (num(it.qty) || 1); buy += (num(it.purchase) || 0) * (num(it.qty) || 1);
-    const inp = (f, cls = "in", ph = "") => `<input type="number" step="0.01" class="${cls}" data-i="${i}" data-f="${f}" value="${it[f] ?? ""}" placeholder="${ph}" ${canEdit ? "" : "disabled"}>`;
+    const inp = (f, cls = "in", ph = "", title = "") => `<input type="number" step="0.01" class="${cls}" data-i="${i}" data-f="${f}" value="${it[f] ?? ""}" placeholder="${ph}" title="${title}" ${canEdit ? "" : "disabled"}>`;
+    const discIdle = num(it.discount_pct) && !(num(it.retail) > 0);
     return `<tr><td class="s">${i+1}</td>
       <td style="min-width:260px"><div class="nm">${esc(it.name)}</div><div class="s">${it.code ? "код 1С " + esc(it.code) : ""}${it.sku ? " · арт. " + esc(it.sku) : ""}</div></td>
       <td><input class="in u" data-i="${i}" data-f="unit" value="${esc(it.unit || "шт")}" ${canEdit ? "" : "disabled"}></td>
       <td class="num">${inp("qty", "in sm")}</td><td class="num">${inp("purchase")}</td><td class="num">${inp("retail", "in", "—")}</td>
-      <td class="num">${inp("discount_pct", "in sm", $("#discount_pct").value || "")}</td><td class="num">${inp("markup_pct", "in sm", $("#markup_pct").value || "")}</td>
+      <td class="num">${inp("discount_pct", "in sm" + (discIdle ? " warn" : ""), $("#discount_pct").value || "", discIdle ? "Знижка діє від роздрібної ціни — вкажіть роздріб" : "")}</td><td class="num">${inp("markup_pct", "in sm", $("#markup_pct").value || "")}</td>
       <td class="num">${inp("client_price", "in", "—")}</td><td class="num money"><b>${fmt(cp)}</b></td>
       <td>${canEdit ? `<button class="del" data-del="${i}" title="Прибрати">×</button>` : ""}</td></tr>`;
   }).join("") || `<tr><td colspan="11" class="s" style="text-align:center;padding:16px">Додайте товари з номенклатури 1С через поле вище</td></tr>`;
@@ -197,6 +213,60 @@ $("#q").oninput = () => { clearTimeout(t1); t1 = setTimeout(async () => {
   });
 }, 250); };
 document.addEventListener("click", e => { if (!e.target.closest(".rel")) document.querySelectorAll(".dd").forEach(d => d.classList.add("hidden")); });
+
+// імпорт погодженої КП з Excel
+$("#xlsBtn").onclick = () => { $("#xlsFile").value = ""; $("#xlsFile").click(); };
+$("#xlsFile").onchange = async () => {
+  const f = $("#xlsFile").files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f); toast("Читаю " + f.name + "…");
+  const j = await api("/api/kp-templates/parse-excel", { method:"POST", body: fd });
+  if (!j.ok) { toast(j.message || "Не вдалося розібрати файл"); return; }
+  const its = j.items, nOk = its.filter(x => x.onec).length, hasRetail = its.some(x => num(x.retail) > 0);
+  const cols = Object.entries(j.columns).map(([k, v]) => `«${esc(v)}»`).join(", ");
+  const w = document.createElement("div"); w.className = "modal";
+  w.innerHTML = `<div class="card"><h3 style="margin-top:0">Погоджена КП: ${esc(f.name)}</h3>
+    <div class="s">Аркуш «${esc(j.sheet)}», рядок заголовків ${j.header_row}. Розпізнані колонки: ${cols}.${j.customer ? `<br>Замовник у файлі: <b>${esc(j.customer)}</b>` : ""}<br>
+      Знайдено ${its.length} позицій, з них у номенклатурі 1С — ${nOk}.</div>
+    <div class="opts">
+      <label><input type="radio" name="mode" value="replace" ${cur.items.length ? "" : "checked"}> Замінити товари шаблону</label>
+      <label><input type="radio" name="mode" value="add" ${cur.items.length ? "checked" : ""}> Додати до наявних (${cur.items.length})</label>
+      <label><input type="checkbox" id="fix" checked> Ціни з файлу — фіксовані ціни для замовника${hasRetail ? " (де є роздріб — через знижку)" : ""}</label>
+      <label><input type="checkbox" id="use1c" checked> Назви брати з 1С, якщо товар знайдено</label>
+    </div>
+    <div class="tw"><table><thead><tr><th><input type="checkbox" id="all" checked></th><th>Найменування з файлу</th><th>1С</th><th class="num">К-сть</th>
+      <th class="num">Ціна</th><th class="num">Роздріб</th><th class="num">Знижка %</th><th class="num">Закупка</th></tr></thead>
+      <tbody>${its.map((x, i) => `<tr><td><input type="checkbox" class="inc" data-i="${i}" checked></td>
+        <td><div class="nm">${esc(x.name)}</div><div class="s">${x.sku ? "арт. " + esc(x.sku) : ""}${x.code ? " · код " + esc(x.code) : ""}</div></td>
+        <td>${x.onec ? `<span class="p1c ok" title="${esc(x.onec.name)}">✓ ${esc((x.onec.name || "").slice(0, 34))}</span>` : `<span class="p1c nw">немає в 1С</span>`}</td>
+        <td class="num">${x.qty} ${esc(x.unit || "")}</td><td class="num">${x.price != null ? fmt(x.price) : "—"}</td>
+        <td class="num">${num(x.retail) ? fmt(x.retail) : "—"}</td><td class="num">${x.discount_pct != null ? x.discount_pct : "—"}</td>
+        <td class="num">${num(x.purchase) ? fmt(x.purchase) : "—"}</td></tr>`).join("")}</tbody></table></div>
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px">
+      <button class="btn small" id="ix" type="button">Скасувати</button>
+      <button class="btn primary small" id="iok" type="button">Додати в шаблон</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => w.remove(); w.querySelector("#ix").onclick = close;
+  w.querySelector("#all").onchange = e => w.querySelectorAll(".inc").forEach(c => c.checked = e.target.checked);
+  w.querySelector("#iok").onclick = () => {
+    const fix = w.querySelector("#fix").checked, use1c = w.querySelector("#use1c").checked;
+    const mode = w.querySelector('input[name="mode"]:checked').value;
+    const add = [];
+    w.querySelectorAll(".inc").forEach(c => { if (!c.checked) return; const x = its[+c.dataset.i], o = x.onec;
+      const retail = num(x.retail) || null, price = num(x.price);
+      add.push({ onec_ref: o ? o.ref_key : "", code: (o && o.code) || x.code || "", sku: (o && o.sku) || x.sku || "",
+        name: o && use1c ? o.name : x.name, unit: x.unit || "шт", qty: num(x.qty) || 1, purchase: num(x.purchase) || 0, retail,
+        discount_pct: x.discount_pct != null ? num(x.discount_pct) : null, markup_pct: null,
+        client_price: fix && price && !(retail && x.discount_pct != null) ? price : null }); });
+    cur.items = mode === "replace" ? add : cur.items.concat(add);
+    if (!$("#name").value) $("#name").value = j.customer ? j.customer + " — погоджена КП" : f.name.replace(/\.xlsx$/i, "");
+    if (j.customer && !$("#customer").value) {
+      $("#customer").value = j.customer; cur.customer_name = j.customer; cur.customer_ref = "";
+      api("/api/1c/partners?q=" + encodeURIComponent(j.customer)).then(r => { const x = (r.results || [])[0];
+        if (x) { cur.customer_name = x.name; cur.customer_ref = x.ref_key; $("#customer").value = x.name; $("#custInfo").textContent = "✓ контрагент з 1С"; } });
+    }
+    close(); renderItems(); toast(`Додано ${add.length} позицій. Не забудьте зберегти шаблон`);
+  };
+};
 
 // замовник з 1С
 let t2;

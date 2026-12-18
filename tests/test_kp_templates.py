@@ -42,3 +42,61 @@ def test_save_get_update_delete(kt):
     assert not kt.save_template({"name": " "})["ok"]
     kt.delete_template(r["id"])
     assert kt.get_template(r["id"]) is None
+
+
+def _xlsx(sheets):
+    from io import BytesIO
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for title, rows in sheets.items():
+        ws = wb.create_sheet(title)
+        for r in rows:
+            ws.append(r)
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_parse_our_kp_prefers_detailed_sheet(kt):
+    data = _xlsx({
+        "КП": [["шапка"], [], ["Комерційна пропозиція"], ["Замовник: ТОВ Пепко"], [],
+               ["№", "Назва", "К-сть", "Од. вим.", "Ціна, грн.", "Сума, грн."],
+               [1, "Камера Hikvision", 12, "шт", 1980, 23760],
+               [2, "Реєстратор", 1, "шт", 8100, 8100],
+               ["Разом:", None, None, None, None, 31860], ["В тому числі ПДВ:", None, None, None, None, 5310]],
+        "Деталі (внутрішнє)": [["№", "Назва", "Артикул", "Код 1С", "К-сть", "Закупка", "Роздріб", "Знижка %", "Ціна клієнту", "Сума"],
+                               [1, "Камера Hikvision", "DS-2CD1123G2", "00-101", 12, 1500, 2200, 10, 1980, 23760],
+                               [2, "Реєстратор", "DS-7608NI", "", 1, 0, 9000, 10, 8100, 8100]],
+    })
+    r = kt.parse_excel(data)
+    assert r["ok"] and r["sheet"] == "Деталі (внутрішнє)", r
+    assert r["customer"] == "ТОВ Пепко"
+    a, b = r["items"]
+    assert a["code"] == "00-101" and a["purchase"] == 1500 and a["retail"] == 2200 and a["discount_pct"] == 10
+    assert a["price"] == 1980 and a["qty"] == 12
+    assert b["sku"] == "DS-7608NI" and b["discount_pct"] == 10
+
+
+def test_parse_customer_spec(kt):
+    data = _xlsx({"Специфікація": [
+        ["Погоджено замовником"], [],
+        ["№ п/п", "Найменування товару", "Модель", "Кількість", "Ціна, грн з ПДВ", "Сума, грн з ПДВ", "Роздрібна ціна", "Знижка"],
+        [None, "Відеонагляд", None, None, None, None, None, None],                 # розділ
+        [1, "IP камера купольна 4MP", "DS-2CD1143G2-I", 5, 2000, 10000, 2500, None],  # знижка з роздрібу → 20
+        [2, "Кабель UTP 305м", "", 2, None, 14000, None, 0.15],                    # ціна з суми, знижка 15%
+        [3, "Монтаж", "", 1, 5000, 5000, None, None],
+        ["", "Всього:", "", "", "", 29000, "", ""],
+    ]})
+    r = kt.parse_excel(data)
+    assert r["ok"], r
+    names = [i["name"] for i in r["items"]]
+    assert names == ["IP камера купольна 4MP", "Кабель UTP 305м", "Монтаж"]
+    cam, cab, _ = r["items"]
+    assert cam["sku"] == "DS-2CD1143G2-I" and cam["discount_pct"] == 20 and cam["price"] == 2000
+    assert cab["price"] == 7000 and cab["discount_pct"] == 15
+
+
+def test_parse_bad(kt):
+    assert not kt.parse_excel(b"nope")["ok"]
+    assert not kt.parse_excel(_xlsx({"A": [["x", "y"], [1, 2]]}))["ok"]

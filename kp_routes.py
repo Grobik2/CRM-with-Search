@@ -80,3 +80,35 @@ async def tpl_logo(tid: int, request: Request, file: UploadFile = File(...)):
     t["logo"] = name
     kt.save_template(t, t.get("updated_by") or "")
     return {"ok": True, "logo": name}
+
+
+@router.post("/api/kp-templates/parse-excel")
+async def tpl_parse_excel(request: Request, file: UploadFile = File(...)):
+    """Погоджена КП / специфікація з Excel → позиції шаблону, зіставлені з номенклатурою 1С (не зберігає)."""
+    if not admin_of(request):
+        return _deny()
+    data = await file.read()
+    if len(data) > 20 * 1024 * 1024:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Файл завеликий (понад 20 МБ)"})
+    res = await asyncio.to_thread(kt.parse_excel, data)
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    import onec
+    items = res["items"]
+    if onec.enabled():
+        def _match():
+            out = []
+            for it in items:
+                hit = None
+                if it.get("code"):
+                    hit = next((x for x in onec.search_items(it["code"], limit=3) if x["code"] == it["code"]), None)
+                if not hit:
+                    m = onec.match_items([{"sku": it.get("sku"), "name": it["name"], "site": ""}])[0]
+                    hit = m.get("onec")
+                    it["candidates"] = m.get("candidates") or []
+                out.append(hit)
+            return out
+        hits = await asyncio.to_thread(_match)
+        for it, h in zip(items, hits):
+            it["onec"] = h
+    return res
