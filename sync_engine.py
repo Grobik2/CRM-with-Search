@@ -14,6 +14,7 @@ if sys.platform == "win32":
         pass
 
 import openpyxl
+import catalog_search
 import xml.etree.ElementTree as ET
 import httpx
 from dotenv import load_dotenv
@@ -121,6 +122,12 @@ class PartnerSyncEngine:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_name ON products(name)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_category ON products(category)")
         conn.commit()
+        # повнотекстовий індекс для швидкого пошуку (будується один раз, далі — після кожної синхронізації)
+        self.fts = catalog_search.ensure_index(conn)
+        if self.fts and catalog_search.index_is_stale(conn):
+            n = catalog_search.rebuild_index(conn)
+            if n:
+                print(f"Пошуковий індекс побудовано: {n} товарів")
         conn.close()
 
     async def sync_all_sites(self):
@@ -147,6 +154,12 @@ class PartnerSyncEngine:
             total += self._load_xml(filepath)
         if has_megatech:
             total += self._load_megatech_api()
+        if getattr(self, "fts", False):
+            conn = self._connect()
+            try:
+                catalog_search.rebuild_index(conn)
+            finally:
+                conn.close()
         print(f"Синхронізація завершена! Усього товарів у базі: {total}")
 
     def _load_megatech_api(self):
@@ -481,9 +494,32 @@ class PartnerSyncEngine:
         return []
 
     def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False):
-        query = query.strip()
+        query = (query or "").strip()
         if not query:
             return []
+        if getattr(self, "fts", False):
+            budget = self._parse_budget(query)
+            if budget and price_max <= 0:
+                price_max = int(budget * 1.15)
+            if budget and price_min <= 0:
+                price_min = int(budget * 0.4)
+            # числа прибираємо лише якщо це справді бюджет («до 3000 грн»), а не «ups 1000» чи «ДБЖ 2000»
+            clean = (self._strip_budget_words(query) or query) if budget else query
+            q_low = query.lower()
+            neg = [n for key, words in NEGATIVE_NAME_HINTS.items() if key in q_low for n in words]
+            conn = self._connect()
+            try:
+                return catalog_search.search(
+                    conn, clean, limit=limit, price_min=price_min, price_max=price_max, site=site,
+                    in_stock_only=in_stock_only, soft=soft,
+                    cat_frags=self._detect_category_filters(query), negative=neg)
+            except Exception as e:  # індекс зіпсований/недоступний — старий пошук
+                logger.warning("Швидкий пошук недоступний, використовую старий: %s", e)
+            finally:
+                conn.close()
+        return self._search_product_legacy(query, limit, price_min, price_max, soft, site, in_stock_only)
+
+    def _search_product_legacy(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False):
 
         budget = self._parse_budget(query)
         if budget and price_max <= 0:

@@ -428,6 +428,41 @@ async def api_ai_search(q: str = ""):
         return {"ok": False, "text": f"Помилка ШІ: {e}", "results": results[:PAGE_SIZE], "count": len(results)}
 
 
+@app.get("/api/web-search")
+async def api_web_search(q: str = "", parse: int = 1):
+    """Пошук в інтернеті: Google + Google Shopping + магазини UA (Serper), DuckDuckGo, ціни зі сторінок; порівняння з каталогом."""
+    import asyncio
+    import web_sources
+    q = (q or "").strip()
+    if len(q) < 2:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Введіть, що шукати"})
+    res, catalog = await asyncio.gather(
+        asyncio.to_thread(web_sources.web_search, q, bool(parse)),
+        asyncio.to_thread(engine.search_product, q, 5),
+    )
+    ours = _rows_to_results(catalog)
+    st = res.get("stats")
+    uah = lambda v: f"{v:,.0f}".replace(",", " ")
+    lines = []
+    if st:
+        cheapest = res["priced"][0]
+        lines.append(f"В інтернеті знайдено {st['count']} пропозицій з ціною: від {uah(st['min'])} до {uah(st['max'])} грн, "
+                     f"медіана {uah(st['median'])} грн. Найдешевше — {cheapest.get('shop') or cheapest.get('domain')}.")
+    else:
+        lines.append("Цін у видачі не знайдено — дивіться посилання нижче.")
+    priced_ours = [r for r in ours if r["price"] > 0]
+    if priced_ours:
+        best = min(priced_ours, key=lambda r: r["price"])
+        line = f"У нашому каталозі: від {uah(best['price'])} грн ({best['site']})."
+        if st and st["median"]:
+            diff = (st["median"] - best["price"]) / st["median"] * 100
+            line += f" Це на {abs(diff):.0f}% {'нижче' if diff >= 0 else 'вище'} медіани в інтернеті."
+        lines.append(line)
+    if not res.get("serper"):
+        lines.append("Додайте SERPER_API_KEY у .env, щоб шукати через Google і Google Shopping (зараз лише DuckDuckGo).")
+    return {"ok": True, "summary": " ".join(lines), **res, "catalog": ours}
+
+
 @app.post("/api/chat")
 async def api_chat(request: Request):
     if not engine.ai_key:
@@ -438,10 +473,10 @@ async def api_chat(request: Request):
         return {"ok": False, "reply": "Невірний запит"}
     message = (body.get("message") or "").strip()
     history = body.get("history") or []
-    clarify = body.get("clarify", True)
+    clarify = bool(body.get("clarify", False))
     if not message:
         return {"ok": False, "reply": "Напишіть повідомлення"}
-    rows = engine.search_product(message, limit=12)
+    rows = engine.search_product(message, limit=12) or engine.search_product(message, limit=12, soft=True)
     catalog = ""
     if rows:
         catalog = "\n".join(
@@ -463,58 +498,27 @@ async def api_chat(request: Request):
         )
 
     if clarify:
-        mode_block = """=== РЕЖИМ ПІДБОРУ (з уточненнями) ===
-Якщо користувач шукає товар приблизно / не знає точну модель (напр. «якась камера», «під двір», «недорогу IP»):
-1) НЕ сип одразу довгий список моделей.
-2) Задай 1–3 уточнювальні питання ЗА РАЗ.
-3) До КОЖНОГО питання одразу дай підказку варіантів (що буває і навіщо).
-4) Коли вже є відповіді в історії діалогу — врахуй їх і звужуй вибір.
-5) Коли параметрів достатньо — запропонуй 2–4 варіанти з нашого каталогу (якщо є) або типові рекомендації + посилання на партнерів/відкриті джерела.
-
-Для КАМЕР відеоспостереження типовий чекліст питань (бери по 1–3 за раз, не всі одразу):
-• Де ставити? — вулиця / приміщення / піддашок
-• Тип сигналу? — IP (мережа) / HDCVI-AHD (по коаксіалу) / Wi-Fi
-• Роздільність? — 2 Мп (Full HD) / 4 Мп / 5–8 Мп (детальніше, дорожче)
-• Форма корпусу? — циліндр (bullet) / купол (dome) / міні / PTZ (поворотна)
-• Кріплення? — стеля / стіна / кут / на стовп (часто залежить від кронштейна)
-• Живлення? — 12 В окремим БЖ / PoE (по одному кабелю з даними)
-• Ніч? — ІЧ 20–30 м / 40–50+ м / з мікрофоном / з карткою SD
-• Бюджет? — економ / середній / топ
-
-Для ІНШИХ товарів (реєстратор, інвертор, ноутбук…) — аналогічно: питай ключові параметри і одразу пояснюй варіанти.
-
-=== ВІДПОВІДЬ ===
-Структура, якщо ще мало даних:
-- 1 речення розуміння задачі
-- 1–3 питання з підказками варіантів
-- (опційно) що підготувати до наступної відповіді
-
-Якщо даних уже достатньо:
-- короткий висновок «вам підійде…»
-- 2–4 рекомендації
-- що купити в комплекті (кабель, БЖ, реєстратор), якщо доречно"""
+        mode_block = """РЕЖИМ: можна одне уточнення.
+- Спершу одразу дай 2–3 конкретні варіанти (з каталогу, якщо є збіги), зробивши розумні припущення.
+- Лише в кінці, ОДНИМ коротким рядком, можеш поставити ОДНЕ питання, якщо без нього вибір справді неточний
+  (напр. «Камера потрібна на вулицю чи в приміщення?»). Ніколи не став кілька питань."""
     else:
-        mode_block = """=== РЕЖИМ БЕЗ УТОЧНЕНЬ ===
-Користувач увімкнув режим без уточнювальних питань. 
-1) НЕ задавай жодних питань у відповіді.
-2) Одразу дай конкретні варіанти / рекомендації на основі того, що вже відомо з повідомлення та історії.
-3) Якщо даних мало — зроби розумні типові припущення (наприклад для «камера на двір»: IP, 4 Мп, bullet, PoE, вулиця) і одразу запропонуй 2–4 варіанти.
-4) Коротко поясни, на які припущення спираєшся (1 речення), і дай рекомендації.
-5) Якщо в каталозі є збіги — покажи їх (назва, ціна, наявність).
+        mode_block = """РЕЖИМ: без питань.
+- Не став жодних питань. Зроби розумні типові припущення й одразу дай 2–3 конкретні варіанти."""
 
-=== ВІДПОВІДЬ ===
-- короткий висновок «вам підійде…» (з припущеннями, якщо треба)
-- 2–4 рекомендації з каталогу або типові
-- що купити в комплекті, якщо доречно
-- без питань"""
-
-    prompt = f"""Ти консультант з продажів компанії ЦВіТ (відеонагляд, енергетика, IT).
-Відповідай українською, коротко і по суті.
+    prompt = f"""Ти консультант з продажів компанії ЦВіТ (відеонагляд, енергетика, мережі, IT). Відповідай українською.
 
 {mode_block}
 
-Якщо в каталозі є збіги — спочатку покажи їх (назва, ціна, наявність).
-Ціни з інтернету НЕ видавай як наші оптові. Наявність на складі не вигадуй.
+ФОРМАТ ВІДПОВІДІ — коротко, до 8 рядків, без вступів і без довгих пояснень:
+1) Одне речення: що підійде (і на яке припущення спираєшся, якщо запит неточний).
+2) 2–3 варіанти списком: назва — ціна — наявність — постачальник (з каталогу ЦВіТ, якщо є).
+3) За потреби один рядок «Ще знадобиться: …» (кабель, БЖ, реєстратор, кріплення).
+
+Правила:
+- Ціни й наявність бери ТІЛЬКИ з каталогу ЦВіТ нижче. Ціни з інтернету не видавай за наші.
+- Якщо в каталозі нічого схожого немає — так і скажи одним рядком і назви, що шукати (тип, бренд, характеристики).
+- Без технічних лекцій і переліків характеристик, лише те, що допомагає вибрати.
 
 === КОНТЕКСТ ===
 Історія діалогу:
@@ -522,14 +526,12 @@ async def api_chat(request: Request):
 
 Повідомлення зараз: «{message}»
 
-1) Каталог ЦВіТ:
+Каталог ЦВіТ (знайдено за запитом):
 {catalog or "немає прямих збігів"}
 
-2) Партнери: {sites}
-
-3) {web_ctx}
+{web_ctx}
 """
-    reply = engine._ask_ai(prompt, max_tokens=900)
+    reply = engine._ask_ai(prompt, max_tokens=600)
     if not reply:
         return {"ok": False, "reply": "Не вдалося отримати відповідь від ШІ."}
     return {"ok": True, "reply": reply}
@@ -1293,14 +1295,23 @@ def _search_query(name: str) -> str:
 
 def _mark_approx(r):
     """Збіг, у якому не сходяться числа з назви (8 роз. ↔ 6 роз.), позначаємо як «схожий»."""
-    nums = set(re.findall(r"\d+", r.get("name") or ""))
+    name = r.get("name") or ""
+    nums = set(re.findall(r"\d+", name))
+    # латинські слова з запиту — бренд/модель (Qoltec, Legrand, Mosaic); загальні терміни не враховуємо
+    common = {"utp", "ftp", "stp", "sftp", "poe", "usb", "led", "rj", "cat", "dual", "type", "black", "white", "wifi",
+              "wi-fi", "lan", "ups", "dc", "ac", "pvc", "lszh", "hdmi", "rack", "ip", "hd", "full", "mm", "cm", "pro", "max", "plus"}
+    brands = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}", name) if w.lower() not in common}
     for sup in r.get("suppliers") or []:
         if sup.get("approx"):
             continue
-        other = set(re.findall(r"\d+", sup.get("name") or ""))
+        sname = (sup.get("name") or "")
+        slow = f"{sname} {sup.get('sku') or ''}".lower()
+        other = set(re.findall(r"\d+", sname))
         if nums and other and not (nums & other):
             sup["approx"] = True
         elif nums and len(nums - other) > max(1, len(nums) // 2):
+            sup["approx"] = True
+        elif brands and not any(b in slow for b in brands):
             sup["approx"] = True
 
 
