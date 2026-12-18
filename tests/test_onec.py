@@ -218,3 +218,27 @@ def test_partner_headers_variants(onec_file):
     assert m.search_partners("22223333")[0]["name"] == 'ТОВ "Гамма Плюс"'
     bad = m.import_excel(_xlsx([["a", "b"], [1, 2], [3, 4]]), "partners")
     assert not bad["ok"] and "«a»" in bad["message"]
+
+
+def test_bas_partner_list_layout(onec_file):
+    """Заголовки як у списку контрагентів BAS: Представлення / Основний контакт / Борг / Основні відомості."""
+    m = onec_file
+    r = m.import_excel(_xlsx([
+        ["Представлення", "Основний контакт", "Борг (+ нам, - ми)", "Основні відомості"],
+        ['ТОВ "Пепко Україна"', "Іван, 0671234567", 1500, "Юр. особа, ЄДРПОУ 12345678, м. Київ"],
+        ["ФОП Іваненко Іван", "0509876543", -200, "ФОП, ІПН 3123456789"],
+        ["Покупець без реквізитів", "", 0, ""],
+    ]), "partners")
+    assert r["ok"] and r["count"] == 3 and "2 з 3" in r["message"], r
+    assert m.search_partners("12345678")[0]["name"] == 'ТОВ "Пепко Україна"'
+    assert m.search_partners("3123456789")[0]["name"] == "ФОП Іваненко Іван"
+    assert m.search_partners("0671234567") == []  # телефон не плутається з ІПН
+    assert m.search_partners("реквізитів")[0]["edrpou"] == ""
+    # повторне завантаження не дублює
+    m.import_excel(_xlsx([["Представлення", "Основні відомості"], ['ТОВ "Пепко Україна"', "ЄДРПОУ 12345678"]]), "partners")
+    assert m.status()["partners"] == 1
+    # борг ніде не зберігається
+    conn = m.connect()
+    cols = [c[1] for c in conn.execute("PRAGMA table_info(onec_partners)")]
+    conn.close()
+    assert not any("борг" in c.lower() for c in cols)

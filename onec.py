@@ -315,13 +315,14 @@ def status() -> dict:
 # Файл — це список, вивантажений з BAS: «Ще → Вивести список…» → зберегти як .xlsx.
 # Ключ запису — код 1С (GUID у такому вивантаженні недоступний).
 _H_CODE = ["код"]
-_H_NAME = ["найменування", "наименование", "назва", "робоче найменування", "рабочее наименование",
+_H_NAME = ["найменування", "наименование", "назва", "представлення", "представление", "робоче найменування", "рабочее наименование",
            "повне найменування", "полное наименование", "найменування повне", "найменування для друку"]
 _H_NAME_PARTNERS = ["контрагент", "партнер", "клієнт", "клиент", "покупець", "постачальник", "організація"]
 _H_NAME_ITEMS = ["номенклатура", "товар"]
 _H_SKU = ["артикул"]
 _H_EDRPOU = ["єдрпоу", "едрпоу", "окпо"]
 _H_IPN = ["іпн", "ипн", "инн", "податковий номер"]
+_H_INFO = ["основні відомості", "основные сведения", "реквізити", "реквизиты", "відомості"]
 _H_DEL = ["помітка вилучення", "пометка удаления", "помітка на вилучення"]
 _H_FOLDER = ["це група", "это группа", "група"]
 
@@ -336,6 +337,22 @@ def _find_col(headers: list[str], keys: list[str], exact_first: bool = True):
         if any(k in h for k in keys):
             return i
     return None
+
+
+def _ids_from_text(text) -> tuple[str, str]:
+    """ЄДРПОУ (8 цифр) та ІПН (10 цифр) з довільного тексту «Основних відомостей»."""
+    t = str(text or "")
+    edr = re.search(r"(?:ЄДРПОУ|ЕДРПОУ|ОКПО|EDRPOU)\D{0,15}(\d{8})(?!\d)", t, re.I)
+    ipn = re.search(r"(?:ІПН|ИНН|ИПН|податков\w*\s+номер|РНОКПП)\D{0,15}(\d{10,12})(?!\d)", t, re.I)
+    e = edr.group(1) if edr else ""
+    i = ipn.group(1) if ipn else ""
+    if not e:
+        m = re.search(r"(?<!\d)(\d{8})(?!\d)", t)
+        e = m.group(1) if m else ""
+    if not i:
+        m = re.search(r"(?<!\d)([1-9]\d{9})(?!\d)", t)  # 10 цифр, не з 0 (щоб не плутати з телефоном)
+        i = m.group(1) if m else ""
+    return e, i
 
 
 def _truthy(v) -> bool:
@@ -408,6 +425,21 @@ def import_excel(data: bytes, kind: str) -> dict:
     else:
         c_edr = _find_col(hdr, _H_EDRPOU, exact_first=False)
         c_ipn = _find_col(hdr, _H_IPN, exact_first=False)
+        c_info = _find_col(hdr, _H_INFO) if (c_edr is None or c_ipn is None) else None
+
+    def _edr_of(r):
+        if kind != "partners":
+            return ""
+        v = norm_code(r[c_edr]) if c_edr is not None else ""
+        if not v and c_info is not None:
+            v = _ids_from_text(r[c_info])[0]
+        return v
+
+    def _ipn_of(r):
+        v = norm_code(r[c_ipn]) if c_ipn is not None else ""
+        if not v and c_info is not None:
+            v = _ids_from_text(r[c_info])[1]
+        return v
 
     now = datetime.now().isoformat(timespec="microseconds")
     out = []
@@ -423,8 +455,8 @@ def import_excel(data: bytes, kind: str) -> dict:
         elif kind == "items" and c_sku is not None and norm_sku(r[c_sku]):
             # різні товари 1С можуть мати однаковий артикул — тому ключ «артикул + назва»
             key = "sku:" + norm_sku(r[c_sku]) + "|" + norm_name(name)
-        elif kind == "partners" and (norm_code(r[c_edr]) if c_edr is not None else ""):
-            key = "edrpou:" + norm_code(r[c_edr]) + "|" + norm_name(name)
+        elif kind == "partners" and _edr_of(r):
+            key = "edrpou:" + _edr_of(r) + "|" + norm_name(name)
         else:
             key = "name:" + norm_name(name)
         rec = {"Ref_Key": key, "Code": code, "Description": name,
@@ -433,8 +465,8 @@ def import_excel(data: bytes, kind: str) -> dict:
         if kind == "items":
             rec["Артикул"] = r[c_sku] if c_sku is not None else ""
         else:
-            rec["ЄДРПОУ"] = r[c_edr] if c_edr is not None else ""
-            rec["ІПН"] = r[c_ipn] if c_ipn is not None else ""
+            rec["ЄДРПОУ"] = _edr_of(r)
+            rec["ІПН"] = _ipn_of(r)
         out.append(rec)
     if not out:
         return {"ok": False, "message": "У файлі не знайдено жодного рядка з назвою"}
@@ -488,9 +520,13 @@ def import_excel(data: bytes, kind: str) -> dict:
         extra += (" (колонки «Код» немає — у файлі для 1С код буде порожній; "
                   "щоб був, додайте «Код» у «Вивести список»)")
     if kind == "items" and c_sku is None:
-        extra = " (колонки «Артикул» у файлі немає — зіставлення лише за назвою)"
-    if kind == "partners" and c_edr is None and c_ipn is None:
-        extra = " (колонок ЄДРПОУ/ІПН у файлі немає — пошук лише за назвою й кодом)"
+        extra += " (колонки «Артикул» у файлі немає — зіставлення лише за назвою)"
+    if kind == "partners":
+        n_id = sum(1 for x in out if x["ЄДРПОУ"] or x["ІПН"])
+        if c_edr is None and c_ipn is None and c_info is None:
+            extra += " (колонок ЄДРПОУ/ІПН у файлі немає — пошук лише за назвою)"
+        else:
+            extra += f" (ЄДРПОУ/ІПН знайдено у {n_id} з {len(out)})"
     return {"ok": True, "count": len(out), "message": f"Завантажено з файлу: {len(out)} {what}{extra}"}
 
 
