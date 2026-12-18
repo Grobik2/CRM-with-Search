@@ -56,7 +56,9 @@ def admin_user(request: Request) -> dict:
 
 
 def public_user(u: dict) -> dict:
-    return {k: u.get(k) for k in ("id", "login", "name", "role", "tg_user_id", "tg_username", "active")}
+    out = {k: u.get(k) for k in ("id", "login", "name", "role", "tg_user_id", "tg_username", "active")}
+    out["avatar_url"] = db.avatar_url(u)
+    return out
 
 
 def ensure_admin():

@@ -89,6 +89,19 @@ header .sp{flex:1}
 .av.lg{width:32px;height:32px;font-size:12px}
 .av.none{background:#2a3a5c;color:var(--muted)}
 
+img.av{object-fit:cover;background:#1b2a47}
+.av.xl{width:96px;height:96px;font-size:32px;box-shadow:0 0 0 3px rgba(139,92,246,.45),0 10px 30px rgba(59,130,246,.3)}
+.userchip{cursor:pointer;transition:.15s}
+.userchip:hover{border-color:var(--line2);background:rgba(59,130,246,.08)}
+.av-edit{position:relative;display:inline-block;cursor:pointer;border-radius:50%}
+.av-edit::after{content:"📷";position:absolute;right:-4px;bottom:-4px;width:20px;height:20px;border-radius:50%;display:grid;place-items:center;
+  font-size:10px;background:var(--grad-btn);box-shadow:0 0 0 2px var(--panel);opacity:0;transition:.15s}
+.av-edit:hover::after{opacity:1}
+.profile{display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;padding:6px 0 4px}
+.profile .nm{font-size:18px;font-weight:700;margin-top:8px}
+.profile .rl{color:var(--muted);font-size:13px}
+.profile .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:12px}
+
 /* ---------- панель фільтрів ---------- */
 .toolbar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:18px 22px 8px}
 .search{position:relative;flex:1;min-width:200px;max-width:360px}
@@ -221,7 +234,7 @@ td .who{display:flex;align-items:center;gap:10px}
     <a href="../" class="btn ghost small hide-sm" title="До пошуку товарів">🔍 Пошук товарів</a>
     <span class="sp"></span>
     <button class="btn primary" id="newTaskBtn">＋ Нова задача</button>
-    <div class="userchip"><span id="meAv"></span><div class="txt"><div class="nm" id="who"></div><div class="rl" id="whoRole"></div></div></div>
+    <div class="userchip" title="Мій профіль і фото"><span id="meAv"></span><div class="txt"><div class="nm" id="who"></div><div class="rl" id="whoRole"></div></div></div>
     <button class="btn icon ghost" id="pwBtn" title="Змінити пароль">🔑</button>
     <button class="btn small" id="logoutBtn">Вийти</button>
   </header>
@@ -302,12 +315,87 @@ function fmtDT(d){ if(!d) return ''; return fmtDate(d)+' '+d.slice(11,16); }
 const AV_GRADS=['linear-gradient(135deg,#38bdf8,#3b82f6)','linear-gradient(135deg,#6366f1,#a855f7)','linear-gradient(135deg,#22d3ee,#0ea5e9)',
   'linear-gradient(135deg,#8b5cf6,#ec4899)','linear-gradient(135deg,#3b82f6,#22d3ee)','linear-gradient(135deg,#a855f7,#6366f1)','linear-gradient(135deg,#0ea5e9,#8b5cf6)'];
 function initials(n){ const p=String(n||'?').replace(/[^\p{L}\s]/gu,' ').trim().split(/\s+/); return ((p[0]||'?')[0]+(p[1]?p[1][0]:'')).toUpperCase(); }
+function avatarUrl(id){
+  if (S.me && +id===S.me.id) return S.me.avatar_url;
+  const u = S.users.find(x=>x.id===+id); return u ? u.avatar_url : null;
+}
 function avatar(name, id, cls=''){
   if (!name) return `<span class="av none ${cls}" title="Без виконавця">?</span>`;
+  const url = id ? avatarUrl(id) : null;
+  if (url) return `<img class="av ${cls}" src="${esc(url)}" alt="" title="${esc(name)}" loading="lazy">`;
   const g = AV_GRADS[Math.abs(+id||String(name).length) % AV_GRADS.length];
   return `<span class="av ${cls}" style="background:${g}" title="${esc(name)}">${esc(initials(name))}</span>`;
 }
 function todayISO(){ const t=new Date(); t.setMinutes(t.getMinutes()-t.getTimezoneOffset()); return t.toISOString().slice(0,10); }
+
+// ---------- фото ----------
+function squareImage(file, size=320){
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const m = Math.min(img.naturalWidth, img.naturalHeight);
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      const ctx = c.getContext('2d'); ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, (img.naturalWidth-m)/2, (img.naturalHeight-m)/2, m, m, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? resolve(b) : reject(new Error('Не вдалося обробити фото')), 'image/jpeg', 0.88);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не вдалося прочитати фото. Спробуйте JPG або PNG.')); };
+    img.src = url;
+  });
+}
+function pickPhoto(){
+  return new Promise(resolve => {
+    const inp = document.createElement('input'); inp.type='file'; inp.accept='image/*';
+    inp.onchange = () => resolve(inp.files[0] || null); inp.click();
+  });
+}
+async function uploadAvatar(uid){
+  const file = await pickPhoto(); if (!file) return false;
+  try {
+    const blob = await squareImage(file);
+    const fd = new FormData(); fd.append('file', blob, 'avatar.jpg');
+    const r = await fetch(`api/users/${uid}/avatar`, {method:'POST', body:fd, credentials:'same-origin'});
+    const data = await r.json().catch(()=>({}));
+    if (!r.ok) throw new Error(data.detail || 'Не вдалося завантажити фото');
+    setAvatar(uid, data.avatar_url); toast('Фото оновлено'); return true;
+  } catch(err){ toast(err.message); return false; }
+}
+async function removeAvatar(uid){
+  try { await api(`/users/${uid}/avatar`, {method:'DELETE'}); setAvatar(uid, null); toast('Фото видалено'); return true; }
+  catch(err){ toast(err.message); return false; }
+}
+function setAvatar(uid, url){
+  if (S.me.id === uid) { S.me.avatar_url = url; $('#meAv').innerHTML = avatar(S.me.name, S.me.id, 'lg'); }
+  const u = S.users.find(x=>x.id===uid); if (u) u.avatar_url = url;
+  renderBoard();
+}
+function openProfile(user){
+  const mine = user.id === S.me.id;
+  const draw = () => {
+    const url = avatarUrl(user.id);
+    $('#modalRoot').innerHTML = `<div class="overlay"><div class="modal" style="width:min(400px,100%)">
+      <div class="profile">
+        <span class="av-edit" id="pfAv" title="Змінити фото">${avatar(user.name, user.id, 'xl')}</span>
+        <div class="nm">${esc(user.name)}</div>
+        <div class="rl">${user.role==='admin'?'Адміністратор':'Співробітник'}${user.login?` · ${esc(user.login)}`:''}</div>
+        <div class="acts">
+          <button class="btn primary" id="pfUp">📷 ${url?'Змінити фото':'Завантажити фото'}</button>
+          ${url?'<button class="btn danger" id="pfDel">Видалити фото</button>':''}
+        </div>
+        <div class="hint" style="margin-top:8px">Фото автоматично обріжеться до квадрата</div>
+      </div>
+      <div class="row">${mine?'<button class="btn" id="pfPw">🔑 Змінити пароль</button>':''}<button class="btn" id="cancel">Закрити</button></div>
+    </div></div>`;
+    bindOverlay();
+    const up = async () => { if (await uploadAvatar(user.id)) { draw(); if (!$('#view-team').classList.contains('hidden')) renderTeam(); } };
+    $('#pfUp').onclick = up; $('#pfAv').onclick = up;
+    if ($('#pfDel')) $('#pfDel').onclick = async () => { if (await removeAvatar(user.id)) { draw(); if (!$('#view-team').classList.contains('hidden')) renderTeam(); } };
+    if ($('#pfPw')) $('#pfPw').onclick = () => $('#pwBtn').click();
+  };
+  draw();
+}
+document.querySelector('.userchip').onclick = () => openProfile(S.me);
 
 // ---------- вхід ----------
 function showLogin(){ $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); }
@@ -589,7 +677,7 @@ async function renderTeam(){
         : (u.tg_user_id ? `<span class="ok">ID ${u.tg_user_id}</span> <button class="btn small" data-unlink="${u.id}">×</button>`
         : (freeTg.length ? `<select data-link="${u.id}" style="max-width:190px"><option value="">прив'язати акаунт…</option>${freeTg.map(g=>`<option value="${g.id}">${esc(tgName(g))}</option>`).join('')}</select>` : '<span class="no">не прив\'язано</span>'))}</div>`;
     return `<tr class="${u.active?'':'off'}">
-      <td><div class="who">${avatar(u.name,u.id)}<b>${esc(u.name)}</b></div></td><td>${esc(u.login)}</td>
+      <td><div class="who"><span class="av-edit" data-av="${u.id}" title="Змінити фото">${avatar(u.name,u.id,'lg')}</span><b>${esc(u.name)}</b></div></td><td>${esc(u.login)}</td>
       <td><select data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Співробітник</option><option value="admin" ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
       <td>${tgCell}</td>
       <td>${u.bot_started?'<span class="ok">✓</span>':'<span class="no">—</span>'}</td>
@@ -611,6 +699,7 @@ async function renderTeam(){
   document.querySelectorAll('[data-link]').forEach(el => el.onchange = () => el.value && patch(+el.dataset.link, {tg_user_id:+el.value}));
   document.querySelectorAll('[data-unlink]').forEach(el => el.onclick = () => patch(+el.dataset.unlink, {tg_user_id:null}));
   document.querySelectorAll('[data-toggle]').forEach(el => el.onclick = () => patch(+el.dataset.toggle, {active: el.dataset.active!=='1'}));
+  document.querySelectorAll('[data-av]').forEach(el => el.onclick = () => openProfile(users.find(x=>x.id===+el.dataset.av)));
   document.querySelectorAll('[data-pw]').forEach(el => el.onclick = () => {
     const pw = prompt('Новий пароль (мін. 6 символів):'); if (pw) patch(+el.dataset.pw, {password:pw});
   });

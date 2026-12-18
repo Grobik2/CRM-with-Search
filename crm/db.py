@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
     role          TEXT NOT NULL DEFAULT 'member',      -- admin | member
     tg_user_id    INTEGER UNIQUE,
     tg_username   TEXT,
+    avatar        TEXT,                                -- файл фото в data/avatars
     active        INTEGER NOT NULL DEFAULT 1,
     created_at    TEXT NOT NULL
 );
@@ -94,6 +95,19 @@ def init():
     with connect() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
+        cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
+        if "avatar" not in cols:
+            c.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+    avatars_dir().mkdir(parents=True, exist_ok=True)
+
+
+def avatars_dir():
+    from pathlib import Path
+    return Path(settings.DB_PATH).resolve().parent / "avatars"
+
+
+def avatar_url(u: dict) -> str | None:
+    return f"api/avatars/{u['avatar']}" if u.get("avatar") else None
 
 
 def q(sql: str, params=()) -> list[dict]:

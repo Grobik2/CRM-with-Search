@@ -4,7 +4,10 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+import re
+import secrets
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -127,7 +130,8 @@ async def list_users(u=Depends(auth.current_user)):
                    FROM users u ORDER BY u.active DESC, u.name""")
     if u["role"] != "admin":
         # співробітнику потрібен лише список людей, щоб передати задачу
-        return [{"id": r["id"], "name": r["name"], "active": r["active"]} for r in rows if r["active"]]
+        return [{"id": r["id"], "name": r["name"], "active": r["active"], "avatar_url": db.avatar_url(r)}
+                for r in rows if r["active"]]
     return [{**auth.public_user(r), "open_tasks": r["open_tasks"], "bot_started": bool(r["bot_started"])}
             for r in rows]
 
@@ -218,6 +222,74 @@ async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user))
     user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
+
+
+# ---------- фото користувачів ----------
+
+AVATAR_MAX = 2 * 1024 * 1024
+AVATAR_NAME_RE = re.compile(r"^u\d+_[A-Za-z0-9_-]{8,}\.(jpg|png|webp)$")
+
+
+def _image_ext(data: bytes) -> str | None:
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
+def _remove_avatar_file(name: str | None):
+    if name and AVATAR_NAME_RE.match(name):
+        try:
+            (db.avatars_dir() / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _check_avatar_rights(u: dict, uid: int) -> dict:
+    if uid != u["id"] and not is_admin(u):
+        raise HTTPException(403, "Можна змінювати лише своє фото")
+    target = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    if not target:
+        raise HTTPException(404, "Користувача не знайдено")
+    return target
+
+
+@app.post("/api/users/{uid}/avatar")
+async def upload_avatar(uid: int, file: UploadFile = File(...), u=Depends(auth.current_user)):
+    target = _check_avatar_rights(u, uid)
+    data = await file.read(AVATAR_MAX + 1)
+    if len(data) > AVATAR_MAX:
+        raise HTTPException(400, "Фото завелике (максимум 2 МБ)")
+    ext = _image_ext(data)
+    if not ext:
+        raise HTTPException(400, "Підтримуються лише фото JPG, PNG або WEBP")
+    name = f"u{uid}_{secrets.token_urlsafe(9)}.{ext}"
+    (db.avatars_dir() / name).write_bytes(data)
+    db.ex("UPDATE users SET avatar=? WHERE id=?", (name, uid))
+    _remove_avatar_file(target.get("avatar"))
+    return {"avatar_url": db.avatar_url({"avatar": name})}
+
+
+@app.delete("/api/users/{uid}/avatar")
+async def delete_avatar(uid: int, u=Depends(auth.current_user)):
+    target = _check_avatar_rights(u, uid)
+    db.ex("UPDATE users SET avatar=NULL WHERE id=?", (uid,))
+    _remove_avatar_file(target.get("avatar"))
+    return {"ok": True}
+
+
+@app.get("/api/avatars/{name}")
+async def get_avatar(name: str, u=Depends(auth.current_user)):
+    if not AVATAR_NAME_RE.match(name):
+        raise HTTPException(404, "Не знайдено")
+    path = db.avatars_dir() / name
+    if not path.is_file():
+        raise HTTPException(404, "Не знайдено")
+    # ім'я файлу змінюється з кожним новим фото, тож можна кешувати надовго
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @app.get("/api/tg-users")
