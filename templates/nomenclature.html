@@ -59,6 +59,17 @@
     .pager button:disabled { opacity: 0.4; }
     .status { color: var(--muted); font-size: 0.88rem; margin-bottom: 0.5rem; }
     a.link { color: var(--accent); text-decoration: none; }
+    .onec { display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center; background:var(--card); border:1px solid var(--border);
+      border-radius:12px; padding:0.75rem 1rem; margin-bottom:1rem; }
+    .onec .t { flex:1; min-width:240px; }
+    .onec .t b { font-size:0.95rem; }
+    .onec .t .meta { margin-top:2px; }
+    .onec button { padding:0.55rem 0.9rem; border-radius:10px; border:1px solid var(--border); background:#0c1524;
+      color:var(--text); font-weight:600; cursor:pointer; }
+    .onec button.pri { background:var(--accent); border-color:var(--accent); color:#fff; }
+    .onec button:disabled { opacity:0.5; cursor:wait; }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#5b6b85; margin-right:6px; }
+    .dot.ok { background:var(--ok); } .dot.err { background:#f87171; }
   </style>
   <link rel="stylesheet" href="/crm/static/shell.css" />
   <script src="/crm/static/shell.js" defer></script>
@@ -73,6 +84,14 @@
     </div>
   </header>
   <main>
+    <div class="onec">
+      <div class="t"><b>Довідники з 1С</b>
+        <div class="meta"><span class="dot" id="c1dot"></span><span id="c1txt">Перевіряю…</span></div></div>
+      <button type="button" class="pri" id="c1items" title="Список номенклатури з BAS: «Ще → Вивести список» → зберегти як .xlsx">⬆ Завантажити номенклатуру з 1С</button>
+      <button type="button" id="c1partners" title="Список контрагентів з BAS: «Ще → Вивести список» → зберегти як .xlsx">⬆ Завантажити контрагентів з 1С</button>
+      <button type="button" id="c1sync" style="display:none">⟳ Оновити з 1С</button>
+      <input type="file" id="c1file" accept=".xlsx" style="display:none" />
+    </div>
     <div class="toolbar">
       <input type="search" id="q" placeholder="Назва або артикул…" />
       <select id="site">
@@ -161,6 +180,48 @@
     document.getElementById("prev").addEventListener("click", () => { if (page > 1) load(page - 1); });
     document.getElementById("next").addEventListener("click", () => { if (page < totalPages) load(page + 1); });
     load(1);
+
+    // --- довідники з 1С
+    const c1txt = document.getElementById("c1txt"), c1dot = document.getElementById("c1dot");
+    async function c1Status() {
+      try {
+        const st = await (await fetch("/api/1c/status")).json();
+        document.getElementById("c1sync").style.display = st.configured ? "" : "none";
+        if (!st.enabled) {
+          c1dot.className = "dot";
+          c1txt.textContent = "Ще не завантажено. У BAS: Номенклатура → «Ще → Вивести список» (Найменування, Код, Артикул) → зберегти як .xlsx";
+          return;
+        }
+        const L = st.last || {};
+        c1dot.className = "dot " + (L.ok === false ? "err" : "ok");
+        c1txt.textContent = `${st.items} товарів · ${st.partners} контрагентів · ${st.links} ручних прив'язок`
+          + (L.at ? ` · оновлено ${L.at}${L.source ? " (" + L.source + ")" : ""}` : "")
+          + (L.ok === false && L.error ? ` · помилка: ${L.error}` : "");
+      } catch (e) { c1txt.textContent = "Не вдалося отримати стан 1С"; }
+    }
+    let c1kind = "items";
+    const pick = kind => { c1kind = kind; const f = document.getElementById("c1file"); f.value = ""; f.click(); };
+    document.getElementById("c1items").onclick = () => pick("items");
+    document.getElementById("c1partners").onclick = () => pick("partners");
+    document.getElementById("c1file").onchange = async () => {
+      const f = document.getElementById("c1file").files[0]; if (!f) return;
+      const btns = document.querySelectorAll(".onec button"); btns.forEach(b => b.disabled = true);
+      c1txt.textContent = "Завантажую " + f.name + "…";
+      const fd = new FormData(); fd.append("file", f);
+      try {
+        const j = await (await fetch("/api/1c/import/" + c1kind, { method: "POST", body: fd })).json();
+        await c1Status();
+        alert(j.message || (j.ok ? "Готово" : "Помилка"));
+      } catch (e) { alert("Помилка завантаження файлу"); await c1Status(); }
+      btns.forEach(b => b.disabled = false);
+    };
+    document.getElementById("c1sync").onclick = async () => {
+      const b = document.getElementById("c1sync"); b.disabled = true; c1txt.textContent = "Оновлюю з 1С…";
+      try { const j = await (await fetch("/api/1c/sync", { method: "POST" })).json(); alert(j.message || "Готово"); }
+      catch (e) { alert("Помилка зв'язку з 1С"); }
+      b.disabled = false; c1Status();
+    };
+    c1Status();
   </script>
 </body>
 </html>
