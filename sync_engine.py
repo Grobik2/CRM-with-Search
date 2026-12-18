@@ -138,8 +138,9 @@ class PartnerSyncEngine:
         xlsx_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx")))
         xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
         xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
+        json_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.json")))
         has_megatech = bool(self.megatech_key)
-        if not xlsx_files and not xml_files and not xls_files and not has_megatech:
+        if not xlsx_files and not xml_files and not xls_files and not json_files and not has_megatech:
             raise RuntimeError(
                 f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
                 f"або додайте MEGATECH_API_KEY у .env"
@@ -154,6 +155,7 @@ class PartnerSyncEngine:
         for filepath in xml_files:
             total += self._load_xml(filepath)
         total += self._load_neo(xls_files)
+        total += self._load_infotech(json_files)
         if has_megatech:
             total += self._load_megatech_api()
         if getattr(self, "fts", False):
@@ -195,6 +197,36 @@ class PartnerSyncEngine:
         finally:
             conn.close()
         print(f"  Neoservice: {len(data['rows'])} товарів (прайс від {data['date']}, курс {data['rate']})")
+        return len(data["rows"])
+
+    def _load_infotech(self, json_files):
+        """Прайс Infotech (.json). Якщо файлів кілька — лише найсвіжіший."""
+        import infotech_price
+        found = [f for f in json_files if infotech_price.is_infotech(f)]
+        for f in json_files:
+            if f not in found:
+                print(f"Пропускаю {os.path.basename(f)}: невідомий формат .json")
+        path = infotech_price.newest(found)
+        if not path:
+            return 0
+        print(f"Завантажую {path.name} (Infotech, JSON)...")
+        try:
+            data = infotech_price.parse(path)
+        except Exception as e:
+            logger.error("Infotech: %s", e)
+            print(f"Infotech: помилка — {e}")
+            return 0
+        conn = self._connect()
+        try:
+            conn.executemany(
+                "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                data["rows"],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        extra = f", ціни поділено на {data['divisor']:g}" if data["divisor"] != 1 else ""
+        print(f"  Infotech: {len(data['rows'])} товарів (прайс від {data['date']}{extra})")
         return len(data["rows"])
 
     def _load_megatech_api(self):

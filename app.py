@@ -1174,8 +1174,8 @@ async def nomenclature_page(request: Request):
 async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...)):
     name = file.filename or "upload.bin"
     ext = Path(name).suffix.lower()
-    if ext not in (".xlsx", ".xml", ".xls"):
-        raise HTTPException(400, "Лише .xlsx, .xls або .xml")
+    if ext not in (".xlsx", ".xml", ".xls", ".json"):
+        raise HTTPException(400, "Лише .xlsx, .xls, .json або .xml")
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
     dest = prices_path / Path(name).name
@@ -1191,6 +1191,15 @@ async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(
         for f in old:
             f.unlink(missing_ok=True)
         msg += " (прайс Neoservice" + (f", замінено старий: {', '.join(f.name for f in old)}" if old else "") + "). Натисніть «Синхронізувати»."
+    if ext == ".json":
+        import infotech_price
+        if not infotech_price.is_infotech(dest):
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, "Цей .json не схожий на прайс Infotech")
+        old = [f for f in prices_path.glob("*.json") if f != dest and infotech_price.is_infotech(f)]
+        for f in old:
+            f.unlink(missing_ok=True)
+        msg += " (прайс Infotech" + (f", замінено старий: {', '.join(f.name for f in old)}" if old else "") + "). Натисніть «Синхронізувати»."
     return {"ok": True, "message": msg}
 
 

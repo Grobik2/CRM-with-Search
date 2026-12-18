@@ -62,7 +62,7 @@ PORTALS: list[dict] = [
     {"key": "edg", "name": "EDG", "base": "https://b2b.edg.ua/", "needs_login": True},
     {"key": "lucom", "name": "Lucom", "base": "https://lucom.com.ua/", "needs_login": "optional"},
     {"key": "infotech", "name": "Infotech", "base": "https://infotech.ua/", "login_url": "https://infotech.ua/login",
-     "needs_login": True},
+     "needs_login": True, "note": "Прайс Infotech уже в каталозі; кабінет потрібен лише для живих залишків"},
     {"key": "viatec", "name": "Viatec (кабінет)", "base": "https://viatec.ua/", "needs_login": "optional",
      "note": "Ціни видно і без входу; з входом — ваші партнерські"},
     {"key": "asbis", "name": "ASBIS", "base": "https://b2b.asbis.ua/", "login_url": "https://b2b.asbis.ua/login",

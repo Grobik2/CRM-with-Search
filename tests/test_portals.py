@@ -56,3 +56,22 @@ def test_neo_price_sample(tmp_path):
     sku, name, site, price, stock, url, chars, cat = d["rows"][0]
     assert (sku, site, price, cat) == ("BX1000MI", "Neoservice", 5500.5, "ББЖ")
     assert "менше 5" in stock and "100 USD" in chars and "ціна зросла" in chars and "1234" in chars
+
+
+def test_infotech_price(tmp_path, monkeypatch):
+    import json
+    import infotech_price
+    monkeypatch.delenv("INFOTECH_PRICE_DIVISOR", raising=False)
+    prods = [{"name": f"Товар {i}", "partNumber": str(100 + i), "price": 40.5 * (1000 + i), "currency": "грн",
+              "category": "Відеоспостереження", "subcategory": "IP", "description": "", "manufacture": "Hikvision",
+              "productUrl": f"https://infotech.ua/goods/{i}", "QNT": q, "QNTNBD": n}
+             for i, (q, n) in enumerate([("В наявності", ""), (2, ""), ("Немає в наявності", "В наявності")])]
+    f = tmp_path / "all_goods_data.json"
+    f.write_text(json.dumps({"date_generation": "28.09.2026 13:01:05", "products": prods}, ensure_ascii=False), encoding="utf-8")
+    assert infotech_price.is_infotech(f)
+    d = infotech_price.parse(f)
+    assert d["divisor"] == 40.5 and d["date"] == "28.09.2026"
+    assert [r[3] for r in d["rows"]] == [1000, 1001, 1002]
+    assert [r[4] for r in d["rows"]] == ["В наявності", "Закінчується (2 шт)", "В наявності (інший склад)"]
+    monkeypatch.setenv("INFOTECH_PRICE_DIVISOR", "1")
+    assert infotech_price.parse(f)["rows"][0][3] == 40500
