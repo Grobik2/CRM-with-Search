@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Створити пропозицію · CVIT CRM</title>
+  <link rel="stylesheet" href="/crm/static/pages.css" />
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
+  <style>
+    .add{position:relative;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+    .add .q{position:relative;flex:1;min-width:260px}
+    .add .q input{padding-left:36px}
+    .add .q svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);opacity:.55}
+    .dd{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;background:#111c32;border:1px solid var(--line2);border-radius:14px;
+      box-shadow:0 20px 50px rgba(0,0,0,.55);max-height:420px;overflow:auto;padding:6px}
+    .dd .it{display:flex;gap:12px;align-items:center;padding:9px 10px;border-radius:10px;cursor:pointer}
+    .dd .it:hover,.dd .it.k{background:rgba(59,130,246,.12)}
+    .dd .it .t{flex:1;min-width:0}
+    .dd .it .t .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .dd .it .pr{font-weight:700;white-space:nowrap}
+    .dd .it .plus{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--grad-btn);color:#fff;font-weight:700;flex:none}
+    .dd .none{padding:14px;color:var(--muted);text-align:center}
+    .in{width:92px;text-align:right;padding:7px 9px}
+    .in.w{width:100%;text-align:left}
+    .del{border:0;background:none;color:var(--dim);font-size:18px;padding:4px 8px;border-radius:8px}
+    .del:hover{color:var(--red);background:rgba(248,113,113,.1)}
+    .tot{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px}
+    .tot .stat{min-width:0}
+    .marg.neg .v{color:var(--red)!important;-webkit-text-fill-color:var(--red)}
+    .gm{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+    @media (max-width:900px){ .tot{grid-template-columns:1fr 1fr} }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="ph">
+    <div>
+      <h1>🧾 Комерційна <span class="g">пропозиція</span></h1>
+      <div class="sub">Товари, вибрані в «Пошуку» та «Проєкті з Excel», потрапляють сюди автоматично</div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="grid g3">
+      <div><label class="f">Замовник</label><input id="customer" placeholder="Назва компанії або ПІБ" /></div>
+      <div><label class="f">№ пропозиції</label><input id="number" placeholder="авто" /></div>
+      <div><label class="f">Примітка</label><input id="note" placeholder="Напр.: ціни дійсні 5 днів, доставка за рахунок постачальника" /></div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="add">
+      <div class="q">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="q" placeholder="Додати товар з прайсів: назва або артикул…" autocomplete="off" />
+        <div class="dd hidden" id="dd"></div>
+      </div>
+      <button class="btn" id="addManual" type="button">＋ Власна позиція</button>
+      <div class="gm">Націнка на всі
+        <input type="number" id="gmarkup" class="in" style="width:72px" value="0" step="1" /> %
+        <button class="btn small" id="applyMarkup" type="button">Застосувати</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="tableWrap" class="tw hidden">
+    <table>
+      <thead><tr>
+        <th>#</th><th>Найменування</th><th class="num">Закупка</th><th class="num">К-сть</th><th class="num">Націнка %</th>
+        <th class="num">Ціна клієнту</th><th class="num">Сума</th><th></th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+  <div id="empty" class="box empty hidden">
+    <div class="big">🧾</div>
+    <h3>Пропозиція поки порожня</h3>
+    <div>Знайдіть товар у полі вище, виберіть товари в <a href="/search">Пошуку</a> або завантажте специфікацію в <a href="/excel">Проєкт з Excel</a>.</div>
+  </div>
+
+  <div id="totals" class="tot hidden"></div>
+
+  <div class="bar" id="bar">
+    <button class="btn danger small" id="clear" type="button">Очистити</button>
+    <span class="sp"></span>
+    <button class="btn" id="x1c" type="button">Excel для 1С</button>
+    <button class="btn primary" id="kp" type="button">📄 Завантажити КП (Excel)</button>
+  </div>
+</div>
+
+{% raw %}
+<script>
+const PICK_KEY = "cvit_picked_v2", META_KEY = "cvit_kp_meta";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmt = v => new Intl.NumberFormat("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)||0);
+const money = v => fmt(v) + " грн";
+function toast(t){ const d=document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }
+
+function load(){ try { return JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch(e){ return {}; } }
+function save(map){ localStorage.setItem(PICK_KEY, JSON.stringify(map)); window.cvitShell && window.cvitShell.updateBadge(); }
+const keyOf = p => [p.sku || "", p.site || "", p.name || ""].join("||");
+function sale(p){
+  if (p.client_price != null && p.client_price !== "" && !isNaN(Number(p.client_price))) return Number(p.client_price);
+  return Math.round((Number(p.price)||0) * (1 + (Number(p.markup)||0)/100) * 100) / 100;
+}
+
+// --- реквізити КП
+const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch(e){ return {}; } })();
+["customer","number","note"].forEach(k => {
+  $("#"+k).value = meta[k] || "";
+  $("#"+k).oninput = () => { meta[k] = $("#"+k).value; localStorage.setItem(META_KEY, JSON.stringify(meta)); };
+});
+
+// --- таблиця
+function render(){
+  const map = load(), keys = Object.keys(map);
+  $("#tableWrap").classList.toggle("hidden", !keys.length);
+  $("#totals").classList.toggle("hidden", !keys.length);
+  $("#empty").classList.toggle("hidden", !!keys.length);
+  $("#kp").disabled = $("#x1c").disabled = !keys.length;
+  let buy = 0, sell = 0;
+  $("#rows").innerHTML = keys.map((k, i) => {
+    const p = map[k], q = Number(p.qty) || 1, sp = sale(p);
+    buy += (Number(p.price)||0) * q; sell += sp * q;
+    const manual = p.manual || p.site === "Вручну";
+    const name = manual
+      ? `<input class="in w" data-f="name" data-k="${esc(k)}" value="${esc(p.name)}" placeholder="Назва позиції">`
+      : `<div class="nm">${esc(p.name)}</div>`;
+    const sub = manual ? `<span class="pill vi">власна позиція</span>`
+      : `<span class="pill cy">${esc(p.site)}</span> ${p.stock ? `<span class="s">${esc(p.stock)}</span>` : ""} ${p.sku ? `<span class="s">· арт. ${esc(p.sku)}</span>` : ""}`;
+    const buyCell = manual
+      ? `<input type="number" class="in" step="0.01" min="0" data-f="price" data-k="${esc(k)}" value="${Number(p.price)||""}" placeholder="0">`
+      : `<span class="money">${fmt(p.price)}</span>`;
+    return `<tr>
+      <td class="s">${i+1}</td>
+      <td style="min-width:300px">${name}<div style="margin-top:4px">${sub}</div></td>
+      <td class="num">${buyCell}</td>
+      <td class="num"><input type="number" class="in" style="width:72px" min="0.01" step="1" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
+      <td class="num"><input type="number" class="in" style="width:72px" step="1" data-f="markup" data-k="${esc(k)}" value="${Number(p.markup)||0}"></td>
+      <td class="num"><input type="number" class="in" style="width:112px" step="0.01" min="0" data-f="client_price" data-k="${esc(k)}"
+            value="${p.client_price != null && p.client_price !== "" ? p.client_price : ""}" placeholder="${fmt(sp)}"></td>
+      <td class="num money"><b>${fmt(sp * q)}</b></td>
+      <td><button class="del" data-del="${esc(k)}" title="Прибрати">×</button></td></tr>`;
+  }).join("");
+  const margin = sell - buy, pct = sell ? margin / sell * 100 : 0, vat = sell * 0.2 / 1.2;
+  $("#totals").innerHTML =
+    `<div class="stat"><div class="k">Закупівля</div><div class="v money">${money(buy)}</div></div>` +
+    `<div class="stat acc"><div class="k">Сума КП</div><div class="v money">${money(sell)}</div></div>` +
+    `<div class="stat ok marg ${margin < 0 ? "neg" : ""}"><div class="k">Маржа</div><div class="v money">${money(margin)} <span style="font-size:13px">(${pct.toFixed(1)}%)</span></div></div>` +
+    `<div class="stat"><div class="k">в т.ч. ПДВ 20%</div><div class="v money">${money(vat)}</div></div>`;
+  document.querySelectorAll("[data-f]").forEach(el => el.onchange = () => {
+    const m = load(), it = m[el.dataset.k]; if (!it) return;
+    const f = el.dataset.f;
+    if (f === "name") it.name = el.value;
+    else if (f === "client_price") it.client_price = el.value === "" ? null : Number(el.value);
+    else if (f === "qty") it.qty = Math.max(0.01, Number(el.value) || 1);
+    else it[f] = Number(el.value) || 0;
+    save(m); render();
+  });
+  document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { const m = load(); delete m[el.dataset.del]; save(m); render(); });
+}
+
+// --- додати з прайсів
+let tmr, found = [], kIdx = -1;
+$("#q").oninput = () => { clearTimeout(tmr); tmr = setTimeout(search, 250); };
+$("#q").onfocus = () => { if (found.length) $("#dd").classList.remove("hidden"); };
+document.addEventListener("click", e => { if (!e.target.closest(".q")) $("#dd").classList.add("hidden"); });
+async function search(){
+  const q = $("#q").value.trim(); kIdx = -1;
+  if (q.length < 2) { $("#dd").classList.add("hidden"); found = []; return; }
+  try {
+    const r = await fetch("/api/search?limit=10&q=" + encodeURIComponent(q), { credentials:"same-origin" });
+    found = (await r.json()).results || [];
+  } catch (e) { found = []; }
+  $("#dd").innerHTML = found.length ? found.map((p, i) => `<div class="it" data-i="${i}">
+      <div class="t"><div class="nm">${esc(p.name)}</div><div class="s">${esc(p.site)}${p.stock ? " · " + esc(p.stock) : ""}${p.sku ? " · арт. " + esc(p.sku) : ""}</div></div>
+      <div class="pr">${money(p.price)}</div><div class="plus">＋</div></div>`).join("")
+    : `<div class="none">Нічого не знайдено. Можна додати <b>власну позицію</b>.</div>`;
+  $("#dd").classList.remove("hidden");
+  document.querySelectorAll("#dd .it").forEach(el => el.onclick = () => addFound(+el.dataset.i));
+}
+$("#q").onkeydown = e => {
+  const its = document.querySelectorAll("#dd .it"); if (!its.length) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault(); kIdx = (kIdx + (e.key === "ArrowDown" ? 1 : -1) + its.length) % its.length;
+    its.forEach((x, i) => x.classList.toggle("k", i === kIdx)); its[kIdx].scrollIntoView({block:"nearest"});
+  } else if (e.key === "Enter" && kIdx >= 0) { e.preventDefault(); addFound(kIdx); }
+  else if (e.key === "Escape") $("#dd").classList.add("hidden");
+};
+function addFound(i){
+  const p = found[i]; if (!p) return;
+  const m = load(), k = keyOf(p);
+  if (m[k]) m[k].qty = (Number(m[k].qty) || 1) + 1;
+  else m[k] = { sku:p.sku||"", name:p.name||"", site:p.site||"", price:p.price||0, stock:p.stock||"", url:p.url||"", chars:"", category:"", qty:1,
+                markup: Number($("#gmarkup").value) || 0, client_price:null };
+  save(m); render(); toast("Додано: " + (p.name || "").slice(0, 50));
+}
+$("#addManual").onclick = () => {
+  const m = load(), id = Date.now().toString(36);
+  const it = { sku:"", name:"", site:"Вручну", price:0, stock:"", url:"", chars:"", category:"", qty:1, markup:0, client_price:null, manual:true, mid:id };
+  m["||Вручну||" + id] = it; save(m); render();
+  const inp = document.querySelector(`[data-k="||Вручну||${id}"][data-f="name"]`); inp && inp.focus();
+};
+$("#applyMarkup").onclick = () => {
+  const m = load(), v = Number($("#gmarkup").value) || 0;
+  Object.values(m).forEach(it => { it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх`);
+};
+$("#clear").onclick = () => { if (!confirm("Прибрати всі позиції з пропозиції?")) return; save({}); render(); };
+
+// --- вивантаження
+function items(){
+  return Object.values(load()).map(p => ({ ...p, name: p.name || "Позиція без назви" }));
+}
+async function download(url, body, fallbackName){
+  const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body), credentials:"same-origin" });
+  if (!r.ok) { let m = "Помилка формування файлу"; try { m = (await r.json()).message || m; } catch(e){} toast(m); return; }
+  const cd = r.headers.get("Content-Disposition") || "", nm = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
+  const blob = await r.blob(), a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = nm; document.body.appendChild(a); a.click(); a.remove();
+}
+$("#kp").onclick = async () => {
+  const it = items(); if (!it.length) return;
+  if (it.some(p => !(sale(p) > 0)) && !confirm("У деяких позиціях ціна 0. Все одно сформувати КП?")) return;
+  await download("/api/export-selected", { items: it, customer: meta.customer || "", note: meta.note || "", number: meta.number || "" }, "KP_CVIT.xlsx");
+  toast("КП завантажено");
+};
+$("#x1c").onclick = () => download("/api/export-1c", { items: items() }, "1C_import.xlsx");
+
+window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });
+render();
+</script>
+{% endraw %}
+</body>
+</html>

@@ -74,10 +74,10 @@ label{display:block;font-size:12px;font-weight:600;letter-spacing:.02em;color:va
 /* ---------- шапка ---------- */
 header{position:sticky;top:0;z-index:10;display:flex;align-items:center;gap:14px;padding:10px 22px;
   background:rgba(7,13,24,.78);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
-nav{display:flex;gap:4px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
-nav button{border:0;background:none;padding:6px 14px;border-radius:9px;color:var(--muted);font-weight:600;transition:.15s}
-nav button:hover{color:var(--text)}
-nav button.active{background:var(--grad-btn);color:#fff;box-shadow:0 4px 14px rgba(99,102,241,.35)}
+header nav{display:flex;gap:4px;padding:4px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+header nav button{border:0;background:none;padding:6px 14px;border-radius:9px;color:var(--muted);font-weight:600;transition:.15s}
+header nav button:hover{color:var(--text)}
+header nav button.active{background:var(--grad-btn);color:#fff;box-shadow:0 4px 14px rgba(99,102,241,.35)}
 header .sp{flex:1}
 .userchip{display:flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:99px;border:1px solid var(--line);background:rgba(255,255,255,.03)}
 .userchip .nm{font-size:13px;font-weight:600}
@@ -179,6 +179,7 @@ img.av{object-fit:cover;background:#1b2a47}
 
 /* ---------- команда ---------- */
 .page{padding:18px 22px 50px;max-width:1150px;margin:0 auto}
+.ptitle{font-size:19px;font-weight:800;display:flex;align-items:center;gap:8px}
 .box{background:rgba(16,26,44,.65);border:1px solid var(--line);border-radius:16px;padding:16px 18px;margin-bottom:16px}
 .box h3{margin:0 0 6px;font-size:15px}
 .hint{color:var(--muted);font-size:13px}
@@ -208,6 +209,8 @@ td .who{display:flex;align-items:center;gap:10px}
   .empty{padding:16px 10px}
 }
 </style>
+<link rel="stylesheet" href="/crm/static/shell.css">
+<script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
 
@@ -226,17 +229,15 @@ td .who{display:flex;align-items:center;gap:10px}
 <!-- ДОДАТОК -->
 <div id="app" class="hidden">
   <header>
-    <a class="brand" href="./" title="CVIT CRM"><div class="logo-mark">C</div><div class="brand-text">CVIT <span>CRM</span></div></a>
+    <div class="ptitle">📋 Задачі</div>
     <nav>
       <button data-view="board" class="active">Задачі</button>
       <button data-view="team" id="navTeam" class="hidden">Команда</button>
     </nav>
-    <a href="../" class="btn ghost small hide-sm" title="До пошуку товарів">🔍 Пошук товарів</a>
     <span class="sp"></span>
     <button class="btn primary" id="newTaskBtn">＋ Нова задача</button>
-    <div class="userchip" title="Мій профіль і фото"><span id="meAv"></span><div class="txt"><div class="nm" id="who"></div><div class="rl" id="whoRole"></div></div></div>
-    <button class="btn icon ghost" id="pwBtn" title="Змінити пароль">🔑</button>
-    <button class="btn small" id="logoutBtn">Вийти</button>
+    <div class="userchip hidden"><span id="meAv"></span><div class="txt"><div class="nm" id="who"></div><div class="rl" id="whoRole"></div></div></div>
+    <button class="hidden" id="pwBtn" type="button"></button>
   </header>
 
   <section id="view-board">
@@ -369,6 +370,7 @@ function setAvatar(uid, url){
   if (S.me.id === uid) { S.me.avatar_url = url; $('#meAv').innerHTML = avatar(S.me.name, S.me.id, 'lg'); }
   const u = S.users.find(x=>x.id===uid); if (u) u.avatar_url = url;
   renderBoard();
+  if (S.me.id === uid && window.cvitShell) window.cvitShell.refresh();
 }
 function openProfile(user){
   const mine = user.id === S.me.id;
@@ -396,16 +398,22 @@ function openProfile(user){
   draw();
 }
 document.querySelector('.userchip').onclick = () => openProfile(S.me);
+window.cvitOpenProfile = () => openProfile(S.me);
 
 // ---------- вхід ----------
-function showLogin(){ $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); }
+function showLogin(){ $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); window.cvitShell && window.cvitShell.hide(); }
 $('#loginForm').onsubmit = async e => {
   e.preventDefault(); $('#loginErr').textContent='';
   const f = new FormData(e.target);
-  try { await api('/login',{method:'POST',body:{login:f.get('login'),password:f.get('password')}}); start(); }
+  try {
+    await api('/login',{method:'POST',body:{login:f.get('login'),password:f.get('password')}});
+    const next = new URLSearchParams(location.search).get('next');
+    if (next && next.startsWith('/') && !next.startsWith('//')) { location.href = next; return; }
+    start();
+  }
   catch(err){ $('#loginErr').textContent = err.message; }
 };
-$('#logoutBtn').onclick = async () => { await api('/logout',{method:'POST'}); location.hash=''; showLogin(); };
+
 
 async function start(){
   try { S.me = await api('/me'); } catch { return; }
@@ -414,19 +422,21 @@ async function start(){
   $('#whoRole').textContent = S.me.role==='admin' ? 'Адміністратор' : 'Співробітник';
   $('#meAv').innerHTML = avatar(S.me.name, S.me.id, 'lg');
   $('#navTeam').classList.toggle('hidden', S.me.role !== 'admin');
-  document.querySelector('nav').classList.toggle('hidden', S.me.role !== 'admin');
+  document.querySelector('header nav').classList.toggle('hidden', S.me.role !== 'admin');
   $('#botName').textContent = S.me.bot_username ? '@'+S.me.bot_username : '';
+  window.cvitShell && window.cvitShell.refresh();
   await loadUsers();
   await refresh();
   openFromHash();
 }
 
 // ---------- навігація ----------
-document.querySelectorAll('nav button').forEach(b => b.onclick = () => showView(b.dataset.view));
+document.querySelectorAll('header nav button').forEach(b => b.onclick = () => showView(b.dataset.view));
 function showView(v){
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.view===v));
+  document.querySelectorAll('header nav button').forEach(b => b.classList.toggle('active', b.dataset.view===v));
   $('#view-board').classList.toggle('hidden', v!=='board');
   $('#view-team').classList.toggle('hidden', v!=='team');
+  $('.ptitle').textContent = v==='team' ? '👥 Команда' : '📋 Задачі';
   if (v==='team') renderTeam();
 }
 
@@ -643,7 +653,8 @@ $('#passAllBtn').onclick = async () => {
   openTransfer(mine, S.me.id, true);
 };
 
-function openFromHash(){ const m = location.hash.match(/^#task-(\d+)$/); if (m) openTask(+m[1]); }
+function openFromHash(){ if (location.hash === '#profile') { history.replaceState(null,'',location.pathname); openProfile(S.me); return; }
+  const m = location.hash.match(/^#task-(\d+)$/); if (m) openTask(+m[1]); }
 window.addEventListener('hashchange', openFromHash);
 document.addEventListener('keydown', e => { if (e.key==='Escape') closeModal(); });
 

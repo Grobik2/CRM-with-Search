@@ -67,12 +67,14 @@
     #msg.err { display: block; background: rgba(239, 68, 68, 0.15); color: #f87171; }
     input[type=file] { color: var(--muted); margin-bottom: 0.75rem; width: 100%; }
   </style>
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
   <header>
     <p style="color:#8fa3c0;font-size:0.9rem">Автосинк прайсів і Мегатек: кожні <code>SYNC_INTERVAL_HOURS</code> годин (у .env). Кнопка нижче — примусово зараз.</p>
 <h1>Адмін — база товарів</h1>
-    <a href="/">← До пошуку</a>
+    <a href="/search">← До пошуку</a>
   </header>
   <main>
     <div class="card">

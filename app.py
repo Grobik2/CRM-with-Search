@@ -3,6 +3,7 @@
 Запуск:  python -m uvicorn app:app --host 0.0.0.0 --port 8000
 """
 import os
+import re
 import base64
 import secrets
 import threading
@@ -35,8 +36,12 @@ APP_DIR = Path(__file__).resolve().parent
 os.chdir(APP_DIR)
 
 # --- CRM задач (імпорт після load_dotenv, бо CRM читає налаштування CRM_* з .env) ---
+from urllib.parse import quote
+from fastapi import Form
 from fastapi.responses import RedirectResponse
 from crm.main import app as crm_app, crm_startup, crm_shutdown
+from crm.auth import user_from_request as crm_user_from_request
+from crm.config import settings as crm_settings
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 ADMIN_USER = os.getenv("ADMIN_USER", "admin")
@@ -61,6 +66,27 @@ app.mount("/crm", crm_app)
 
 @app.get("/crm", include_in_schema=False)
 async def crm_redirect():
+    return RedirectResponse("/crm/")
+
+
+# Сайт починається з CRM; пошук, Excel і пропозиції — лише після входу
+_OPEN_PATHS = ("/crm/", "/static/")
+
+
+@app.middleware("http")
+async def require_crm_login(request: Request, call_next):
+    path = request.url.path
+    if (crm_settings.PROTECT_SITE and path not in ("/", "/crm", "/favicon.ico")
+            and not path.startswith(_OPEN_PATHS)
+            and not crm_user_from_request(request)):
+        if path.startswith("/api/") or request.method != "GET":
+            return JSONResponse(status_code=401, content={"ok": False, "message": "Увійдіть у CVIT CRM"})
+        return RedirectResponse("/crm/?next=" + quote(path))
+    return await call_next(request)
+
+
+@app.get("/", include_in_schema=False)
+async def root():
     return RedirectResponse("/crm/")
 
 
@@ -167,7 +193,7 @@ def _rows_to_results(rows):
     return results
 
 
-@app.get("/", response_class=HTMLResponse)
+@app.get("/search", response_class=HTMLResponse)
 async def index(request: Request):
     count = 0
     try:
@@ -1078,6 +1104,119 @@ async def api_compare_excel_preview(file: UploadFile = File(...)):
         })
     return {"ok": True, "count": len(light), "rows": light, "html": html}
 
+
+
+def _count_safe():
+    try:
+        return engine.count_products()
+    except Exception:
+        return 0
+
+
+@app.get("/excel", response_class=HTMLResponse)
+async def excel_page(request: Request):
+    return templates.TemplateResponse(request, "excel.html", {"product_count": _count_safe()})
+
+
+@app.get("/proposal", response_class=HTMLResponse)
+async def proposal_page(request: Request):
+    return templates.TemplateResponse(request, "proposal.html", {"product_count": _count_safe()})
+
+
+_MODEL_RE = re.compile(r"[A-Za-z0-9]+(?:[-/.][A-Za-z0-9]+)+|[A-Za-z]+\d[A-Za-z0-9]*|\d+[A-Za-z][A-Za-z0-9]*")
+
+
+def _project_fallback(rows):
+    """Позиції без збігу: шукаємо за основою моделі (DS-2CD1043G2-I → DS-2CD1043G2), позначаємо як «схожий»."""
+    for r in rows:
+        if r.get("suppliers"):
+            continue
+        text = f"{r.get('sku') or ''} {r.get('name') or ''}"
+        models = sorted({m for m in _MODEL_RE.findall(text) if len(m) >= 6 and re.search(r"\d", m)}, key=len, reverse=True)
+        hits = []
+        conn = engine._connect()
+        try:
+            for m in models[:3]:
+                variants = [m]
+                parts = re.split(r"[-/.]", m)
+                while len(parts) > 1 and len("-".join(parts[:-1])) >= 6:
+                    parts = parts[:-1]
+                    variants.append("-".join(parts))
+                for v in variants:
+                    hits = conn.execute(
+                        "SELECT sku,name,site_name,price,in_stock,url FROM products "
+                        "WHERE (PYLOWER(name) LIKE PYLOWER(?) OR PYLOWER(IFNULL(sku,'')) LIKE PYLOWER(?)) AND price>0 "
+                        "ORDER BY price LIMIT 5", (f"%{v}%", f"%{v}%")).fetchall()
+                    if hits:
+                        break
+                if hits:
+                    break
+        finally:
+            conn.close()
+        if hits:
+            r["suppliers"] = [{"sku": h[0] or "", "name": h[1] or "", "site": h[2] or "", "price": float(h[3] or 0),
+                               "stock": h[4] or "", "url": h[5] or "", "approx": True} for h in hits]
+            r["best_supplier"] = r["suppliers"][0]
+            r["found"] = True
+
+
+@app.post("/api/project-excel")
+async def api_project_excel(
+    file: UploadFile | None = File(None),
+    text: str = Form(""),
+    with_retail: int = Form(0),
+    fmt: str = Form("json"),
+):
+    """Проєкт (специфікація) з Excel або тексту → пошук кожної позиції в каталозі постачальників."""
+    products = []
+    if file is not None and file.filename:
+        raw = await file.read()
+        if len(raw) > 8 * 1024 * 1024:
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Файл завеликий (макс. 8 МБ)"})
+        name = file.filename.lower()
+        try:
+            if name.endswith((".xlsx", ".xlsm")):
+                products = extract_products_from_excel(raw, max_items=200)
+            elif name.endswith((".html", ".htm")):
+                products = extract_products_from_html(raw.decode("utf-8", errors="ignore"), max_items=200)
+            else:
+                return JSONResponse(status_code=400, content={"ok": False, "message": "Підтримуються .xlsx, .xlsm або .html"})
+        except Exception as e:
+            return JSONResponse(status_code=400, content={"ok": False, "message": f"Не вдалося прочитати файл: {e}"})
+    elif text.strip():
+        products = parse_product_lines(text, max_items=200)
+    else:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Завантажте файл або вставте список"})
+    if not products:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Не знайшов товарів. Перевірте колонки «Назва» / «Артикул»."})
+
+    import asyncio
+    rows = await asyncio.to_thread(search_bulk, products, engine, bool(with_retail), 15)
+    await asyncio.to_thread(_project_fallback, rows)
+    # зберегти кількість і ціну з файлу
+    for r, p in zip(rows, products):
+        r["qty"] = p.get("qty") or 1
+        r["price_in_file"] = p.get("price_in_file")
+
+    if fmt == "xlsx":
+        xlsx = bulk_rows_to_excel(rows, title="Проєкт з Excel · ЦВіТ")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M")
+        return StreamingResponse(
+            BytesIO(xlsx),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="cvit_project_{stamp}.xlsx"'},
+        )
+    return {
+        "ok": True,
+        "count": len(rows),
+        "found": sum(1 for r in rows if r.get("found")),
+        "rows": [{
+            "name": r.get("name"), "sku": r.get("sku"), "qty": r.get("qty"),
+            "price_in_file": r.get("price_in_file"), "retail_price": r.get("retail_price"),
+            "suppliers": r.get("suppliers") or [],
+            "best": r.get("best_supplier"),
+        } for r in rows],
+    }
 
 
 @app.get("/bulk", response_class=HTMLResponse)

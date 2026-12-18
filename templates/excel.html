@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Проєкт з Excel · CVIT CRM</title>
+  <link rel="stylesheet" href="/crm/static/pages.css" />
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
+</head>
+<body>
+<div class="wrap">
+  <div class="ph">
+    <div>
+      <h1>📊 Проєкт <span class="g">з Excel</span></h1>
+      <div class="sub">Завантажте специфікацію: кожну позицію знайдемо в прайсах постачальників ({{ product_count }} товарів у базі)</div>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="tabs" id="modeTabs">
+      <button type="button" data-m="file" class="on">📁 Файл Excel</button>
+      <button type="button" data-m="text">📝 Вставити список</button>
+    </div>
+
+    <div id="mode-file">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept=".xlsx,.xlsm,.html,.htm" hidden />
+        <div class="big">📥</div>
+        <div><b>Перетягніть файл сюди</b> або натисніть, щоб вибрати</div>
+        <div class="hint" style="margin-top:4px">.xlsx або .xlsm з колонками «Назва», «Артикул», «Кількість» (до 200 позицій)</div>
+        <div class="file hidden" id="fileName"></div>
+      </label>
+    </div>
+
+    <div id="mode-text" class="hidden">
+      <textarea id="text" placeholder="Кожна позиція з нового рядка, наприклад:&#10;Камера Hikvision DS-2CD1043G2-I 4 шт&#10;Реєстратор Dahua NVR4108HS-4KS3 x1&#10;Кабель UTP cat5e 305 м"></textarea>
+    </div>
+
+    <div class="opts">
+      <label><input type="checkbox" id="retail" /> Також шукати роздрібні ціни в інтернеті (перші 15 позицій, повільніше)</label>
+      <span class="sp"></span>
+      <button class="btn primary" id="run" type="button">🔎 Знайти в прайсах</button>
+    </div>
+  </div>
+
+  <div class="status" id="status"></div>
+
+  <div id="result" class="hidden">
+    <div class="stats" id="stats"></div>
+    <div class="tw">
+      <table>
+        <thead><tr>
+          <th style="width:34px"><input type="checkbox" id="all" checked title="Вибрати всі" /></th>
+          <th>#</th><th>Позиція з файлу</th><th>Збіг у прайсі постачальника</th>
+          <th class="num">Ціна</th><th class="num">К-сть</th><th class="num">Сума</th><th class="num" id="thRetail">Роздріб</th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="bar">
+      <span class="hint" id="selInfo"></span>
+      <span class="sp"></span>
+      <button class="btn" id="report" type="button">⬇ Звіт Excel</button>
+      <button class="btn primary" id="toKp" type="button">🧾 Додати в пропозицію</button>
+    </div>
+  </div>
+</div>
+
+{% raw %}
+<script>
+const PICK_KEY = "cvit_picked_v2";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const money = v => (v == null || v === "" || !Number(v)) ? "—" : new Intl.NumberFormat("uk-UA",{maximumFractionDigits:2}).format(Number(v)) + " грн";
+function toast(t){ const d=document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2800); }
+
+let mode = "file", file = null, rows = [], lastRetail = false;
+
+// --- режим: файл / текст
+document.querySelectorAll("#modeTabs button").forEach(b => b.onclick = () => {
+  mode = b.dataset.m;
+  document.querySelectorAll("#modeTabs button").forEach(x => x.classList.toggle("on", x === b));
+  $("#mode-file").classList.toggle("hidden", mode !== "file");
+  $("#mode-text").classList.toggle("hidden", mode !== "text");
+});
+
+// --- вибір файлу / перетягування
+function setFile(f){
+  file = f || null;
+  $("#fileName").classList.toggle("hidden", !file);
+  $("#fileName").textContent = file ? "📄 " + file.name : "";
+}
+$("#file").onchange = e => setFile(e.target.files[0]);
+const drop = $("#drop");
+["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => { if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
+
+function buildForm(fmt){
+  const fd = new FormData();
+  if (mode === "file") fd.append("file", file); else fd.append("text", $("#text").value);
+  fd.append("with_retail", $("#retail").checked ? "1" : "0");
+  fd.append("fmt", fmt);
+  return fd;
+}
+function setStatus(html, busy){ $("#status").innerHTML = (busy ? '<span class="spin"></span>' : "") + html; }
+
+// --- пошук
+$("#run").onclick = async () => {
+  if (mode === "file" && !file) { toast("Оберіть файл Excel"); return; }
+  if (mode === "text" && !$("#text").value.trim()) { toast("Вставте список товарів"); return; }
+  $("#run").disabled = true; $("#result").classList.add("hidden");
+  lastRetail = $("#retail").checked;
+  setStatus(lastRetail ? "Шукаю в прайсах і роздрібні ціни в інтернеті… це може зайняти 1–2 хв" : "Шукаю кожну позицію в прайсах…", true);
+  try {
+    const r = await fetch("/api/project-excel", { method:"POST", body: buildForm("json"), credentials:"same-origin" });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) { setStatus("⚠️ " + esc(d.message || "Помилка обробки")); return; }
+    rows = d.rows.map((x, i) => ({ ...x, i, pick: 0, on: true }));
+    render();
+    setStatus("");
+  } catch (e) { setStatus("⚠️ Помилка мережі. Спробуйте ще раз."); }
+  finally { $("#run").disabled = false; }
+};
+
+function chosen(r){ return (r.suppliers || [])[r.pick] || null; }
+function render(){
+  const found = rows.filter(r => (r.suppliers || []).length).length;
+  let sum = 0; rows.forEach(r => { const s = chosen(r); if (s && s.price) sum += s.price * (Number(r.qty) || 1); });
+  $("#stats").innerHTML =
+    `<div class="stat"><div class="k">Позицій</div><div class="v">${rows.length}</div></div>` +
+    `<div class="stat ok"><div class="k">Знайдено</div><div class="v">${found}</div></div>` +
+    `<div class="stat bad"><div class="k">Не знайдено</div><div class="v">${rows.length - found}</div></div>` +
+    `<div class="stat acc"><div class="k">Сума закупки</div><div class="v money">${money(sum)}</div></div>`;
+  $("#thRetail").classList.toggle("hidden", !lastRetail);
+  $("#rows").innerHTML = rows.map(r => {
+    const s = chosen(r), q = Number(r.qty) || 1;
+    const src = `<div class="nm">${esc(r.name)}</div><div class="s">${r.sku ? "арт. " + esc(r.sku) + " · " : ""}${r.price_in_file ? "у файлі " + money(r.price_in_file) : ""}</div>`;
+    const match = (r.suppliers || []).length
+      ? `<select data-pick="${r.i}">${r.suppliers.map((x, k) => `<option value="${k}" ${k === r.pick ? "selected" : ""}>${esc(x.site)} · ${money(x.price)} · ${esc(x.name).slice(0, 70)}</option>`).join("")}</select>
+         <div class="s" style="margin-top:4px">${s.approx ? `<span class="pill no" title="Точної моделі немає, знайдено схожу — перевірте">≈ схожий</span> ` : ""}${s.stock ? `<span class="pill ${/наявн|10\+|50\+/i.test(s.stock) ? "ok" : ""}">${esc(s.stock)}</span>` : ""} ${s.url && /^https?:/.test(s.url) ? `<a href="${esc(s.url)}" target="_blank" rel="noopener">відкрити ↗</a>` : ""}</div>`
+      : `<span class="pill no">Не знайдено</span> <span class="s">— додасться як ручна позиція, ціну впишете в пропозиції</span>`;
+    return `<tr class="${(r.suppliers || []).length ? "" : "miss"}">
+      <td><input type="checkbox" data-on="${r.i}" ${r.on ? "checked" : ""}></td>
+      <td class="s">${r.i + 1}</td><td>${src}</td><td style="min-width:320px">${match}</td>
+      <td class="num money">${s ? money(s.price) : "—"}</td>
+      <td class="num"><input type="number" min="0.01" step="1" value="${q}" data-qty="${r.i}" style="width:74px;text-align:right"></td>
+      <td class="num money">${s && s.price ? money(s.price * q) : "—"}</td>
+      <td class="num money ${lastRetail ? "" : "hidden"}">${money(r.retail_price)}</td></tr>`;
+  }).join("");
+  $("#result").classList.remove("hidden");
+  $("#all").checked = rows.every(r => r.on);
+  updateSel();
+  document.querySelectorAll("[data-pick]").forEach(el => el.onchange = () => { rows[+el.dataset.pick].pick = +el.value; render(); });
+  document.querySelectorAll("[data-qty]").forEach(el => el.onchange = () => { rows[+el.dataset.qty].qty = Math.max(0.01, Number(el.value) || 1); render(); });
+  document.querySelectorAll("[data-on]").forEach(el => el.onchange = () => { rows[+el.dataset.on].on = el.checked; updateSel(); });
+}
+function updateSel(){
+  const n = rows.filter(r => r.on).length;
+  $("#selInfo").textContent = `Вибрано ${n} з ${rows.length}`;
+  $("#toKp").textContent = `🧾 Додати в пропозицію (${n})`;
+  $("#toKp").disabled = !n;
+}
+$("#all").onchange = e => { rows.forEach(r => r.on = e.target.checked); render(); };
+
+// --- у пропозицію
+$("#toKp").onclick = () => {
+  let map = {}; try { map = JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch (e) {}
+  let added = 0;
+  rows.filter(r => r.on).forEach(r => {
+    const s = chosen(r);
+    const item = s
+      ? { sku: s.sku || "", name: s.name || r.name, site: s.site || "", price: s.price || 0, stock: s.stock || "", url: s.url || "", chars: "", category: "" }
+      : { sku: r.sku || "", name: r.name, site: "Вручну", price: Number(r.price_in_file) || 0, stock: "", url: "", chars: "", category: "", manual: true };
+    const key = [item.sku, item.site, item.name].join("||");
+    const prev = map[key] || {};
+    map[key] = { ...item, qty: Number(r.qty) || 1, markup: prev.markup != null ? prev.markup : 0, client_price: prev.client_price ?? null };
+    added++;
+  });
+  localStorage.setItem(PICK_KEY, JSON.stringify(map));
+  window.cvitShell && window.cvitShell.updateBadge();
+  toast(`Додано в пропозицію: ${added}`);
+  setTimeout(() => location.href = "/proposal", 600);
+};
+
+// --- звіт Excel
+$("#report").onclick = async () => {
+  setStatus("Готую звіт Excel…", true);
+  try {
+    const r = await fetch("/api/project-excel", { method:"POST", body: buildForm("xlsx"), credentials:"same-origin" });
+    if (!r.ok) { setStatus("⚠️ Не вдалося сформувати звіт"); return; }
+    const blob = await r.blob(), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = "cvit_project.xlsx"; document.body.appendChild(a); a.click(); a.remove();
+    setStatus("");
+  } catch (e) { setStatus("⚠️ Помилка мережі"); }
+};
+</script>
+{% endraw %}
+</body>
+</html>

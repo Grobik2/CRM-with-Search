@@ -61,6 +61,8 @@
     .retail { color: var(--warn); font-weight: 600; }
     a { color: var(--accent); }
   </style>
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
   <header>
@@ -69,10 +71,6 @@
       <div class="meta">Каталог: <span id="db-count">{{ product_count }}</span> позицій · вставте список — отримаєте Excel</div>
     </div>
     <div>
-      <a href="/">Пошук</a>
-      <a href="/nomenclature">Номенклатура</a>
-      <a href="/crm/">📋 CVIT CRM</a>
-      <a href="/admin">Адмін</a>
     </div>
   </header>
   <main>

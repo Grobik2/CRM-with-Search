@@ -48,6 +48,13 @@ def current_user(request: Request) -> dict:
     return u
 
 
+def user_from_request(request: Request) -> dict | None:
+    try:
+        return current_user(request)
+    except HTTPException:
+        return None
+
+
 def admin_user(request: Request) -> dict:
     u = current_user(request)
     if u["role"] != "admin":

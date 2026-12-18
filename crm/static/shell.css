@@ -1,0 +1,61 @@
+/* Спільне бічне меню CVIT: CRM, пошук, Excel, пропозиція */
+:root{
+  --sb-w:244px;
+  --sb-bg:#0a1222; --sb-line:#1f2d4a; --sb-text:#c9d6ea; --sb-muted:#7488a8;
+  --sb-grad:linear-gradient(135deg,#22d3ee 0%,#3b82f6 45%,#8b5cf6 100%);
+  --sb-grad-btn:linear-gradient(135deg,#3b82f6 0%,#6366f1 55%,#8b5cf6 100%);
+}
+body.cvit-shell{padding-left:var(--sb-w)}
+.cvit-sb{position:fixed;left:0;top:0;bottom:0;width:var(--sb-w);z-index:50;display:flex;flex-direction:column;
+  background:linear-gradient(180deg,rgba(14,24,44,.97),rgba(8,14,28,.98));border-right:1px solid var(--sb-line);
+  font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;color:var(--sb-text)}
+.cvit-sb *{box-sizing:border-box}
+.cvit-sb a{text-decoration:none;color:inherit}
+.cvit-sb .sb-brand{display:flex;align-items:center;gap:10px;padding:18px 18px 16px}
+.cvit-sb .sb-logo{width:36px;height:36px;border-radius:11px;background:var(--sb-grad);display:grid;place-items:center;
+  font-weight:800;color:#fff;font-size:19px;box-shadow:0 4px 18px rgba(59,130,246,.45)}
+.cvit-sb .sb-name{font-weight:800;font-size:17px;letter-spacing:.02em;color:#eef4ff}
+.cvit-sb .sb-name span{background:var(--sb-grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.cvit-sb .sb-sub{font-size:11px;color:var(--sb-muted);letter-spacing:.04em}
+.cvit-sb nav.sb-nav{display:flex;flex-direction:column;gap:3px;padding:6px 12px;overflow-y:auto;flex:1}
+.cvit-sb .sb-sec{font-size:10.5px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--sb-muted);padding:14px 10px 6px}
+.cvit-sb .sb-item{position:relative;display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:11px;color:var(--sb-text);
+  font-weight:600;transition:background .15s,color .15s}
+.cvit-sb .sb-item .ic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-size:15px;background:rgba(255,255,255,.04);flex:none}
+.cvit-sb .sb-item:hover{background:rgba(59,130,246,.10);color:#fff}
+.cvit-sb .sb-item.active{background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(139,92,246,.22));color:#fff;
+  box-shadow:0 0 0 1px rgba(99,102,241,.35) inset}
+.cvit-sb .sb-item.active .ic{background:var(--sb-grad-btn);box-shadow:0 4px 14px rgba(99,102,241,.45)}
+.cvit-sb .sb-item.active::before{content:"";position:absolute;left:-12px;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--sb-grad)}
+.cvit-sb .sb-item.small{padding:7px 12px;font-weight:500;font-size:13.5px}
+.cvit-sb .sb-item.small .ic{width:24px;height:24px;font-size:13px;border-radius:7px}
+.cvit-sb .sb-badge{margin-left:auto;min-width:22px;height:20px;padding:0 7px;border-radius:99px;background:var(--sb-grad-btn);color:#fff;
+  font-size:11.5px;font-weight:700;display:grid;place-items:center}
+.cvit-sb .sb-user{display:flex;align-items:center;gap:10px;margin:10px 12px 14px;padding:9px 10px;border-radius:12px;border:1px solid var(--sb-line);
+  background:rgba(255,255,255,.03);cursor:pointer;transition:.15s}
+.cvit-sb .sb-user:hover{border-color:#2c3e63;background:rgba(59,130,246,.08)}
+.cvit-sb .sb-av{width:34px;height:34px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:700;font-size:12.5px;color:#fff;
+  background:var(--sb-grad-btn);object-fit:cover}
+.cvit-sb .sb-u-nm{font-weight:700;font-size:13px;color:#eef4ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cvit-sb .sb-u-rl{font-size:11px;color:var(--sb-muted)}
+.cvit-sb .sb-out{margin-left:auto;border:0;background:none;color:var(--sb-muted);font-size:16px;padding:6px;border-radius:8px;cursor:pointer}
+.cvit-sb .sb-out:hover{color:#f87171;background:rgba(248,113,113,.1)}
+
+/* нижня панель на телефоні */
+.cvit-tabbar{display:none}
+@media (max-width:900px){
+  body.cvit-shell{padding-left:0;padding-bottom:68px}
+  .cvit-sb{transform:translateX(-105%);transition:transform .2s ease;box-shadow:20px 0 60px rgba(0,0,0,.5)}
+  .cvit-sb.open{transform:none}
+  .cvit-sb-backdrop{position:fixed;inset:0;background:rgba(3,7,15,.6);z-index:49;display:none}
+  .cvit-sb.open + .cvit-sb-backdrop{display:block}
+  .cvit-tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:48;height:64px;padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+    background:rgba(8,14,28,.96);border-top:1px solid var(--sb-line);backdrop-filter:blur(12px);
+    font:11px/1.2 "Segoe UI",system-ui,sans-serif}
+  .cvit-tabbar a,.cvit-tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:0;background:none;
+    color:#7488a8;text-decoration:none;border-radius:10px;position:relative;font:inherit;cursor:pointer}
+  .cvit-tabbar .ic{font-size:19px;line-height:1}
+  .cvit-tabbar .on{color:#fff;background:linear-gradient(135deg,rgba(59,130,246,.22),rgba(139,92,246,.22))}
+  .cvit-tabbar .sb-badge{position:absolute;top:2px;left:calc(50% + 6px);min-width:18px;height:16px;padding:0 5px;border-radius:99px;
+    background:linear-gradient(135deg,#3b82f6,#8b5cf6);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center}
+}

@@ -529,12 +529,14 @@
     }
     .chat-input button:disabled { opacity: 0.5; }
   </style>
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
   <header>
     <div class="brand">
       <div>
-        <h1>ЦВіТ · Пошук товарів</h1>
+        <h1>Пошук товарів</h1>
         <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій
           {% if ai_enabled %}<span class="pill on">ШІ</span>{% else %}<span class="pill off">ШІ off</span>{% endif %}
           <span id="sync-info" style="margin-left:0.35rem">
@@ -542,12 +544,6 @@
           </span>
         </div>
       </div>
-    </div>
-    <div class="header-right">
-      <a class="nav" href="/bulk">Масовий пошук</a>
-      <a class="nav" href="/nomenclature">Номенклатура</a>
-      <a class="nav" href="/crm/">📋 CVIT CRM</a>
-      <a class="nav" href="/admin">Адмін</a>
     </div>
   </header>
 
@@ -589,21 +585,6 @@
           <label class="chk"><input type="checkbox" id="f-stock" /> Лише в наявності</label>
         </div>
         
-        <div class="compare-box" id="compare-box">
-          <h3>📊 Порівняння цін з Excel</h3>
-          <div class="hint">
-            Завантажте Excel (.xlsx) зі списком товарів (колонки: Назва, Артикул, Ціна…).
-            Спочатку шукаються <b>роздрібні</b> ціни в інтернеті, потім — <b>постачальники</b> з каталогу.
-            Результат можна зберегти в Excel (до ~15–20 позицій за раз).
-          </div>
-          <div class="row-actions">
-            <input type="file" id="compare-file" accept=".xlsx,.xlsm,.html,.htm" />
-            <button type="button" id="btn-compare">Порівняти → Excel</button>
-          </div>
-          <div id="compare-status"></div>
-          <div id="compare-preview"></div>
-        </div>
-
         <div class="status" id="status"></div>
         <div class="ai-box" id="ai-box"><h3>Відповідь ШІ</h3><div id="ai-text"></div></div>
         <div id="results"></div>
@@ -624,7 +605,7 @@
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
             <button type="button" class="btn-show" id="pick-show">Показати вибрані</button>
-            <button type="button" class="btn-xls" id="pick-xls">КП у Excel</button>
+            <button type="button" class="btn-xls" id="pick-xls">🧾 Створити пропозицію →</button>
             <button type="button" class="btn-1c" id="pick-1c">Excel для 1С</button>
             <button type="button" class="btn-clear" id="pick-clear">Очистити</button>
           </div>
@@ -1198,7 +1179,7 @@
       window.location.href = url;
     }
     document.getElementById("btn-export")?.addEventListener("click", doExport);
-    document.getElementById("pick-xls")?.addEventListener("click", pickExportXls);
+    document.getElementById("pick-xls")?.addEventListener("click", () => { location.href = "/proposal"; });
     document.getElementById("pick-1c")?.addEventListener("click", pickExport1c);
     document.getElementById("pick-clear")?.addEventListener("click", () => {
       localStorage.removeItem(PICK_KEY);

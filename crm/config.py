@@ -41,6 +41,8 @@ class Settings:
     DB_PATH: str = os.getenv(P + "DB_PATH", str(CRM_DIR / "data" / "crm.db"))
     SESSION_DAYS: int = int(os.getenv(P + "SESSION_DAYS", "30"))
     COOKIE_SECURE: bool = _bool("COOKIE_SECURE", False)
+    # Пошук, Excel і пропозиції доступні лише після входу в CRM
+    PROTECT_SITE: bool = _bool("PROTECT_SITE", True)
 
 
 settings = Settings()

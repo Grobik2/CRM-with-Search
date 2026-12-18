@@ -60,6 +60,8 @@
     .status { color: var(--muted); font-size: 0.88rem; margin-bottom: 0.5rem; }
     a.link { color: var(--accent); text-decoration: none; }
   </style>
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
   <header>
@@ -68,9 +70,6 @@
       <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій</div>
     </div>
     <div>
-      <a href="/">Пошук</a>
-      <a href="/crm/">📋 CVIT CRM</a>
-      <a href="/admin">Адмін</a>
     </div>
   </header>
   <main>
