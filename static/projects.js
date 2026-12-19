@@ -295,7 +295,7 @@ async function scan() {
   }
 }
 async function show(which) {
-  if (which === "chat") return openChat();
+  if (which === "chat") return location.assign("/projects?chat");
   tab = which;
   await reload();
   if (tab === "list" || tab === "bin") list();
@@ -569,7 +569,8 @@ document.addEventListener("click", async (e) => {
 });
 async function start() {
   const query = new URLSearchParams(location.search);
-  if (query.has("chat")) return openChat();
+  if (query.has("chat"))
+    return openChat(query.get("chat") || "team/0", !query.get("chat"));
   if (query.get("site") && query.get("sku")) {
     await show("stock");
     $("#stockQ").value = query.get("sku");
@@ -586,8 +587,13 @@ let counts = {},
 async function refreshCounts() {
   if (document.hidden || !state) return;
   counts = await api("/chat");
+  if ($("#rooms")) {
+    previews = await api("/chat?preview=true");
+    redraw();
+  }
   const badge = $('[data-fn="tab:chat"]');
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  window.cvitShell?.showUnread?.(total);
   if (badge) badge.textContent = "Чати" + (total ? " · " + total : "");
   for (const opt of document.querySelectorAll("#rooms option")) {
     const n = counts[opt.value];
@@ -595,7 +601,17 @@ async function refreshCounts() {
   }
 }
 setInterval(() => refreshCounts().catch(() => {}), 10000);
-async function openChat(room = "team/0") {
+let filter = "all",
+  term = "",
+  previews = {},
+  redraw = () => {};
+async function openChat(room = "team/0", initial = false) {
+  if (!location.search.includes("chat"))
+    return location.assign("/projects?chat=" + room);
+  document.body.classList.add("messenger");
+  document.title = "Чати · CVIT";
+  document.body.classList.toggle("directory", initial);
+
   tab = "chat";
   await reload();
   const groups = await api("/groups"),
@@ -603,7 +619,7 @@ async function openChat(room = "team/0") {
   const group = (title, rows) =>
     `<optgroup label="${title}">${rows.map(([key, label]) => `<option value="${key}" data-label="${esc(label)}">${esc(label)}</option>`).join("")}</optgroup>`;
   screenEl.innerHTML =
-    panel(`<div class="row"><h2>Командний чат</h2><button id="newGroup">＋ Група</button></div><select id="rooms" aria-label="Розмова">
+    panel(`<div id="directory"><div class="row"><h2>Чати</h2><button id="newGroup">＋ Група</button></div><input id="roomQuery" type="search" placeholder="Пошук розмов…" aria-label="Пошук розмов"><div id="filters"></div><div id="roomList"></div></div><div id="conversation"><div id="chatHead"><button id="backChat" aria-label="До списку">←</button><div id="roomName"></div><button id="infoToggle" aria-label="Відомості про чат">•••</button></div><select hidden id="rooms" aria-label="Розмова">
  ${group(
    "Мої групи",
    groups
@@ -623,9 +639,9 @@ async function openChat(room = "team/0") {
      .filter((x) => !x.archived)
      .map((x) => ["project/" + x.id, x.name + " · №" + x.id]),
  )}
- </select><div class="actions" id="controls"></div><small id="online"></small><p id="audience" class="muted"></p><button id="older" hidden>Показати попередні</button>
+ </select><div id="chatInfo" hidden><div class="actions" id="controls"></div><small id="online"></small><p id="audience" class="muted"></p></div><button id="older" hidden>Показати попередні</button>
  <div id="pin" style="max-height:100px;overflow:auto"></div><div id="thread" role="log" aria-label="Повідомлення"></div>
- <div class="actions"><label class="action">📷 Фото<input hidden type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label><button id="mic">🎙 Запис</button><button hidden id="share"></button></div><form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small>`);
+ <div class="actions"><label class="action">📷 Фото<input hidden type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label><button id="mic">🎙 Запис</button><button hidden id="share"></button></div><form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small></div>`);
   const select = $("#rooms"),
     log = $("#thread"),
     form = $("#compose"),
@@ -637,6 +653,97 @@ async function openChat(room = "team/0") {
     screenEl.textContent = "Чат недоступний";
     return;
   }
+  const options = [...select.options],
+    pinKey = "cvit.favourites." + state.uid;
+  let fav = JSON.parse(localStorage.getItem(pinKey) || "[]");
+  const label = (o) => o.dataset.label;
+  const avatar = (o) =>
+    `<span class="face ${o.value.split("/")[0]}">${esc(
+      o.value.startsWith("group")
+        ? label(o).split(" ")[0]
+        : o.value.startsWith("project")
+          ? "#"
+          : label(o)
+              .split(" ")
+              .slice(0, 2)
+              .map((w) => w[0])
+              .join("")
+              .toUpperCase(),
+    )}</span>`;
+  const chosen = select.selectedOptions[0];
+  if(!initial) history.replaceState(null,"","/projects?chat="+room);
+  $("#roomName").innerHTML =
+    avatar(chosen) +
+    `<div><b>${esc(label(chosen))}</b><small>${esc(chosen.parentNode.label)}</small></div>`;
+  $("#infoToggle").onclick = () =>
+    ($("#chatInfo").hidden = !$("#chatInfo").hidden);
+  $("#backChat").onclick = () => {
+    document.body.classList.add("directory");
+    history.replaceState(null,"","/projects?chat");
+  };
+  const filters = [
+    ["all", "Усі"],
+    ["new", "Нові"],
+    ["dm", "Люди"],
+    ["group", "Групи"],
+    ["project", "Проєкти"],
+  ];
+  const query = $("#roomQuery");
+  query.value = term;
+  query.oninput = () => {
+    term = query.value;
+    redraw();
+  };
+  $("#filters").onclick = (e) => {
+    if (e.target.dataset.filter) {
+      filter = e.target.dataset.filter;
+      redraw();
+    }
+  };
+  $("#roomList").onclick = (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    if (btn.dataset.fav) {
+      const key = btn.dataset.fav;
+      fav = fav.includes(key) ? fav.filter((x) => x !== key) : [...fav, key];
+      localStorage.setItem(pinKey, JSON.stringify(fav));
+      redraw();
+    } else openChat(btn.dataset.room).catch(report);
+  };
+  redraw = () => {
+    if (!select.isConnected) return;
+    $("#filters").innerHTML = filters
+      .map(
+        ([k, t]) =>
+          `<button class="${k === filter ? "active" : ""}" data-filter="${k}">${t}</button>`,
+      )
+      .join("");
+    const list = options
+      .filter(
+        (o) =>
+          (filter === "all" ||
+            (filter === "new"
+              ? counts[o.value]
+              : o.value.startsWith(filter + "/"))) &&
+          label(o).toLowerCase().includes(term.trim().toLowerCase()),
+      )
+      .sort(
+        (a, b) =>
+          Number(fav.includes(b.value)) - Number(fav.includes(a.value)) ||
+          (previews[b.value]?.id || 0) - (previews[a.value]?.id || 0),
+      );
+    $("#roomList").innerHTML =
+      list
+        .map((o) => {
+          const key = o.value,
+            m = previews[key],
+            pinned = fav.includes(key);
+          return `<div class="entry ${key === room ? "selected" : ""}"><button data-room="${key}">${avatar(o)}<span class="summary"><b>${esc(label(o))}</b><small>${esc(m?.snippet || o.parentNode.label)}</small></span><span class="meta"><small>${esc(m?.stamp?.slice(11, 16) || "")}</small>${counts[key] ? `<i>${counts[key]}</i>` : ""}</span></button><button title="${pinned ? "Відкріпити" : "Закріпити"}" data-fav="${key}">${pinned ? "★" : "☆"}</button></div>`;
+        })
+        .join("") || '<p class="muted">Немає розмов за цим фільтром</p>';
+  };
+  redraw();
+
   select.onchange = () => openChat(select.value).catch(report);
   $("#audience").textContent = room.startsWith("dm")
     ? "Лише ви та співрозмовник"
@@ -851,7 +958,7 @@ async function openChat(room = "team/0") {
         : bottom()
           ? ""
           : "Прокрутіть донизу для останніх повідомлень";
-      if (last > seen && bottom() && !document.hidden) {
+      if (log.clientHeight && last > seen && bottom() && !document.hidden) {
         await api(path + "/seen?upto=" + last, {});
         seen = last;
         await refreshCounts();
@@ -890,6 +997,7 @@ async function openChat(room = "team/0") {
     () => (log.isConnected ? poll() : clearInterval(timer)),
     3000,
   );
+  await refreshCounts();
   await poll();
 }
 function groupForm(g = {}) {

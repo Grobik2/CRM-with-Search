@@ -790,7 +790,7 @@ def channel(c, u, kind, target):
 
 
 @router.get("/chat")
-def inbox(u=user):
+def inbox(u=user, preview: bool = False):
     uid = u["id"]
     rooms = {"team": "team/0"}
     for r in db.q("SELECT id,members FROM circles"):
@@ -806,6 +806,13 @@ def inbox(u=user):
         (u["role"] == "admin", uid, uid, uid),
     ):
         rooms[f'p:{r["id"]}'] = f'project/{r["id"]}'
+    if preview:
+        return {
+            rooms[r["room"]]: r
+            for r in db.q("""SELECT room,id,stamp,substr(body,1,90) snippet FROM messages
+                WHERE id IN (SELECT max(id) FROM messages GROUP BY room)""")
+            if r["room"] in rooms
+        }
     return {
         rooms[r["room"]]: r["n"]
         for r in db.q(

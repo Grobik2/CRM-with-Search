@@ -31,6 +31,8 @@
   ];
   MAIN.push({href:"/projects",match:/^\/projects\/?$/, label:"Проєкти",short:"Проєкти"});
   paths.splice(5,0,"M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6");
+  MAIN.splice(2,0,{href:"/projects?chat",label:"Чати",short:"Чати"});
+  paths.splice(2,0,"M5 18l-2 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H5z M7 9h10 M7 13h6");
   const MORE = [
     { href: "/bulk", match: /^\/bulk\/?$/, ic: "⚡", label: "Масовий пошук" },
     { href: "/nomenclature", match: /^\/nomenclature\/?$/, ic: "📚", label: "Номенклатура" },
@@ -42,6 +44,7 @@
   const path = location.pathname;
   const board = new URLSearchParams(location.search).get("view") === "board";
   function current(item) {
+    if(item.href.startsWith("/projects"))return /^\/projects\/?$/.test(path)&&new URLSearchParams(location.search).has("chat")===item.href.includes("?");
     if (item.home) return /^\/crm\/?$/.test(path) && !board;
     return item.match.test(path) && (item !== MAIN[1] || board);
   }
@@ -60,7 +63,7 @@
     if (document.querySelector(".cvit-sb-backdrop")) document.querySelector(".cvit-sb-backdrop").remove();
     const tech = me.role === "installer";
     document.body.classList.toggle("crew",tech);
-    const nav = MAIN.filter(x=>!tech || x.home || x.href.includes("board") || x.href==="/projects");
+    const nav = MAIN.filter(x=>!tech || x.home || x.href.includes("board") || x.href.startsWith("/projects"));
     const n = tech ? 0 : pickCount();
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
@@ -89,7 +92,7 @@
 
     const tb = document.createElement("div");
     tb.className = "cvit-tabbar";
-    tb.innerHTML = nav.filter(x => !["/excel","/proposal"].includes(x.href)).map(x => `<a href="${x.href}" class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
+    tb.innerHTML = nav.filter(x => !["/excel","/proposal","/projects"].includes(x.href)).map(x => `<a href="${x.href}" class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
         ${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`).join("") +
       `<button type="button" data-more><span class="ic">☰</span>Ще</button>`;
     document.body.appendChild(tb);
@@ -113,8 +116,30 @@
       else location.href = "/crm/#profile";
     };
     document.body.classList.add("cvit-shell");
+    refreshUnread();
   }
 
+  function showUnread(n) {
+    document.querySelectorAll('.cvit-sb a[href="/projects?chat"],.cvit-tabbar a[href="/projects?chat"]').forEach(a=>{
+      let tag=a.querySelector("[data-unread]");
+      if (!n) { tag?.remove(); return; }
+      if (!tag) {
+        tag=document.createElement("span");
+        tag.className="sb-badge";
+        tag.dataset.unread="";
+        a.append(tag);
+      }
+      tag.textContent=n>99?"99+":n;
+    });
+  }
+  async function refreshUnread() {
+    if (document.hidden || !document.querySelector(".cvit-sb") || location.pathname==="/projects") return;
+    try {
+      const r=await fetch("/api/projects/chat");
+      if(r.ok) showUnread(Object.values(await r.json()).reduce((a,b)=>a+b,0));
+    } catch {}
+  }
+  setInterval(refreshUnread,20000);
   async function load() {
     try {
       const r = await fetch("/crm/api/me", { credentials: "same-origin" });
@@ -133,7 +158,7 @@
     if (n && !document.querySelector("[data-pick-badge]")) load();
   }
 
-  window.cvitShell = { refresh: load, hide, updateBadge };
+  window.cvitShell = { refresh: load, hide, updateBadge, showUnread };
   window.addEventListener("storage", e => { if (e.key === PICK_KEY) updateBadge(); });
   // кошик змінюється на цій же сторінці — перевіряємо зрідка
   setInterval(updateBadge, 1500);

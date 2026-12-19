@@ -209,3 +209,10 @@ class ProjectTests(unittest.TestCase):
         p.edit_group(data, gid, self.u)
         p.membership(gid, False, self.u)
         self.assertEqual(p.groups(self.tech)[0]["admins"], [3])
+
+    def test_preview_access(self):
+        p.send_message("dm", 3, p.Message(body="private"), self.u)
+        p.send_message("project", self.j, p.Message(body="project"), self.u)
+        self.assertFalse(p.inbox(self.other, True))
+        self.assertEqual(p.inbox(self.tech, True)["dm/1"]["snippet"], "private")
+        self.assertIn(f"project/{self.j}", p.inbox(self.tech, True))

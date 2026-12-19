@@ -268,6 +268,262 @@
       #share {
         overflow-wrap: anywhere;
       }
+      .messenger main {
+        padding: 16px;
+        max-width: 1680px;
+      }
+      .messenger main > .row,
+      .messenger #tabs,
+      .messenger [hidden],
+      #backChat {
+        display: none !important;
+      }
+      .messenger #screen > .panel {
+        display: grid;
+        grid-template-columns: clamp(315px, 26vw, 395px) minmax(0, 1fr);
+        height: calc(100dvh - 32px);
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        box-shadow: 0 10px 36px #06163210;
+      }
+      #directory,
+      #conversation {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      #directory {
+        border-right: 1px solid var(--edge);
+        padding: 16px 10px 4px;
+      }
+      #directory .row {
+        padding: 0 6px 14px;
+      }
+      #directory h2 {
+        margin: 0;
+        font-size: 24px;
+      }
+      #newGroup {
+        background: #2464df;
+        color: white;
+        border: 0;
+        font-size: 14px;
+      }
+      #roomQuery {
+        width: 100%;
+        border-radius: 12px;
+        padding: 11px 14px;
+      }
+      #filters {
+        display: flex;
+        gap: 2px;
+        margin: 12px 0;
+      }
+      #filters button,
+      .entry button,
+      #chatHead button {
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      #filters button {
+        padding: 8px 6px;
+        color: var(--secondary);
+        font-size: 13px;
+        flex: auto;
+      }
+      #filters .active {
+        background: var(--selection);
+        color: var(--link);
+      }
+      #roomList {
+        overflow: auto;
+        flex: 1;
+      }
+      .entry,
+      .entry button[data-room],
+      #roomName,
+      #chatHead {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .entry {
+        gap: 0;
+        border-radius: 13px;
+        margin-bottom: 3px;
+      }
+      .entry:hover {
+        background: #618cdf14;
+      }
+      .entry.selected {
+        background: var(--selection);
+        box-shadow: inset 3px 0 #468bff;
+      }
+      .entry button[data-room] {
+        flex: 1;
+        padding: 13px 0 13px 10px;
+        text-align: left;
+      }
+      .entry button[data-fav] {
+        padding: 8px 6px;
+        color: var(--link);
+        font-size: 17px;
+      }
+      .face {
+        display: grid;
+        place-items: center;
+        border-radius: 15px;
+        background: #215dcc;
+        color: white;
+        font-weight: 700;
+        font-size: 15px;
+        width: 42px;
+        height: 42px;
+        flex: none;
+        overflow: hidden;
+      }
+      .face.dm {
+        background: #107e78;
+        border-radius: 50%;
+      }
+      .face.project {
+        background: #7350b4;
+        font-size: 22px;
+      }
+      .face.group {
+        background: #698cf32b;
+        font-size: 20px;
+      }
+      .summary,
+      #roomName,
+      #roomName > div {
+        flex: 1;
+        min-width: 0;
+      }
+      .summary b,
+      .summary small,
+      #roomName b,
+      #roomName small {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .summary b {
+        font-size: 14px;
+      }
+      .summary small,
+      #roomName small {
+        font-size: 13px;
+        font-weight: 400;
+        margin-top: 4px;
+      }
+      .meta {
+        display: grid;
+        justify-items: end;
+        gap: 4px;
+        font-size: 13px;
+      }
+      .meta i {
+        background: #2669e5;
+        font: 600 12px system-ui;
+        color: white;
+        padding: 2px 7px;
+        border-radius: 20px;
+      }
+      #chatHead {
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--edge);
+      }
+      #chatInfo,
+      #pin:not(:empty) {
+        padding: 12px 18px;
+        overflow: auto;
+        max-height: 30dvh;
+      }
+      #conversation #thread {
+        flex: 1;
+        min-height: 0;
+        height: auto;
+        padding: 16px 4%;
+        background: var(--canvas);
+        background-image: radial-gradient(#849bb218 1px, transparent 1px);
+        background-size: 18px 18px;
+      }
+      #thread article:not(.mine) {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+      }
+      #thread article {
+        max-width: min(85%, 580px);
+        line-height: 1.5;
+        box-shadow: 0 2px 6px #0616320d;
+      }
+      .msg-tools button {
+        background: transparent;
+        color: inherit;
+        border-color: currentColor;
+        border-width: 0;
+        opacity: 0.88;
+      }
+      .msg-tools button:hover {
+        background: #8cb3ff42;
+      }
+      #conversation > .actions {
+        padding: 8px 16px 0;
+        margin: 0;
+      }
+      #conversation > .actions > * {
+        font-size: 13px;
+        padding: 6px 10px;
+        margin: 0;
+      }
+      #compose {
+        padding: 0 16px 12px;
+        align-items: center;
+      }
+      #compose textarea {
+        min-height: 44px;
+        height: 48px;
+        max-height: 20vh;
+      }
+      #chatStatus {
+        padding: 0 16px;
+      }
+      @media (max-width: 900px) {
+        .messenger main {
+          padding: 0;
+        }
+        .messenger #screen > .panel {
+          height: calc(100dvh - 68px - env(safe-area-inset-bottom));
+          border-radius: 0;
+          grid-template-columns: 100%;
+        }
+        .directory #conversation,
+        .messenger:not(.directory) #directory {
+          display: none;
+        }
+        #chatHead #backChat {
+          display: block !important;
+        }
+        #chatHead {
+          padding: 10px;
+          gap: 5px;
+        }
+        #compose {
+          padding: 0 8px 8px;
+        }
+        #compose textarea {
+          font-size: 16px;
+        }
+        #filters button {
+          padding: 7px 3px;
+        }
+      }
     </style>
   </head>
   <body>
