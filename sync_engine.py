@@ -83,6 +83,13 @@ NEGATIVE_NAME_HINTS = {
 }
 
 
+def _stock_rank(value):
+    status = (value or "").strip().lower()
+    if status in ("в наявності", "у наявності", "available", "10+", "50+") or status.startswith(("в наявності (", "у наявності (")):
+        return 6
+    return 2 if status == "закінчується" else 0
+
+
 class PartnerSyncEngine:
     def _connect(self):
         conn = sqlite3.connect(DB_PATH)
@@ -448,29 +455,32 @@ class PartnerSyncEngine:
                 return w[:-len(suf)]
         return w
 
+    # Bare model numbers and resolutions (4K, 8K) are search terms.
+    _budget_re = re.compile(
+        r"(?<!\w)(?P<label>до|за|бюджет|ціна|не\s+дорожче)?\s*"
+        r"(?P<amount>\d+(?:[.,]\d+)?)"
+        r"(?:\s*(?P<unit>тисяч[іи]?|тис\.?|k|к))?"
+        r"(?:\s*(?P<currency>грн|гривень|гривні|uah))?(?!\w)", re.I
+    )
+
+    def _budget_match(self, query):
+        for match in self._budget_re.finditer(query):
+            if (match["label"] or match["currency"] or
+                    (match["unit"] or "").lower().startswith("тис")):
+                return match
+        return None
+
     def _parse_budget(self, query):
-        q = query.lower().replace(",", ".")
-        m = re.search(r"(\d+(?:\.\d+)?)\s*(тис\.?|тисяч[іи]?|k|к)\b", q)
-        if m:
-            return float(m.group(1)) * 1000
-        m = re.search(r"(?:до|бюджет|ціна|за)\s*(\d{4,6})\b", q)
-        if m:
-            return float(m.group(1))
-        m = re.search(r"\b(\d{5,6})\b", q)
-        if m:
-            return float(m.group(1))
-        return 0
+        match = self._budget_match(query)
+        if not match:
+            return 0
+        return float(match["amount"].replace(",", ".")) * (1000 if match["unit"] else 1)
 
     def _strip_budget_words(self, query):
-        q = re.sub(
-            r"\d+(?:[.,]\d+)?\s*(тис\.?|тисяч[іи]?|k|к)\s*(грн|гривень|uah)?",
-            " ", query, flags=re.I,
-        )
-        q = re.sub(
-            r"\b(до|за|бюджет|ціна|не\s+дорожче|грн|гривень|гривні|uah|\d{4,6})\b",
-            " ", q, flags=re.I,
-        )
-        return " ".join(q.split())
+        match = self._budget_match(query)
+        if not match:
+            return query.strip()
+        return " ".join((query[:match.start()] + " " + query[match.end():]).split())
 
     def _detect_category_filters(self, query):
         q = query.lower()
@@ -486,26 +496,76 @@ class PartnerSyncEngine:
             return []
 
         budget = self._parse_budget(query)
-        if budget and price_max <= 0:
-            price_max = int(budget * 1.15)
-        if budget and price_min <= 0:
-            price_min = int(budget * 0.4)
-
         clean = self._strip_budget_words(query) or query
         words = [w for w in clean.split() if len(w) >= 2] or [clean]
 
         conn = self._connect()
         cursor = conn.cursor()
 
+        filters, values = [], []
+        if site and site.strip():
+            filters.append("PYLOWER(site_name) = ?")
+            values.append(site.strip().lower())
+        if in_stock_only:
+            conn.create_function("STOCK_RANK", 1, _stock_rank)
+            filters.append("STOCK_RANK(in_stock) > 0")
+        for op, price in ((">=", price_min), ("<=", price_max)):
+            if price > 0:
+                filters.append(f"price {op} ?")
+                values.append(price)
+        suffix = "".join(f" AND {condition}" for condition in filters)
+
+        # Supplier SKUs can differ even when the manufacturer's model is identical.
+        model = re.sub(r"[\s‐‑–—-]+", "", query)
+        if (5 <= len(model) <= 64 and model.isascii() and model.isalnum()
+                and any(c.isalpha() for c in model) and any(c.isdigit() for c in model)):
+            pattern = re.compile(
+                r"(?<![a-z0-9])" + r"[\s‐‑–—-]*".join(model) + r"(?![a-z0-9])",
+                re.I | re.ASCII,
+            )
+            def model_match(value):
+                return bool(pattern.search(str(value or "").replace("\u00a0", " ")))
+
+            conn.create_function("MODEL_MATCH", 1, model_match)
+            rows = cursor.execute(
+                "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                "FROM products WHERE (MODEL_MATCH(sku) OR MODEL_MATCH(name))"
+                + suffix + " ORDER BY (PYLOWER(sku)=?) DESC, price, id LIMIT ?",
+                (*values, query.lower(), limit),
+            ).fetchall()
+            if rows:
+                conn.close()
+                return [r[:7] for r in rows]
+
         cursor.execute(
             "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-            "FROM products WHERE PYLOWER(sku)=PYLOWER(?) LIMIT ?",
-            (query, limit),
+            "FROM products WHERE PYLOWER(sku)=?" + suffix + " LIMIT ?",
+            (query.lower(), *values, limit),
         )
         rows = cursor.fetchall()
         if rows:
             conn.close()
             return [r[:7] for r in rows]
+
+        if budget and price_max <= 0:
+            suffix += " AND price <= ?"
+            values.append(budget if re.search(r"\b(?:до|не\s+дорожче)\s*\d", query, re.I) else budget * 1.15)
+
+        # Match model codes across supplier-specific spaces and dashes.
+        code = re.sub(r"[\s‐‑–—-]+", "", clean).lower()
+        if len(code) >= 4 and any(c.isdigit() for c in code) and code.isalnum():
+            def compact(value):
+                return re.sub(r"[\s‐‑–—-]+", "", (value or "").lower())
+
+            conn.create_function("MODEL_KEY", 1, compact)
+            rows = cursor.execute(
+                "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                "FROM products WHERE MODEL_KEY(sku)=?" + suffix + " LIMIT ?",
+                (code, *values, limit),
+            ).fetchall()
+            if rows:
+                conn.close()
+                return [r[:7] for r in rows]
 
         stems = [s for s in (self._stem(w) for w in words) if len(s) >= 2]
         if not stems:
@@ -526,12 +586,8 @@ class PartnerSyncEngine:
             where += f" AND ({cat_where})"
             params.extend([f"%{c}%" for c in cat_frags])
 
-        if price_min > 0:
-            where += " AND price >= ?"
-            params.append(price_min)
-        if price_max > 0:
-            where += " AND price <= ?"
-            params.append(price_max)
+        where += suffix
+        params.extend(values)
 
         cursor.execute(
             f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
@@ -547,12 +603,8 @@ class PartnerSyncEngine:
             # Назва має починатися з першого stem (Відеокарта..., Ноутбук...)
             where2 += " AND PYLOWER(name) LIKE PYLOWER(?)"
             params2.append(stems[0] + "%")
-            if price_min > 0:
-                where2 += " AND price >= ?"
-                params2.append(price_min)
-            if price_max > 0:
-                where2 += " AND price <= ?"
-                params2.append(price_max)
+            where2 += suffix
+            params2.extend(values)
             cursor.execute(
                 f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
                 f"FROM products WHERE {where2} LIMIT ?",
@@ -570,20 +622,11 @@ class PartnerSyncEngine:
                 neg_words.extend(words_neg)
 
         scored = []
-        site_filter = (site or "").strip().lower()
         for r in raw:
             sku, name, site_name, price, stock, url, chars, category = r
             name_low = (name or "").lower()
             cat_low = (category or "").lower()
             stock_s = stock or ""
-
-            if site_filter and site_filter not in (site_name or "").lower():
-                continue
-            if in_stock_only:
-                sl = stock_s.lower()
-                if not ("наявност" in sl or "закінч" in sl or "10+" in sl or "50+" in sl):
-                    if not (sl.startswith("в наявності") or "available" in sl):
-                        continue
 
             # Жорстко відсікаємо аксесуари по назві
             if neg_words and any(n in name_low for n in neg_words):
@@ -597,10 +640,7 @@ class PartnerSyncEngine:
                     score -= 20
             if stems and name_low.startswith(stems[0][:4]):
                 score += 15
-            if "наявност" in stock_s.lower():
-                score += 6
-            elif "закінч" in stock_s.lower():
-                score += 2
+            score += _stock_rank(stock_s)
             if not price or price <= 0:
                 score -= 50
             if any(k in q_low for k in ("відеокарт", "видеокарт")) and price and price < 1500:
@@ -630,8 +670,9 @@ class PartnerSyncEngine:
         if sku:
             row = conn.execute(
                 "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category "
-                "FROM products WHERE PYLOWER(sku)=PYLOWER(?) LIMIT 1",
-                (sku,),
+                "FROM products WHERE PYLOWER(sku)=PYLOWER(?) "
+                "AND (? = '' OR PYLOWER(site_name)=PYLOWER(?)) LIMIT 1",
+                (sku, site or "", site or ""),
             ).fetchone()
         if not row and name:
             params = [name]
