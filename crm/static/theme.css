@@ -217,3 +217,25 @@ html[data-theme=light] #view-board .col[data-status="in_progress"] h3{background
 html[data-theme=light] #view-board .col[data-status="done"] h3{background:#d9f5eb}
 html[data-theme=light] #view-board .col .task{background:white;border-radius:14px;box-shadow:var(--shadow-card)}
 @media(max-width:360px){.sheets{right:-18px;transform:translateY(-50%) scale(.42)}}
+
+.cvit-sb .cv-tool{font-family:inherit;text-align:left;cursor:pointer;background:none;border:0;width:100%;flex:none}
+.cvit-sb button[data-cvwork=search]{background:var(--well);color:var(--ink);margin-bottom:6px}
+.cv-tool kbd{margin-left:auto;font:12px system-ui;border:1px solid var(--edge);padding:3px 6px;border-radius:6px}
+dialog.cv-work{width:min(620px,94vw);max-height:87dvh;padding:20px;box-sizing:border-box;border-radius:20px;border:1px solid var(--edge);background:var(--surface);color:var(--ink);box-shadow:0 16px 80px #10183940;overflow-wrap:anywhere;text-align:left;font:15px/1.5 system-ui}
+.cv-work::backdrop{background:#10193266;backdrop-filter:blur(4px)}
+.cv-work .cv-head,.cv-work .cv-item{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.cv-work .cv-head{margin-bottom:12px;font-size:17px}
+.cv-work :is(button,input,select,.cv-item){font:inherit;border-radius:11px;border:1px solid var(--edge);padding:9px;background:var(--surface);color:var(--ink);margin:0;box-sizing:border-box}
+.cv-work button,.cv-work summary{cursor:pointer}
+.cv-work .cv-item,.cv-work input,.cv-work select{width:100%;text-decoration:none;text-align:left;margin:4px 0}
+.cv-work .cv-item{flex-wrap:wrap}
+.cv-work :is(.cv-item,button):hover{background:var(--selection)}
+.cv-work small{color:var(--secondary)}
+.cv-work h3{margin:16px 0 6px;font-size:15px;color:var(--link)}
+.cv-work form{margin-top:12px}
+.cv-work .cv-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
+.cv-work .cv-days button{padding:9px 0;position:relative;font-size:14px}
+.cv-work .cv-days .other{opacity:.6}
+.cv-work .cv-days i{position:absolute;right:1px;top:0;font:10px system-ui;background:#594cb2;color:white;padding:1px 3px;border-radius:8px}
+.cv-work button[aria-pressed=true],.cv-work .primary{background:#5650b5;color:white}
+.cv-work [role=alert]{color:var(--danger)}

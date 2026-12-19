@@ -216,3 +216,29 @@ class ProjectTests(unittest.TestCase):
         self.assertFalse(p.inbox(self.other, True))
         self.assertEqual(p.inbox(self.tech, True)["dm/1"]["snippet"], "private")
         self.assertIn(f"project/{self.j}", p.inbox(self.tech, True))
+
+    def test_workspace_access(self):
+        self.data.meta = {"customer_ref": "C1", "customer": "Камелія"}
+        self.data.rev = 1
+        self.data.expires = p.date.today()
+        p.update(self.j, self.data, self.u)
+        self.assertEqual(len(p.workspace("КАМЕЛІЯ", self.u)["jobs"]), 1)
+        self.assertFalse(p.workspace("Камелія", self.tech)["jobs"])
+        self.assertFalse(p.workspace("Test", self.other)["jobs"])
+        self.assertEqual(len(p.workspace("", self.u)["jobs"]), 1)
+        with patch.object(p.onec, "get_partner", return_value={"ref_key": "C1"}):
+            data = p.Sale(
+                ref="C1",
+                day=p.date.today(),
+                document="12",
+                description="Камера",
+                cents=101,
+            )
+            p.sale(data, self.u)
+            self.assertEqual(p.client("C1", self.u)["sales"][0]["cents"], 101)
+            self.assertFalse(p.client("C1", self.other)["sales"])
+            self.assertFalse(p.client("C1", self.other)["jobs"])
+            with self.assertRaises(HTTPException):
+                p.client("C1", self.tech)
+            with self.assertRaises(HTTPException):
+                p.sale(data, self.u)

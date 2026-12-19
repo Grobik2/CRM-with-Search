@@ -569,6 +569,15 @@ document.addEventListener("click", async (e) => {
 });
 async function start() {
   const query = new URLSearchParams(location.search);
+  if (query.has("job")) {
+    await show("list");
+    return detail(Number(query.get("job")));
+  }
+  if (query.has("catalog")) {
+    await show("stock");
+    $("#stockQ").value = query.get("catalog");
+    return action("lookup");
+  }
   if (query.has("chat"))
     return openChat(query.get("chat") || "team/0", !query.get("chat"));
   if (query.get("site") && query.get("sku")) {
@@ -671,7 +680,7 @@ async function openChat(room = "team/0", initial = false) {
               .toUpperCase(),
     )}</span>`;
   const chosen = select.selectedOptions[0];
-  if(!initial) history.replaceState(null,"","/projects?chat="+room);
+  if (!initial) history.replaceState(null, "", "/projects?chat=" + room);
   $("#roomName").innerHTML =
     avatar(chosen) +
     `<div><b>${esc(label(chosen))}</b><small>${esc(chosen.parentNode.label)}</small></div>`;
@@ -679,7 +688,7 @@ async function openChat(room = "team/0", initial = false) {
     ($("#chatInfo").hidden = !$("#chatInfo").hidden);
   $("#backChat").onclick = () => {
     document.body.classList.add("directory");
-    history.replaceState(null,"","/projects?chat");
+    history.replaceState(null, "", "/projects?chat");
   };
   const filters = [
     ["all", "Усі"],
@@ -925,8 +934,13 @@ async function openChat(room = "team/0", initial = false) {
       b.textContent = b.dataset.op + (n ? " " + n : "");
     }
   }
+  let pendingRefresh = false;
   async function poll(back = false) {
-    if (busy || !log.isConnected || document.hidden) return;
+    if (!log.isConnected || document.hidden) return;
+    if (busy) {
+      pendingRefresh = true;
+      return;
+    }
     busy = true;
     try {
       const rows = await api(
@@ -966,13 +980,18 @@ async function openChat(room = "team/0", initial = false) {
     } catch (e) {
       status.textContent = e.message;
       if (e.denied) {
+        socket?.close();
         pin.textContent = "";
-        log.replaceChildren();
+        log.remove();
         form.remove();
         clearInterval(timer);
       }
     } finally {
       busy = false;
+      if (pendingRefresh) {
+        pendingRefresh = false;
+        queueMicrotask(() => poll());
+      }
     }
   }
   older.onclick = () => poll(true);
@@ -993,10 +1012,38 @@ async function openChat(room = "team/0", initial = false) {
       if (field.isConnected) field.focus();
     }
   };
-  const timer = setInterval(
-    () => (log.isConnected ? poll() : clearInterval(timer)),
-    3000,
-  );
+  let socket,
+    lastCheck = 0;
+  function connect() {
+    socket = new WebSocket(
+      (location.protocol === "https:" ? "wss:" : "ws:") +
+        "//" +
+        location.host +
+        "/api/projects" +
+        path +
+        "/live",
+    );
+    socket.onmessage = () => poll();
+    socket.onopen = () => poll();
+    socket.onclose = () => {
+      if (log.isConnected)
+        setTimeout(() => {
+          if (log.isConnected) connect();
+        }, 12000);
+    };
+  }
+  const timer = setInterval(() => {
+    if (!log.isConnected) {
+      socket?.close();
+      clearInterval(timer);
+      return;
+    }
+    if (socket?.readyState !== 1 || Date.now() - lastCheck > 15000) {
+      lastCheck = Date.now();
+      poll();
+    }
+  }, 3000);
+  connect();
   await refreshCounts();
   await poll();
 }

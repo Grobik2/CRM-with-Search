@@ -1,6 +1,7 @@
 """Shared CVIT estimates, attachments, rules, price observations and maintenance."""
 
 import asyncio
+import threading
 import json
 import math
 import os
@@ -10,9 +11,17 @@ import time
 from contextlib import closing
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
+from fastapi import (
+    WebSocket,
+    WebSocketDisconnect,
+    APIRouter,
+    Depends,
+    HTTPException,
+    UploadFile,
+    Request,
+)
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -28,6 +37,7 @@ user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS client_sales(id INTEGER PRIMARY KEY, ref TEXT, day TEXT, document TEXT, description TEXT, cents INTEGER, author INTEGER, UNIQUE(ref,document,day));
 CREATE TABLE IF NOT EXISTS circles(id INTEGER PRIMARY KEY,name TEXT,icon TEXT,public INTEGER,members TEXT,admins TEXT,pin INTEGER,rev INTEGER);
 CREATE TABLE IF NOT EXISTS media(mid INTEGER PRIMARY KEY,mime TEXT,data BLOB);
 CREATE TABLE IF NOT EXISTS reactions(mid INTEGER,uid INTEGER,emoji TEXT,PRIMARY KEY(mid,uid));
@@ -809,8 +819,10 @@ def inbox(u=user, preview: bool = False):
     if preview:
         return {
             rooms[r["room"]]: r
-            for r in db.q("""SELECT room,id,stamp,substr(body,1,90) snippet FROM messages
-                WHERE id IN (SELECT max(id) FROM messages GROUP BY room)""")
+            for r in db.q(
+                """SELECT room,id,stamp,substr(body,1,90) snippet FROM messages
+                WHERE id IN (SELECT max(id) FROM messages GROUP BY room)"""
+            )
             if r["room"] in rooms
         }
     return {
@@ -854,7 +866,8 @@ def send_message(kind: str, target: int, data: Message, u=user):
             "INSERT INTO messages(room,author,body,stamp) VALUES(?,?,?,?)",
             (room, u["id"], data.body.strip(), db.now()),
         ).lastrowid
-        return {"id": mid}
+    notify_room(room)
+    return {"id": mid}
 
 
 @router.post("/chat/{kind}/{target}/seen")
@@ -991,6 +1004,7 @@ def interact(kind: str, target: int, mid: int, op: str, u=user):
                 )
         else:
             raise HTTPException(403)
+    notify_room(room)
     return {"ok": True}
 
 
@@ -1055,7 +1069,8 @@ def add_media(kind: str, target: int, file: UploadFile, u=user):
             ),
         ).lastrowid
         c.execute("INSERT INTO media VALUES(?,?,?)", (mid, mime, data))
-        return {"id": mid}
+    notify_room(room)
+    return {"id": mid}
 
 
 @router.get("/chat/{kind}/{target}/media/{mid}")
@@ -1074,3 +1089,176 @@ def get_media(kind: str, target: int, mid: int, u=user):
                 "Content-Security-Policy": "default-src 'none'; sandbox",
             },
         )
+
+
+# In-process wakeups. Message bodies always go through the regular authorized API.
+
+_watchers = {}
+_watch_lock = threading.Lock()
+
+
+def notify_room(room):
+    with _watch_lock:
+        for loop, event in _watchers.get(room, ()):
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(event.set)
+
+
+def live_access(ws, kind, target):
+    u = auth.current_user(ws)
+    with db.connect() as c:
+        return channel(c, u, kind, target)
+
+
+@router.websocket("/chat/{kind}/{target}/live")
+async def live(ws: WebSocket, kind: str, target: int):
+    origin = urlsplit(ws.headers.get("origin", ""))
+    if origin.scheme not in ("http", "https") or origin.netloc != ws.headers.get(
+        "host"
+    ):
+        await ws.close(code=1008)
+        return
+    try:
+        room = await asyncio.to_thread(live_access, ws, kind, target)
+    except HTTPException:
+        await ws.close(code=1008)
+        return
+    event = asyncio.Event()
+    key = (asyncio.get_running_loop(), event)
+    await ws.accept()
+    with _watch_lock:
+        _watchers.setdefault(room, set()).add(key)
+    disconnected = asyncio.create_task(ws.receive())
+    changed = None
+    try:
+        while True:
+            changed = asyncio.create_task(event.wait())
+            done, _ = await asyncio.wait(
+                [changed, disconnected], timeout=20, return_when=asyncio.FIRST_COMPLETED
+            )
+            if disconnected in done:
+                if disconnected.result()["type"] != "websocket.disconnect":
+                    await ws.close(code=1008)
+                break
+            if changed not in done:
+                changed.cancel()
+            event.clear()
+            if await asyncio.to_thread(live_access, ws, kind, target) != room:
+                break
+            await ws.send_text("refresh")
+    except HTTPException:
+        await ws.close(code=1008)
+    except (WebSocketDisconnect, RuntimeError, OSError):
+        pass
+    finally:
+        disconnected.cancel()
+        if changed:
+            changed.cancel()
+        with _watch_lock:
+            _watchers[room].discard(key)
+            if not _watchers[room]:
+                del _watchers[room]
+
+
+@router.get("/workspace")
+def workspace(q: str = "", u=user):
+    term = q.strip().casefold()
+    uid = u["id"]
+    tech = u["role"] == "installer"
+    tasks = db.q(
+        """SELECT t.id,t.title,t.due_date,t.status,u.name assignee FROM tasks t
+      LEFT JOIN users u ON u.id=t.assignee_id
+      WHERE (? OR t.assignee_id=? OR t.author_id=?) ORDER BY t.id DESC""",
+        (u["role"] == "admin", uid, uid),
+    )
+    tasks = (
+        [
+            t
+            for t in tasks
+            if (term in t["title"].casefold() or term.lstrip("#") == str(t["id"]))
+        ]
+        if term
+        else [t for t in tasks if t["due_date"]]
+    )
+    jobs = []
+    for row in db.q(
+        "SELECT id,owner,payload FROM jobs WHERE archived=0 ORDER BY modified DESC"
+    ):
+        p = json.loads(row["payload"])
+        if not allowed(u, row, p):
+            continue
+        customer = "" if tech else str(p["meta"].get("customer") or "")
+        if (
+            term
+            and term not in (p["name"] + " " + customer).casefold()
+            and term.lstrip("#") != str(row["id"])
+        ):
+            continue
+        if not term and (tech or not p["expires"] or p["stage"] >= 3):
+            continue
+        jobs.append(
+            dict(id=row["id"], name=p["name"], expires=p["expires"], customer=customer)
+        )
+    return dict(tasks=tasks[:20] if term else tasks, jobs=jobs[:20] if term else jobs)
+
+
+@router.get("/client")
+def client(ref: str, u=user):
+    manager(u)
+    partner = onec.get_partner(ref)
+    if not partner:
+        raise HTTPException(404, "Клієнта не знайдено")
+    jobs = []
+    for r in db.q(
+        "SELECT id,owner,payload,modified FROM jobs WHERE archived=0 ORDER BY modified DESC"
+    ):
+        p = json.loads(r["payload"])
+        if allowed(u, r, p) and p["meta"].get("customer_ref") == ref:
+            jobs.append(
+                dict(
+                    id=r["id"],
+                    name=p["name"],
+                    stage=STAGES[p["stage"]],
+                    total=financial(p)["total"],
+                    day=r["modified"][:10],
+                )
+            )
+    sales = db.q(
+        "SELECT * FROM client_sales WHERE ref=? AND (? OR author=?) ORDER BY day DESC,id DESC",
+        (ref, u["role"] == "admin", u["id"]),
+    )
+    return dict(partner=partner, jobs=jobs, sales=sales)
+
+
+class Sale(BaseModel):
+    ref: str
+    day: date
+    document: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=500)
+    cents: int = Field(gt=0, le=10**12)
+
+
+@router.post("/client")
+def sale(data: Sale, u=user):
+    manager(u)
+    if (
+        not data.document.strip()
+        or not data.description.strip()
+        or not onec.get_partner(data.ref)
+    ):
+        raise HTTPException(422, "Перевірте дані документа")
+    try:
+        db.ex(
+            "INSERT INTO client_sales(ref,day,document,description,cents,author) VALUES(?,?,?,?,?,?)",
+            (
+                data.ref,
+                data.day.isoformat(),
+                data.document.strip(),
+                data.description.strip(),
+                data.cents,
+                u["id"],
+            ),
+        )
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "Такий документ за цю дату вже є")
+    return {"ok": True}

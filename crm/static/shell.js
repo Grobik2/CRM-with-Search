@@ -57,6 +57,95 @@
     return ((p[0] || "?")[0] + (p[1] ? p[1][0] : "")).toUpperCase();
   }
 
+  function workspace(mode,me){
+    document.querySelector(".cv-work")?.remove();
+    const dialog=document.createElement("dialog");
+    dialog.className="cv-work";
+    dialog.innerHTML=`<div class="cv-head"><strong></strong><button aria-label="Закрити">×</button></div><div class="cv-content"></div><p role="alert"></p>`;
+    document.body.append(dialog);
+    const find=s=>dialog.querySelector(s),body=find(".cv-content");
+    const error=e=>find("[role=alert]").textContent=e.message;
+    const title=t=>{find("strong").textContent=t;find("[role=alert]").textContent=""};
+    find("button").onclick=()=>dialog.close();
+    dialog.onclose=()=>dialog.remove();
+    dialog.showModal();
+    const request=async(url,data)=>{
+      const r=await fetch(url,data?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)}:{});
+      const result=await r.json();
+      if(!r.ok)throw Error(typeof result.detail==="string"?result.detail:"Перевірте поля форми");
+      return result
+    };
+    const money=n=>Number(n).toLocaleString("uk-UA",{maximumFractionDigits:2})+" ₴";
+    const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+    const item=(url,text,meta)=>`<a class="cv-item" href="${esc(url)}"><b>${esc(text)}</b><small>${esc(meta)}</small></a>`;
+    const task=t=>item("/crm/#task-"+t.id,t.title,[t.assignee,t.due_date,t.status==="done"?"Виконано":""].filter(Boolean).join(" · "));
+    const job=j=>item("/projects?job="+j.id,j.name,j.stage?j.stage+" · "+money(j.total):j.customer||"Проєкт");
+    dialog.addEventListener("click",e=>{if(e.target.closest("a"))dialog.close()});
+    async function client(ref,back){
+      const d=await request("/api/projects/client?ref="+encodeURIComponent(ref)),p=d.partner;
+      title(p.name);
+      body.innerHTML=`<button id="cvBack">← До пошуку</button>
+      <p>${esc([p.code&&"Код "+p.code,p.edrpou&&"ЄДРПОУ "+p.edrpou,p.ipn&&"ІПН "+p.ipn].filter(Boolean).join(" · "))}</p>
+      <details><summary>Відомості з 1С</summary>${Object.entries(p.details||{}).map(([k,v])=>`<p>${esc(k)} · ${esc(v)}</p>`).join("")||"Немає додаткових даних"}</details>
+      <h3>Проєкти та КП</h3>${d.jobs.map(job).join("")||"Немає доступних проєктів із цією прив’язкою 1С"}
+      <h3>Покупки · ${money(d.sales.reduce((a,s)=>a+s.cents,0)/100)}</h3>
+      <small>Вручну внесені документи · ${me.role==="admin"?"усі менеджери":"ваші записи"}</small>
+      ${d.sales.map(s=>`<p>${esc(s.day)} · №${esc(s.document)} · ${esc(s.description)} · <b>${money(s.cents/100)}</b></p>`).join("")}
+      <details><summary>＋ Додати покупку</summary><form><input required name="day" type="date" value="${dateKey(new Date())}"><input required name="document" maxlength="120" placeholder="Номер документа"><input required name="description" maxlength="500" placeholder="Що придбали"><input required name="amount" type="number" min=".01" step=".01" placeholder="Сума, грн"><button class="primary">Зберегти</button></form></details>`;
+      find("#cvBack").onclick=back;
+      find("form").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));try{await request("/api/projects/client",{...f,ref,cents:Math.round(Number(f.amount)*100)});await client(ref,back)}catch(err){error(err)}}
+    }
+    function search(value=""){
+      const only=mode==="clients";
+      title(only?"Клієнти з 1С":"Пошук у CRM");
+      body.innerHTML=`<input type="search" placeholder="${only?"Назва, код або ЄДРПОУ":"Товар, задача, проєкт або клієнт"}"><div id="cvResults"></div>`;
+      const input=find("input"),out=find("#cvResults");input.value=value;input.focus();
+      let timer,seq=0;
+      input.oninput=()=>{
+        clearTimeout(timer);const n=++seq,q=input.value.trim(),key=encodeURIComponent(q);
+        if(!q){out.textContent="Введіть запит для пошуку";return}
+        out.textContent="Шукаю…";
+        timer=setTimeout(async()=>{
+          const [a,b,c]=await Promise.allSettled([only?null:request("/api/projects/workspace?q="+key),me.role==="installer"?null:request("/api/1c/partners?q="+key),only||q.length<2?null:request("/api/projects/stock?q="+key)]);
+          if(seq!==n)return;
+          const people=b.value?.results||[];
+          const section=(name,rows)=>rows.length?"<h3>"+name+"</h3>"+rows.join(""):"";
+          out.innerHTML=section("Задачі",(a.value?.tasks||[]).map(task))+section("Проєкти",(a.value?.jobs||[]).map(job))+section("Клієнти",people.map((p,i)=>`<button class="cv-item" data-person="${i}">${esc(p.name)}<small>${esc(p.edrpou||p.code)}</small></button>`))+section("Товари",(c.value||[]).map(x=>item("/projects?catalog="+encodeURIComponent(x.sku||q),x.name,[x.site,x.sku,x.price?money(x.price):""].filter(Boolean).join(" · "))))||"Збігів немає";
+          if([a,b,c].some(x=>x.status==="rejected"))out.append(" Деякі джерела недоступні.");
+          out.onclick=e=>{const el=e.target.closest("[data-person]");if(el)client(people[el.dataset.person].ref_key,()=>search(q)).catch(error)}
+        },250)
+      };input.oninput();
+      input.onkeydown=e=>{if(e.key==="Enter")out.querySelector(".cv-item")?.click()}
+    }
+    async function calendar(selected=new Date()){
+      title("Календар");
+      const data=await request("/api/projects/workspace");
+      const events=[...data.tasks.map(t=>({day:t.due_date,html:task(t)})),...data.jobs.map(j=>({day:j.expires,html:job({...j,name:"Строк КП · "+j.name})}))];
+      function draw(d){
+        const y=d.getFullYear(),m=d.getMonth(),first=new Date(y,m,1),start=(first.getDay()+6)%7,key=dateKey(d);
+        const cells=Array.from({length:42},(_,i)=>{
+          const day=new Date(y,m,i-start+1),k=dateKey(day),count=events.filter(x=>x.day===k).length;
+          return `<button data-day="${k}" aria-pressed="${k===key}" class="${day.getMonth()===m?"":"other"}">${day.getDate()}${count?"<i>"+count+"</i>":""}</button>`
+        });
+        body.innerHTML=`<div class="cv-head"><button data-month="-1">‹</button><b>${d.toLocaleDateString("uk-UA",{month:"long",year:"numeric"})}</b><button data-month="1">›</button><button data-today>Сьогодні</button></div>
+        <div class="cv-days">${"Пн Вт Ср Чт Пт Сб Нд".split(" ").map(x=>"<small>"+x+"</small>").join("")+cells.join("")}</div>
+        <h3>${d.toLocaleDateString("uk-UA",{weekday:"long",day:"numeric",month:"long"})}</h3>
+        ${events.filter(x=>x.day===key).map(x=>x.html).join("")||"Подій немає"}
+        <form><select name="type"><option>Зустріч</option><option>Монтаж</option><option>Задача</option></select><input type="time" name="time"><input required maxlength="250" name="title" placeholder="Що запланувати для себе?"><button class="primary">Додати в календар</button></form>`;
+        body.onclick=e=>{const t=e.target.dataset;if(t.day)draw(new Date(t.day+"T12:00"));if(t.month)draw(new Date(y,m+Number(t.month),1));if(t.today!==undefined)draw(new Date())};
+        find("form").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));if(!f.title.trim())return;const btn=e.target.querySelector("button");btn.disabled=true;try{await request("/crm/api/tasks",{title:[f.time,f.type,"·",f.title.trim()].filter(Boolean).join(" "),due_date:key,assignee_id:me.id});await calendar(d)}catch(err){btn.disabled=false;error(err)}}
+      }
+      draw(selected)
+    }
+    if(mode==="calendar")calendar().catch(error);else search()
+  }
+
+  document.addEventListener('keydown',e=>{
+    if((e.ctrlKey||e.metaKey)&&e.code==="KeyK"&&!e.altKey&&!e.shiftKey){
+      const button=document.querySelector('[data-cvwork="search"]');
+      if(button&&!document.querySelector("dialog[open],#modalRoot .overlay")){e.preventDefault();button.click()}
+    }
+  });
   function render(me) {
     if (document.querySelector(".cvit-sb")) document.querySelector(".cvit-sb").remove();
     if (document.querySelector(".cvit-tabbar")) document.querySelector(".cvit-tabbar").remove();
@@ -75,7 +164,10 @@
     sb.innerHTML = `
       <a class="sb-brand" href="/crm/"><div class="sb-logo">C</div><div><div class="sb-name">CVIT <span>CRM</span></div><div class="sb-sub">Робочий простір</div></div></a>
       <nav class="sb-nav">
+        <button class="sb-item cv-tool" data-cvwork="search">Пошук у CRM <kbd>Ctrl K</kbd></button>
         ${nav.map(x => item(x)).join("")}
+        <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span>Календар</button>
+        ${tech?"":'<button class="sb-item cv-tool" data-cvwork="clients"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5"/></svg></span>Клієнти</button>'}
         ${tech ? "" : '<div class="sb-sec">Інструменти</div>'}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
       </nav>
@@ -84,6 +176,7 @@
         <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
       </div>`;
+    sb.querySelectorAll("[data-cvwork]").forEach(b=>b.onclick=()=>{sb.classList.remove("open");workspace(b.dataset.cvwork,me)});
     document.body.prepend(sb);
     const bd = document.createElement("div");
     bd.className = "cvit-sb-backdrop";
