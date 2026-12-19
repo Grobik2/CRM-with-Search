@@ -15,6 +15,7 @@ if sys.platform == "win32":
 
 import openpyxl
 import catalog_search
+import model_index
 import xml.etree.ElementTree as ET
 import httpx
 from dotenv import load_dotenv
@@ -131,6 +132,9 @@ class PartnerSyncEngine:
         conn.commit()
         # повнотекстовий індекс для швидкого пошуку (будується один раз, далі — після кожної синхронізації)
         self.fts = catalog_search.ensure_index(conn)
+        self.model_indexed = self.fts and not hasattr(self, "_stage")
+        if self.model_indexed:
+            model_index.prepare(conn)
         if self.fts and catalog_search.index_is_stale(conn):
             n = catalog_search.rebuild_index(conn)
             if n:
@@ -197,6 +201,8 @@ class PartnerSyncEngine:
                                              source.execute(f"SELECT {fields} FROM products"))
                 if self.fts and replaced:
                     catalog_search.rebuild_index(live, atomic=True)
+                    if self.model_indexed:
+                        model_index.rebuild(live)
         if not replaced:
             raise RuntimeError("Не оновлено жодного прайсу. Збережено попередні ціни.")
         self.refreshed_sites = replaced
@@ -630,20 +636,8 @@ class PartnerSyncEngine:
         model = re.sub(r"[\s‐‑–—-]+", "", query)
         if (5 <= len(model) <= 64 and model.isascii() and model.isalnum()
                 and any(c.isalpha() for c in model) and any(c.isdigit() for c in model)):
-            pattern = re.compile(
-                r"(?<![a-z0-9])" + r"[\s‐‑–—-]*".join(model) + r"(?![a-z0-9])",
-                re.I | re.ASCII,
-            )
-            def model_match(value):
-                return bool(pattern.search(str(value or "").replace("\u00a0", " ")))
-
-            conn.create_function("MODEL_MATCH", 1, model_match)
-            rows = cursor.execute(
-                "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-                "FROM products WHERE (MODEL_MATCH(sku) OR MODEL_MATCH(name))"
-                + suffix + " ORDER BY (PYLOWER(sku)=?) DESC, price, id LIMIT ?",
-                (*values, query.lower(), limit),
-            ).fetchall()
+            rows = model_index.find(conn, model, suffix, values, query, limit,
+                                    getattr(self, "model_indexed", False))
             if rows:
                 conn.close()
                 return [r[:7] for r in rows]

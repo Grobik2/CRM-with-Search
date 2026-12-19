@@ -1,6 +1,7 @@
 """Shared CVIT estimates, attachments, rules, price observations and maintenance."""
 
 import asyncio
+import project_views
 import httpx
 import re
 from decimal import Decimal
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS dispatch(user_id INTEGER PRIMARY KEY, enabled INTEGER
 def init():
     with db.connect() as c:
         c.executescript(SCHEMA)
+        project_views.migrate(c, financial)
 
 
 def audit(c, u, action, job=None):
@@ -225,7 +227,7 @@ def write(c, u, data, jid=None):
             for key in ("name", "unit", "sku", "code", "site", "section"):
                 if key in item:
                     item[key] = str(item[key] or "")
-        financial(p)
+        totals = financial(p)
         raw = json.dumps(p, ensure_ascii=False, allow_nan=False)
     except (ValueError, TypeError, AttributeError, OverflowError):
         raise HTTPException(422, "Перевірте ціни та обсяги")
@@ -247,6 +249,7 @@ def write(c, u, data, jid=None):
             "UPDATE jobs SET rev=?,payload=?,modified=? WHERE id=?",
             (rev, raw, now, jid),
         )
+    project_views.save(c, jid, rev, p, totals["total"])
     c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)", (jid, rev, u["id"], now, raw))
     audit(c, u, "Версія " + str(rev), jid)
     for uid in set([p["lead"], *p["team"]]) - {u["id"]}:
@@ -323,17 +326,14 @@ def active_rules():
 def overview(u=user):
     rows = []
     tech = u["role"] == "installer"
-    for row in db.q("SELECT * FROM jobs ORDER BY modified DESC,id DESC"):
-        p = json.loads(row["payload"])
-        if not allowed(u, row, p) or (
-            row["archived"] and u["role"] != "admin" and row["owner"] != u["id"]
-        ):
-            continue
-        obj = {k: row[k] for k in ("id", "rev", "modified", "archived", "owner")}
-        obj.update({k: p[k] for k in ("name", "stage", "lead", "expires")})
-        if not tech:
-            obj["total"] = financial(p)["total"]
-        rows.append(obj)
+    with db.connect() as c:
+        for obj in project_views.visible(c, u, True).values():
+            if obj["archived"] and u["role"] != "admin" and obj["owner"] != u["id"]:
+                continue
+            obj.pop("team")
+            if tech:
+                obj.pop("total")
+            rows.append(obj)
     return dict(
         jobs=rows,
         stages=STAGES,
@@ -813,40 +813,8 @@ def channel(c, u, kind, target):
 
 @router.get("/chat")
 def inbox(u=user, preview: bool = False):
-    uid = u["id"]
-    rooms = {"team": "team/0"}
-    for r in db.q("SELECT id,members FROM circles"):
-        if uid in json.loads(r["members"]):
-            rooms[f'g:{r["id"]}'] = f'group/{r["id"]}'
-    for r in db.q("SELECT id FROM users WHERE active=1 AND id<>?", (uid,)):
-        a, b = sorted([uid, r["id"]])
-        rooms[f"d:{a}:{b}"] = f'dm/{r["id"]}'
-    for r in db.q(
-        """SELECT id FROM jobs WHERE archived=0 AND
-        (? OR owner=? OR json_extract(payload,'$.lead')=? OR EXISTS
-        (SELECT 1 FROM json_each(jobs.payload,'$.team') WHERE value=?))""",
-        (u["role"] == "admin", uid, uid, uid),
-    ):
-        rooms[f'p:{r["id"]}'] = f'project/{r["id"]}'
-    if preview:
-        return {
-            rooms[r["room"]]: r
-            for r in db.q(
-                """SELECT room,id,stamp,substr(body,1,90) snippet FROM messages
-                WHERE id IN (SELECT max(id) FROM messages GROUP BY room)"""
-            )
-            if r["room"] in rooms
-        }
-    return {
-        rooms[r["room"]]: r["n"]
-        for r in db.q(
-            """SELECT m.room,count(*) n FROM messages m
-        LEFT JOIN chat_seen s ON s.room=m.room AND s.uid=?
-        WHERE m.author<>? AND m.id>coalesce(s.upto,0) GROUP BY m.room""",
-            (uid, uid),
-        )
-        if r["room"] in rooms
-    }
+    with db.connect() as c:
+        return project_views.inbox(c,u,preview)
 
 
 @router.get("/chat/{kind}/{target}")
@@ -1326,31 +1294,17 @@ def procurement(job: int = 0, u=user):
     result = []
     available = []
     with db.connect() as c:
+        c.execute("BEGIN")
         if job:
             row, p = read(c, job, u)
             taken = reservations(c, job)
             available = [x for k, x in goods(p).items() if k not in taken]
         cache = {}
-        for r in c.execute(
-            "SELECT * FROM supplier_orders WHERE job=? OR ?=0 ORDER BY id DESC",
-            (job, job),
-        ):
-            jid = r["job"]
-            if jid not in cache:
-                try:
-                    j, p = read(c, jid, u, True)
-                except HTTPException:
-                    continue
-                cache[jid] = (j, p["name"], goods(p))
-            j, name, items = cache[jid]
-            lines = json.loads(r["lines"])
-            watch = c.execute(
-                "SELECT * FROM np_watch WHERE oid=?", (r["id"],)
-            ).fetchone()
-            remaining = outstanding(c, r["id"], lines)
-            draft = c.execute(
-                "SELECT * FROM receiving_drafts WHERE oid=?", (r["id"],)
-            ).fetchone()
+        for r, j, p, lines, watch, remaining, draft in project_views.orders(c, u, job):
+            if r["job"] not in cache:
+                cache[r["job"]] = goods(p)
+            items = cache[r["job"]]
+            name = j["name"]
             result.append(
                 dict(
                     r,
@@ -1729,45 +1683,14 @@ def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
 
 @router.get("/warehouse")
 def warehouse(u=user):
-    rows = []
     with db.connect() as c:
-        for o in c.execute(
-            "SELECT * FROM supplier_orders WHERE EXISTS(SELECT 1 FROM assets WHERE oid=supplier_orders.id) ORDER BY id DESC"
-        ):
-            try:
-                _, p = read(c, o["job"], u, True)
-            except HTTPException:
-                continue
-            lines = json.loads(o["lines"])
-            for a in c.execute("SELECT * FROM assets WHERE oid=?", (o["id"],)):
-                if u["role"] == "installer" and a["holder"] != u["id"]:
-                    continue
-                x = lines[a["line"]]
-                days = (
-                    (date.fromisoformat(a["warranty"]) - date.today()).days
-                    if a["warranty"]
-                    else None
-                )
-                history = [
-                    dict(m)
-                    for m in c.execute(
-                        "SELECT * FROM movements WHERE asset=? ORDER BY id DESC",
-                        (a["id"],),
-                    )
-                ]
-                rows.append(
-                    dict(
-                        a,
-                        job=o["job"],
-                        team=p["team"] if u["role"] != "installer" else [],
-                        project=p["name"],
-                        name=x["name"],
-                        unit=x["unit"],
-                        sku=x["sku"],
-                        days=days,
-                        history=history,
-                    )
-                )
+        c.execute("BEGIN")
+        rows = list(project_views.inventory(c, u))
+    today = date.today()
+    for a in rows:
+        a["days"] = (
+            (date.fromisoformat(a["warranty"]) - today).days if a["warranty"] else None
+        )
     return rows
 
 

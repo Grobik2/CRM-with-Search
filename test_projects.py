@@ -406,3 +406,47 @@ class ProjectTests(unittest.TestCase):
         self.assertTrue(p.receive(oid, 4, self.u, data)["complete"])
         self.assertEqual(len(p.warehouse(self.u)), 2)
         self.assertTrue(p.procurement(0, self.u)["orders"][0]["posted"])
+
+    def test_summary_backfill_and_permissions(self):
+        db.ex("DROP TABLE job_summary")
+        p.init()
+        p.init()
+        self.assertEqual(p.overview(self.u)["jobs"][0]["total"], 315)
+        self.assertNotIn("total", p.overview(self.tech)["jobs"][0])
+        self.data.rev = 1
+        self.data.team = [2]
+        self.data.items["a"]["qty"] = 1
+        p.update(self.j, self.data, self.u)
+        self.assertFalse(p.overview(self.tech)["jobs"])
+        self.assertEqual(p.overview(self.other)["jobs"][0]["total"], 195)
+        p.rollback(self.j, 1, 2, self.u)
+        self.assertEqual(p.overview(self.other)["jobs"][0]["total"], 315)
+
+    def test_model_index_refresh(self):
+        engine = se.PartnerSyncEngine()
+        if not engine.fts:
+            self.skipTest("No FTS5")
+        from contextlib import closing
+
+        with closing(engine._connect()) as c, c:
+            for sku, name in [
+                ("X", "HDD ST-4000 VX016"),
+                ("ST4000VX016", "HDD"),
+                ("Y", "ST4000VX0160"),
+            ]:
+                c.execute(
+                    "INSERT INTO products(sku,name,site_name,price) VALUES(?,?,?,?)",
+                    (sku, name, sku, 80),
+                )
+        engine._init_db()
+        self.assertEqual(
+            [r[0] for r in engine.search_product("ST4000VX016")], ["ST4000VX016", "X"]
+        )
+        self.assertEqual(
+            [r[0] for r in engine.search_product("st-4000vx016", site="X")], ["X"]
+        )
+        with closing(engine._connect()) as c, c:
+            c.execute("UPDATE products SET name='New ST4000VX016' WHERE sku='Y'")
+        self.assertEqual(len(engine.search_product("ST4000VX016")), 3)
+        engine._init_db()
+        self.assertEqual(len(engine.search_product("ST4000VX016")), 3)
