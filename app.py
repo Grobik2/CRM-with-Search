@@ -45,6 +45,7 @@ from fastapi import Form
 from fastapi.responses import RedirectResponse
 from crm.main import app as crm_app, crm_startup, crm_shutdown
 from crm.auth import user_from_request as crm_user_from_request
+from crm.access import can as crm_can
 from crm.config import settings as crm_settings
 import projects
 
@@ -195,10 +196,10 @@ async def require_crm_login(request: Request, call_next):
     path = request.url.path
     if path == "/sw.js":
         return await call_next(request)
-    who = crm_user_from_request(request) if not path.startswith(_OPEN_PATHS) else None
-    if who and who["role"] == "installer" and path not in ("/","/crm","/projects","/projects/") and not (path == "/api/projects" or path.startswith("/api/projects/")):
+    who = await asyncio.to_thread(crm_user_from_request, request) if not path.startswith(_OPEN_PATHS) else None
+    if who and not crm_can(who, "manage_projects") and path not in ("/","/crm","/projects","/projects/") and not (path == "/api/projects" or path.startswith("/api/projects/")):
         return JSONResponse(status_code=403, content={"detail":"Для монтажника доступні задачі й проєкти"})
-    if who and (path.startswith("/admin") or path in ("/templates","/portals")) and who["role"]!="admin":
+    if who and (path.startswith("/admin") or path in ("/templates","/portals")) and not crm_can(who, "administer"):
         return JSONResponse(status_code=403,content={"detail":"Лише для адміністратора"})
     if (crm_settings.PROTECT_SITE and path not in ("/", "/crm", "/favicon.ico")
             and not path.startswith(_OPEN_PATHS)

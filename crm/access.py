@@ -1,14 +1,24 @@
 from fastapi import HTTPException
 
+PERMISSIONS = {
+    "admin": frozenset({"administer", "manage_projects", "view_projects"}),
+    "member": frozenset({"manage_projects", "view_projects"}),
+    "installer": frozenset({"view_projects"}),
+}
+
+
+def can(u, permission):
+    return permission in PERMISSIONS.get(u.get("role"), ())
+
 
 def manager(u):
-    if u["role"] not in ("admin", "member"):
+    if not can(u, "manage_projects"):
         raise HTTPException(403, "Потрібні права менеджера")
 
 
 def allowed(u, row, p):
-    return (
-        u["role"] == "admin"
+    return can(u, "view_projects") and (
+        can(u, "administer")
         or u["id"] in (row["owner"], p.get("lead"))
         or u["id"] in p["team"]
     )

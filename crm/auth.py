@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException, Request
 
-from . import db
+from . import db, identity, access
 from .config import settings
 
 COOKIE = "crm_session"
@@ -27,11 +27,11 @@ def check_password(pw: str, stored: str) -> bool:
         return False
 
 
-def create_session(user_id: int) -> str:
+def create_session(user: dict) -> str:
     token = secrets.token_urlsafe(32)
     exp = (datetime.now() + timedelta(days=settings.SESSION_DAYS)).isoformat(sep=" ", timespec="seconds")
-    db.ex("INSERT INTO sessions(token,user_id,expires_at) VALUES(?,?,?)", (token, user_id, exp))
-    db.ex("DELETE FROM sessions WHERE expires_at < ?", (db.now(),))
+    if not identity.issue(token,user,exp):
+        raise HTTPException(401, "Обліковий запис змінився, увійдіть ще раз")
     return token
 
 
@@ -39,11 +39,8 @@ def current_user(request: Request) -> dict:
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Потрібно увійти")
-    u = db.q1(
-        "SELECT u.* FROM sessions s JOIN users u ON u.id=s.user_id "
-        "WHERE s.token=? AND s.expires_at > ? AND u.active=1",
-        (token, db.now()))
-    if not u:
+    u = identity.resolve(token)
+    if not u or not access.can(u, "view_projects"):
         raise HTTPException(401, "Сесія завершилась")
     return u
 
@@ -57,7 +54,7 @@ def user_from_request(request: Request) -> dict | None:
 
 def admin_user(request: Request) -> dict:
     u = current_user(request)
-    if u["role"] != "admin":
+    if not access.can(u, "administer"):
         raise HTTPException(403, "Лише для адміністратора")
     return u
 

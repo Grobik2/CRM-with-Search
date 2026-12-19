@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, db
+from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
 from .config import settings
 
@@ -64,6 +64,8 @@ async def crm_shutdown():
 async def lifespan(app: FastAPI):
     # працює лише коли CRM запущено окремо: uvicorn crm.main:app
     await crm_startup()
+    sales_store.init()
+    identity.init()
     yield
     await crm_shutdown()
 
@@ -84,22 +86,26 @@ class LoginIn(BaseModel):
     password: str
 
 
-@app.post("/api/login")
-async def login(data: LoginIn, response: Response):
-    u = db.q1("SELECT * FROM users WHERE lower(login)=? AND active=1", (data.login.strip().lower(),))
-    if not u or not auth.check_password(data.password, u["password_hash"]):
-        raise HTTPException(401, "Невірний логін або пароль")
-    token = auth.create_session(u["id"])
+def _session_cookie(response, user):
+    token = auth.create_session(user)
     response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax",
                         secure=settings.COOKIE_SECURE, max_age=settings.SESSION_DAYS * 86400)
+
+
+@app.post("/api/login")
+def login(data: LoginIn, response: Response):
+    u = identity.login_user(data.login)
+    if not u or u["role"] not in access.PERMISSIONS or not auth.check_password(data.password, u["password_hash"]):
+        raise HTTPException(401, "Невірний логін або пароль")
+    _session_cookie(response, u)
     return auth.public_user(u)
 
 
 @app.post("/api/logout")
-async def logout(request: Request, response: Response):
+def logout(request: Request, response: Response):
     token = request.cookies.get(auth.COOKIE)
     if token:
-        db.ex("DELETE FROM sessions WHERE token=?", (token,))
+        identity.logout(token)
     response.delete_cookie(auth.COOKIE)
     return {"ok": True}
 
@@ -112,7 +118,7 @@ def company():
 
 @app.get("/api/me")
 async def me(u=Depends(auth.current_user)):
-    return {**auth.public_user(u), "bot_enabled": bool(settings.BOT_TOKEN),
+    return {**auth.public_user(u), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
             "bot_username": (bot.me.get("username") if bot else None)}
 
 
@@ -122,10 +128,19 @@ class PasswordIn(BaseModel):
 
 
 @app.post("/api/me/password")
-async def change_my_password(data: PasswordIn, u=Depends(auth.current_user)):
+def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.current_user)):
     if not auth.check_password(data.old_password, u["password_hash"]):
         raise HTTPException(400, "Старий пароль невірний")
-    db.ex("UPDATE users SET password_hash=? WHERE id=?", (auth.hash_password(data.new_password), u["id"]))
+    new_hash = auth.hash_password(data.new_password)
+    with db.connect() as c:
+        changed = c.execute("""UPDATE users SET password_hash=? WHERE id=? AND active=1
+            AND EXISTS(SELECT 1 FROM identity_versions WHERE user_id=users.id AND version=?)""",
+            (new_hash, u["id"], u["auth_version"])).rowcount
+        if not changed:
+            raise HTTPException(409, "Обліковий запис змінився")
+        updated = dict(c.execute(identity.USER + "WHERE u.id=?", (u["id"],)).fetchone())
+    identity.refresh()
+    _session_cookie(response, updated)
     return {"ok": True}
 
 
@@ -169,21 +184,28 @@ def _check_tg_unique(tg_user_id, uid=None):
 
 
 @app.post("/api/users")
-async def create_user(data: UserIn, admin=Depends(auth.admin_user)):
-    if data.role not in ("admin", "member", "installer"):
+def create_user(data: UserIn, admin=Depends(auth.admin_user)):
+    if data.role not in access.PERMISSIONS:
         raise HTTPException(400, "Невідома роль")
-    if db.q1("SELECT id FROM users WHERE lower(login)=?", (data.login.strip().lower(),)):
-        raise HTTPException(400, "Такий логін уже є")
+    if len(data.login.strip()) < 2 or not data.name.strip():
+        raise HTTPException(400, "Перевірте логін та ім’я")
     tg_username = _norm_username(data.tg_username)
     tg_user_id = data.tg_user_id
     if not tg_user_id and tg_username:
         seen = db.q1("SELECT id FROM tg_users WHERE lower(username)=?", (tg_username.lower(),))
         tg_user_id = seen["id"] if seen else None
     _check_tg_unique(tg_user_id)
-    uid = db.ex("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (data.login.strip(), data.name.strip(), auth.hash_password(data.password), data.role,
-                 tg_username, tg_user_id, db.now()))
+    hashed = auth.hash_password(data.password)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if any(r["login"].strip().lower() == data.login.strip().lower()
+               for r in c.execute("SELECT login FROM users")):
+            raise HTTPException(400, "Такий логін уже є")
+        uid = c.execute("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (data.login.strip(), data.name.strip(), hashed, data.role,
+                         tg_username, tg_user_id, db.now())).lastrowid
+    identity.refresh()
     user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
@@ -199,7 +221,7 @@ class UserPatch(BaseModel):
 
 
 @app.patch("/api/users/{uid}")
-async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
+def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
     user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
     if not user:
         raise HTTPException(404, "Користувача не знайдено")
@@ -208,7 +230,7 @@ async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user))
     if "name" in f and f["name"]:
         sets.append("name=?"); params.append(f["name"].strip())
     if "role" in f:
-        if f["role"] not in ("admin", "member", "installer"):
+        if f["role"] not in access.PERMISSIONS:
             raise HTTPException(400, "Невідома роль")
         if uid == admin["id"] and f["role"] != "admin":
             raise HTTPException(400, "Не можна зняти права адміністратора з себе")
@@ -224,10 +246,9 @@ async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user))
         if uid == admin["id"] and not f["active"]:
             raise HTTPException(400, "Не можна вимкнути власний акаунт")
         sets.append("active=?"); params.append(1 if f["active"] else 0)
-        if not f["active"]:
-            db.ex("DELETE FROM sessions WHERE user_id=?", (uid,))
     if sets:
         db.ex(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
+    identity.refresh()
     user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
@@ -311,7 +332,7 @@ async def list_tg_users(admin=Depends(auth.admin_user)):
 # ---------- задачі ----------
 
 def is_admin(u: dict) -> bool:
-    return u["role"] == "admin"
+    return access.can(u, "administer")
 
 
 def can_access(u: dict, t: dict) -> bool:

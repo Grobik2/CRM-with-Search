@@ -88,6 +88,9 @@ class MigrationTest(unittest.TestCase):
                             ],
                             2,
                         )
+                    from test_identity import exercise_accounts
+
+                    exercise_accounts(self)
                     self.check_directory()
                     self.check_core(Path(data))
                     with patch.object(
