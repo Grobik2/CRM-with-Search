@@ -246,6 +246,29 @@ class ProjectTests(unittest.TestCase):
             with self.assertRaises(HTTPException):
                 p.sale(data, self.u)
 
+    def test_customer_index(self):
+        from crm.customers import customer_jobs
+
+        self.data.meta = {"customer_ref": "C1"}
+        self.data.rev = 1
+        self.data.team = [2]
+        p.update(self.j, self.data, self.u)
+        self.assertEqual(
+            customer_jobs("C1", self.other)[0]["total"],
+            p.detail(self.j, self.u)["finance"]["total"],
+        )
+        self.assertFalse(customer_jobs("C2", self.other))
+        self.data.rev = 2
+        self.data.meta = {"customer_ref": "C2"}
+        self.data.team = []
+        self.data.lead = 2
+        p.update(self.j, self.data, self.u)
+        self.assertFalse(customer_jobs("C1", self.u))
+        self.assertEqual(customer_jobs("C2", self.other)[0]["id"], self.j)
+        p.archive(self.j, True, 3, self.u)
+        self.assertFalse(customer_jobs("C2", self.u))
+        self.assertFalse(customer_jobs("C2", dict(id=99, role="admin")))
+
     def test_procurement(self):
         order = p.Purchase(vendor="Brain", keys=["a"], rev=1)
         for who in [self.tech, self.other]:

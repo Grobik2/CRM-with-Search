@@ -86,6 +86,7 @@ class MigrationTest(unittest.TestCase):
                             ],
                             2,
                         )
+                    self.check_core(Path(data))
                     with patch.object(
                         store, "COMPANY", "other-company-2"
                     ), self.assertRaises(RuntimeError):
@@ -102,3 +103,40 @@ class MigrationTest(unittest.TestCase):
                             projects.init()
             finally:
                 subprocess.run(ctl + ["stop"], check=True)
+
+    def check_core(self, root):
+        import onec
+        from crm.migrate_core import migrate
+        from psycopg.errors import DuplicateSchema
+
+        partner_file = root / "onec.db"
+        with patch.dict("os.environ", ONEC_DB_PATH=str(partner_file)):
+            c = onec.connect()
+            with c:
+                c.execute(
+                    "INSERT INTO onec_partners(ref_key,name,details) VALUES('C1','Камелія','{}')"
+                )
+            c.close()
+        db.ex(
+            "INSERT INTO users(id,name,login,password_hash,created_at) VALUES(8,'Іван','member','',?)",
+            (db.now(),),
+        )
+        db.ex("INSERT INTO docs(data) VALUES(?)", (bytes(range(256)),))
+        db.ex(
+            "INSERT INTO jobs(owner,rev,payload,modified) VALUES(8,1,'{}',?)",
+            (db.now(),),
+        )
+        with self.assertRaisesRegex(ValueError, "summary"):
+            migrate(db.settings.DB_PATH, partner_file, True)
+        db.ex("INSERT INTO job_summary(job,rev,name) VALUES(1,1,'Проєкт')")
+        self.assertEqual(migrate(db.settings.DB_PATH, partner_file)["docs"], 1)
+        result = migrate(db.settings.DB_PATH, partner_file, True)
+        self.assertEqual(result["onec_partners"], 1)
+        self.assertEqual(result["jobs"], 1)
+        with self.assertRaises(DuplicateSchema):
+            migrate(db.settings.DB_PATH, partner_file, True)
+        with store.connect() as pg:
+            row = pg.execute(
+                "INSERT INTO crm_stage_v2.users(login,name,password_hash,created_at) VALUES('test','test','','') RETURNING id"
+            ).fetchone()
+            self.assertEqual(row["id"], 9)

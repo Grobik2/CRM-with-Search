@@ -3,6 +3,8 @@
 import asyncio
 import project_views
 from crm import sales_store
+from crm.access import allowed, manager
+from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
 import re
 from decimal import Decimal
@@ -40,7 +42,6 @@ import sync_engine
 router = APIRouter(prefix="/api/projects")
 user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
-STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS receiving_drafts(oid INTEGER PRIMARY KEY, counts TEXT, author INTEGER, stamp TEXT);
 CREATE TABLE IF NOT EXISTS barcode_map(vendor TEXT, code TEXT, product TEXT, actor INTEGER, PRIMARY KEY(vendor,code));
@@ -96,19 +97,6 @@ def alert(c, uid, msg, key):
     c.execute(
         "INSERT OR IGNORE INTO alerts(recipient,stamp,msg,token) VALUES(?,?,?,?)",
         (uid, db.now(), msg, key),
-    )
-
-
-def manager(u):
-    if u["role"] not in ("admin", "member"):
-        raise HTTPException(403, "Потрібні права менеджера")
-
-
-def allowed(u, row, p):
-    return (
-        u["role"] == "admin"
-        or u["id"] in (row["owner"], p.get("lead"))
-        or u["id"] in p["team"]
     )
 
 
@@ -1186,62 +1174,7 @@ def workspace(q: str = "", u=user):
     return dict(tasks=tasks[:20] if term else tasks, jobs=jobs[:20] if term else jobs)
 
 
-@router.get("/client")
-def client(ref: str, u=user):
-    manager(u)
-    partner = onec.get_partner(ref)
-    if not partner:
-        raise HTTPException(404, "Клієнта не знайдено")
-    jobs = []
-    for r in db.q(
-        "SELECT id,owner,payload,modified FROM jobs WHERE archived=0 ORDER BY modified DESC"
-    ):
-        p = json.loads(r["payload"])
-        if allowed(u, r, p) and p["meta"].get("customer_ref") == ref:
-            jobs.append(
-                dict(
-                    id=r["id"],
-                    name=p["name"],
-                    stage=STAGES[p["stage"]],
-                    total=financial(p)["total"],
-                    day=r["modified"][:10],
-                )
-            )
-    sales = sales_store.list_sales(ref, u["role"] == "admin", u["id"])
-    return dict(partner=partner, jobs=jobs, sales=sales)
-
-
-class Sale(BaseModel):
-    ref: str
-    day: date
-    document: str = Field(min_length=1, max_length=120)
-    description: str = Field(min_length=1, max_length=500)
-    cents: int = Field(gt=0, le=10**12)
-
-
-@router.post("/client")
-def sale(data: Sale, u=user):
-    manager(u)
-    if (
-        not data.document.strip()
-        or not data.description.strip()
-        or not onec.get_partner(data.ref)
-    ):
-        raise HTTPException(422, "Перевірте дані документа")
-    try:
-        sales_store.add(
-            (
-                data.ref,
-                data.day.isoformat(),
-                data.document.strip(),
-                data.description.strip(),
-                data.cents,
-                u["id"],
-            ),
-        )
-    except sales_store.Duplicate:
-        raise HTTPException(409, "Такий документ за цю дату вже є")
-    return {"ok": True}
+router.include_router(customer_router)
 
 
 ORDER_STATES = ["Чернетка", "Замовлено", "В дорозі", "Отримано", "Скасовано"]

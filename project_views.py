@@ -13,6 +13,8 @@ CREATE INDEX IF NOT EXISTS movements_asset ON movements(asset,id);
 CREATE INDEX IF NOT EXISTS docs_job ON docs(job,id);
 CREATE INDEX IF NOT EXISTS alerts_user ON alerts(recipient,id);
 CREATE INDEX IF NOT EXISTS sales_client ON client_sales(ref,day);
+CREATE INDEX IF NOT EXISTS jobs_customer ON jobs(
+ json_extract(payload,'$.meta.customer_ref'), modified DESC, id DESC) WHERE archived=0;
 CREATE INDEX IF NOT EXISTS jobs_modified ON jobs(modified,id);
 """
 
