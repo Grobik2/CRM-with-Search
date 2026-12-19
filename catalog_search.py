@@ -282,8 +282,12 @@ def _fetch(conn, ids: List[int]) -> List[tuple]:
 
 
 def _in_stock(stock: str) -> bool:
-    sl = (stock or "").lower()
-    return ("наявн" in sl and "немає" not in sl) or "закінч" in sl or "10+" in sl or "50+" in sl or "available" in sl
+    sl = (stock or "").strip().lower()
+    if re.search(r"\(0 шт", sl):
+        return False
+    if any(word in sl for word in ("немає", "відсутн", "not available", "unavailable", "out of stock")):
+        return False
+    return sl in ("10+", "50+", "available") or sl.startswith(("в наявності", "у наявності", "закінчується")) or "менше 5" in sl
 
 
 def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: float = 0, price_max: float = 0,
@@ -296,8 +300,6 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
 
     # 1) точний артикул
     exact = conn.execute(f"SELECT {COLS} FROM products WHERE sku = ? COLLATE NOCASE LIMIT ?", (text, max(limit, 20))).fetchall()
-    if exact and not soft:
-        return [r[1:8] for r in exact[:limit]]
 
     groups = [g for g in q.groups if any(len(v) >= 3 for v in g)]
     cand: Dict[int, int] = {}  # id → скільки груп не збіглося (0 = усі)

@@ -12,25 +12,25 @@
   <script src="/crm/static/company.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 </head>
-<body>
+<body class="work-page excel">
 <div class="wrap">
   <div class="ph">
     <div>
-      <h1>📊 Проєкт <span class="g">з Excel</span></h1>
+      <h1>Проєкт з Excel і 1С</h1>
       <div class="sub">Специфікація в Excel або замовлення / рахунок з 1С (Excel чи PDF): розділи, кількість і ціни перенесемо в пропозицію, а позиції знайдемо в прайсах ({{ product_count }} товарів у базі)</div>
     </div>
   </div>
 
   <div class="box">
     <div class="tabs" id="modeTabs">
-      <button type="button" data-m="file" class="on">📁 Файл Excel / PDF</button>
-      <button type="button" data-m="text">📝 Вставити список</button>
+      <button type="button" data-m="file" class="on">Файл Excel / PDF</button>
+      <button type="button" data-m="text">Вставити список</button>
     </div>
 
     <div id="mode-file">
-      <label class="drop" id="drop">
+      <label class="drop" id="drop" tabindex="0" role="button">
         <input type="file" id="file" accept=".xlsx,.xlsm,.pdf,.html,.htm" hidden />
-        <div class="big">📥</div>
+        <div class="big" aria-hidden="true">↑</div>
         <div><b>Перетягніть файл сюди</b> або натисніть, щоб вибрати</div>
         <div class="hint" style="margin-top:4px">Excel (.xlsx) або PDF з 1С: замовлення покупця, рахунок, КП. Також будь-яка таблиця з колонками «Назва» і «Кількість» (до 200 позицій)</div>
         <div class="file hidden" id="fileName"></div>
@@ -45,11 +45,11 @@
       <label><input type="checkbox" id="doSearch" checked /> Шукати позиції в прайсах постачальників</label>
       <label><input type="checkbox" id="retail" /> + роздрібні ціни в інтернеті (повільно)</label>
       <span class="sp"></span>
-      <button class="btn primary" id="run" type="button">🔎 Знайти в прайсах</button>
+      <button class="btn primary" id="run" type="button">Знайти в прайсах</button>
     </div>
   </div>
 
-  <div class="status" id="status"></div>
+  <div class="status" id="status" role="status"></div>
 
   <div id="result" class="hidden">
     <div class="box hidden" id="metaBox" style="padding:12px 18px">
@@ -73,7 +73,7 @@
       <span class="hint" id="selInfo"></span>
       <span class="sp"></span>
       <button class="btn" id="report" type="button">⬇ Звіт Excel</button>
-      <button class="btn primary" id="toKp" type="button">🧾 Додати в пропозицію</button>
+      <button class="btn primary" id="toKp" type="button">Додати в пропозицію</button>
     </div>
   </div>
 </div>
@@ -101,10 +101,13 @@ document.querySelectorAll("#modeTabs button").forEach(b => b.onclick = () => {
 function setFile(f){
   file = f || null;
   $("#fileName").classList.toggle("hidden", !file);
-  $("#fileName").textContent = file ? "📄 " + file.name : "";
+  $("#fileName").textContent = file ? "" + file.name : "";
 }
 $("#file").onchange = e => setFile(e.target.files[0]);
 const drop = $("#drop");
+drop.onkeydown = e => {
+  if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("#file").click(); }
+};
 ["dragenter","dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
 ["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
 drop.addEventListener("drop", e => { if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]); });
@@ -185,7 +188,7 @@ function render(){
 function updateSel(){
   const n = rows.filter(r => r.on).length;
   $("#selInfo").textContent = `Вибрано ${n} з ${rows.length}`;
-  $("#toKp").textContent = `🧾 Додати в пропозицію (${n})`;
+  $("#toKp").textContent = `Додати в пропозицію (${n})`;
   $("#toKp").disabled = !n;
 }
 $("#all").onchange = e => { rows.forEach(r => r.on = e.target.checked); render(); };

@@ -1,0 +1,125 @@
+import sqlite3
+import unittest
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from unittest.mock import patch
+
+import sync_engine
+
+
+class SearchFilters(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        db = Path(tmp.name) / "prices.db"
+        override = patch.object(sync_engine, "DB_PATH", str(db))
+        override.start()
+        self.addCleanup(override.stop)
+        self.engine = sync_engine.PartnerSyncEngine.__new__(sync_engine.PartnerSyncEngine)
+        con = sqlite3.connect(db)
+        con.execute("CREATE TABLE products(id INTEGER PRIMARY KEY,sku,name,site_name,price REAL,in_stock,url,characteristics,category)")
+        con.executemany("INSERT INTO products VALUES(NULL,?, 'Testmodel', ?, ?, ?, '', '', '')", [
+            ("A1", "A", 100, "Немає в наявності"),
+            ("B2", "B", 200, "В наявності (3 шт)"),
+            ("C3", "B", 150, "Закінчується"),
+            ("D4", "B", 110, "not available"),
+        ] + [("E", "A", 50, "available")] * 160 + [("F", "C", 300, "10+")])
+        con.commit()
+        con.close()
+        self.search = self.engine.search_product
+
+    def test_sku_site(self):
+        self.assertEqual(self.search("B2", site="A"), [])
+
+    def test_sku_price(self):
+        self.assertFalse(self.search("B2", price_max=199))
+        self.assertFalse(self.search("B2", price_min=201))
+        self.assertEqual(self.search("b2", price_min=200, price_max=200)[0][0], "B2")
+
+    def test_sku_stock(self):
+        for sku in ("A1", "D4"):
+            self.assertFalse(self.search(sku, in_stock_only=True))
+
+    def test_name_stock(self):
+        rows = self.search("Testmodel", site="B", in_stock_only=True)
+        self.assertEqual({r[0] for r in rows}, {"B2", "C3"})
+
+    def test_filter_before_limit(self):
+        rows = self.search("Testmodel", site="C", limit=1, in_stock_only=True)
+        self.assertEqual([r[0] for r in rows], ["F"])
+
+    def add_item(self, sku, name, site="C", price=900):
+        con = self.engine._connect()
+        con.execute("INSERT INTO products VALUES(NULL,?,?,?,?,'В наявності','','','')",
+                    (sku, name, site, price))
+        con.commit()
+        con.close()
+
+    def test_numeric_sku(self):
+        self.add_item("12345", "Router")
+        self.assertEqual(self.search("12345")[0][0], "12345")
+
+    def test_resolution(self):
+        self.add_item("X", "Display 4K", price=16000)
+        self.assertEqual(self.search("Display 4K")[0][0], "X")
+
+    def test_model(self):
+        self.add_item("X", "Router 12345")
+        self.add_item("Y", "Router 12346")
+        self.assertEqual([r[0] for r in self.search("Router 12345")], ["X"])
+
+    def test_dashes(self):
+        self.add_item("AB-123", "Router")
+        self.assertEqual(self.search("AB 123")[0][0], "AB-123")
+        self.assertFalse(self.search("AB123", site="B"))
+
+    def test_price_cap(self):
+        self.add_item("X", "Router", price=100)
+        self.add_item("Y", "Router", price=3100)
+        self.assertEqual([r[0] for r in self.search("Router до 3к")], ["X"])
+
+    def test_site_card(self):
+        self.add_item("B2", "Other", site="C")
+        self.assertEqual(self.engine.get_product("B2", site="C")["name"], "Other")
+
+    def test_st4000vx016_across_suppliers(self):
+        self.add_item("ST4000VX016", "Seagate ST4000VX016", "Brain", 4000)
+        self.add_item("internal1", "HDD Seagate (ST4000VX016)", "Supplier B", 4200)
+        self.add_item("ST-4000-VX016", "Seagate 4TB", "Supplier C", 4300)
+        self.add_item("internal2", "HDD ST 4000 VX016", "Supplier D", 4400)
+        self.add_item("internal3", "HDD ST4000VX0160", "Other", 4000)
+        rows = self.search("ST4000VX016")
+        self.assertEqual([r[2] for r in rows], ["Brain", "Supplier B", "Supplier C", "Supplier D"])
+        self.assertEqual(len(self.search("st4000vx016", price_max=4250)), 2)
+        self.assertEqual(len(self.search("ST-4000-VX016", site="Supplier B")), 1)
+        self.assertEqual(self.search("ST4000VX016", limit=1)[0][2], "Brain")
+
+
+    def test_supplier_stock(self):
+        con = self.engine._connect()
+        for site, status in [("Infotech", "Закінчується (2 шт)"), ("Neoservice", "В наявності (менше 5 шт.)"), ("Empty", "Закінчується (0 шт)")]:
+            con.execute("INSERT INTO products VALUES(NULL, 'ST4000VX016', 'Disk', ?, 10, ?, '', '', '')", (site, status))
+        con.commit()
+        con.close()
+        self.assertEqual({r[2] for r in self.search("ST4000VX016", in_stock_only=True)}, {"Infotech", "Neoservice"})
+
+
+class IndexedSearch(SearchFilters):
+    def setUp(self):
+        super().setUp()
+        self.engine.fts = True
+        self.reindex()
+
+    def reindex(self):
+        con = self.engine._connect()
+        try:
+            if not sync_engine.catalog_search.ensure_index(con):
+                self.skipTest("SQLite FTS5 trigram unavailable")
+            sync_engine.catalog_search.rebuild_index(con)
+            con.commit()
+        finally:
+            con.close()
+
+    def add_item(self, *args, **kwargs):
+        super().add_item(*args, **kwargs)
+        self.reindex()

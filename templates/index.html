@@ -563,6 +563,28 @@
   <link rel="stylesheet" href="/crm/static/theme.css" />
   <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
+<style>
+    .search-box #btn, .search-box #btn-portals, .search-box #btn-ai, .search-box #btn-export, .search-box .btn-photo {
+      min-height:42px; border:1px solid #354862; border-radius:9px;
+      background:#18283e; color:#e1ebfa; box-shadow:none; font-weight:600;
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .search-box #btn { background:#215fcf; color:white; border-color:#3775e6 }
+    .search-box #q { min-width:0; border-radius:9px }
+    #reset-filters, .partner-links summary { font:inherit; color:#98c6ff; cursor:pointer }
+    #reset-filters { background:none; border:none; padding:9px 0; box-shadow:none }
+    .partner-links { margin-top:14px; font-size:.86rem }
+    .partner-links summary { width:fit-content }
+    #reset-filters:hover, .partner-links summary:hover { text-decoration:underline }
+    .search-panel :focus-visible { outline:2px solid #93c5fd; outline-offset:3px }
+    @media(max-width:760px) {
+      .layout { grid-template-columns:minmax(0,1fr) }
+      .search-box,.filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+      .search-box #q,.search-box #btn,.filters label:first-child { grid-column:1/-1; width:100% }
+      .filters label,.filters input[type=number],.filters select { min-width:0; width:100%; max-width:100% }
+      .search-box #btn-export { grid-column:1/-1 }
+    }
+  </style>
 </head>
 <body>
   <header>
@@ -570,36 +592,29 @@
       <div>
         <h1>Пошук товарів</h1>
         <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій
-          {% if ai_enabled %}<span class="pill on">ШІ</span>{% else %}<span class="pill off">ШІ off</span>{% endif %}
+          {% if ai_enabled %}<span class="pill on">ШІ</span>{% else %}<span class="pill off">ШІ вимкнено</span>{% endif %}
           <span id="sync-info" style="margin-left:0.35rem">
-            {% if sync_at %}· синк {{ sync_at }}{% else %}· автосинк {{ sync_interval }} год{% endif %}
+            {% if sync_at %}· Оновлено {{ sync_at }}{% else %}· Оновлення кожні {{ sync_interval }} год{% endif %}
           </span>
         </div>
       </div>
     </div>
   </header>
 
-  <div class="layout">
+  <div class="layout{% if not ai_enabled %} solo{% endif %}">
     <div>
       <div class="search-panel">
         <div class="search-box">
-          <input id="q" type="search" placeholder="Камера, реєстратор, інвертор, відеокарта…" autocomplete="off" autofocus />
+          <input id="q" type="search" aria-label="Пошук товарів" placeholder="Назва, модель або артикул" autocomplete="off" autofocus />
           <button id="btn" type="button">Шукати</button>
-          <button id="btn-ai" type="button" title="Google, Google Shopping, магазини України, DuckDuckGo — з посиланнями й цінами">🌐 Пошук в інтернеті</button>
-          <button id="btn-portals" type="button" title="Шукати в B2B-кабінетах постачальників з нашого акаунта (може тривати до 1–2 хв)">🏢 Кабінети постачальників</button>
+          <button id="btn-ai" type="button" title="Google, Google Shopping, магазини України, DuckDuckGo — з посиланнями й цінами">В інтернеті</button>
+          <button id="btn-portals" type="button" title="Шукати в B2B-кабінетах постачальників з нашого акаунта (може тривати до 1–2 хв)">Кабінети</button>
           <label class="btn-photo" {% if not ai_enabled %}style="opacity:0.5;pointer-events:none"{% endif %}>
-            📷 Фото
+            За фото
             <input type="file" id="photo" accept="image/*" capture="environment" hidden {% if not ai_enabled %}disabled{% endif %} />
           </label>
-          <button id="btn-export" type="button" title="Експорт у Excel">Excel</button>
+          <button id="btn-export" type="button" title="Експорт у Excel">Експорт Excel</button>
         </div>
-        <div class="partners">
-          <span class="label">Партнерські сайти (додатковий пошук):</span>
-          {% for s in partner_sites %}
-          <a href="{{ s.url }}" target="_blank" rel="noopener" title="{{ s.hint }}">{{ s.name }}</a>
-          {% endfor %}
-        </div>
-
         <div class="filters" id="filters">
           <label>Постачальник
             <select id="f-site">
@@ -616,9 +631,20 @@
             <input type="number" id="f-pmax" min="0" step="1" placeholder="—" />
           </label>
           <label class="chk"><input type="checkbox" id="f-stock" /> Лише в наявності</label>
+          <button id="reset-filters" type="button">Скинути фільтри</button>
         </div>
         
-        <div class="status" id="status"></div>
+        {% if partner_sites %}
+        <details class="partner-links">
+          <summary>Пошук на сайтах партнерів</summary>
+          <div class="partners">
+            {% for s in partner_sites %}
+            <a href="{{ s.url }}" target="_blank" rel="noopener" title="{{ s.hint }}">{{ s.name }}</a>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+        <div class="status" id="status" role="status"></div>
         <div class="ai-box" id="ai-box"><h3>Відповідь ШІ</h3><div id="ai-text"></div></div>
         <div class="web-box" id="web-box"></div>
         <div id="results"></div>
@@ -628,6 +654,7 @@
           <button type="button" id="next-page">Далі →</button>
         </div>
         <div class="pick-bar" id="pick-bar">
+          <button type="button" id="pick-toggle" class="btn-show" aria-expanded="false">Вибрані товари</button>
           <div>
             Вибрано: <span class="count" id="pick-count">0</span> ·
             сума: <span class="count" id="pick-sum">0</span> грн
@@ -638,8 +665,9 @@
             </span>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
+            <button type="button" class="btn-show" id="price-compare" hidden>Порівняти ціни</button>
             <button type="button" class="btn-show" id="pick-show">Показати вибрані</button>
-            <button type="button" class="btn-xls" id="pick-xls">🧾 Створити пропозицію →</button>
+            <button type="button" class="btn-xls" id="pick-xls">Створити пропозицію →</button>
             <button type="button" class="btn-1c" id="pick-1c">Excel для 1С</button>
             <button type="button" class="btn-clear" id="pick-clear">Очистити</button>
           </div>
@@ -647,8 +675,8 @@
       </div>
     </div>
 
-    <aside class="chat-panel">
-      <h2>💬 Чат з ШІ</h2>
+    <aside class="chat-panel" {% if not ai_enabled %}hidden{% endif %}>
+      <h2>Помічник</h2>
       <div style="display:flex;align-items:center;gap:0.5rem;margin:-0.4rem 0 0.6rem;font-size:0.8rem;color:var(--muted)">
         <label class="chk" style="margin:0;cursor:pointer;user-select:none" title="Увімкніть, якщо ШІ може поставити одне коротке питання; інакше відповідає одразу">
           <input type="checkbox" id="chat-clarify" style="accent-color:var(--accent)" />
@@ -665,6 +693,12 @@
     </aside>
   </div>
 
+    <dialog id="prices" aria-labelledby="prices-title">
+      <form method="dialog"><button aria-label="Закрити">×</button></form>
+      <h2 id="prices-title">Порівняння цін</h2>
+      <p>Закупівельна ціна за одиницю без націнки. Перевірте модель і комплектацію.</p>
+      <div class="offers"></div>
+    </dialog>
     <div class="modal-bg" id="modal-bg">
     <div class="modal" id="modal">
       <button type="button" class="close" id="modal-close" aria-label="Закрити">×</button>
@@ -703,11 +737,11 @@
     }
     function stockBadge(s) {
       const t = (s || "").toLowerCase();
-      if (/немає|нема\b|відсутн|out of stock/.test(t)) return '<span class="badge out">Немає в наявності</span>';
+      if (/немає|нема\b|відсутн|out of stock|not available|unavailable|\(0 шт/.test(t)) return '<span class="badge out">Немає в наявності</span>';
       if (t.includes("менше 5")) return '<span class="badge few">Мало (менше 5 шт.)</span>';
-      if (t.includes("наявност")) return '<span class="badge ok">В наявності</span>';
+      if (/наявност|^available$|^(10|50)\+$/.test(t)) return '<span class="badge ok">В наявності</span>';
       if (t.includes("закінч")) return '<span class="badge few">Закінчується</span>';
-      return '<span class="badge out">' + (s || "Під замовлення") + '</span>';
+      return '<span class="badge out">' + escapeHtml(s || "Під замовлення") + '</span>';
     }
     function escapeHtml(s) {
       return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -835,6 +869,12 @@
     function pickList() {
       return Object.values(pickLoad());
     }
+    const pickToggle = document.getElementById("pick-toggle");
+    pickToggle.onclick = () => {
+      const expanded = pickToggle.parentElement.classList.toggle("expanded");
+      pickToggle.setAttribute("aria-expanded", String(expanded));
+      pickUpdateBar();
+    };
     function pickUpdateBar() {
       const items = pickList();
       const n = items.length;
@@ -846,10 +886,30 @@
       const bar = document.getElementById("pick-bar");
       const cnt = document.getElementById("pick-count");
       const sm = document.getElementById("pick-sum");
+      if (!n) {
+        bar.classList.remove("expanded");
+        pickToggle.setAttribute("aria-expanded", "false");
+      }
+      pickToggle.textContent = bar.classList.contains("expanded") ? "Згорнути дії ↑" : "Вибрано: " + n + " · Дії ↓";
       if (cnt) cnt.textContent = String(n);
       if (sm) sm.textContent = new Intl.NumberFormat("uk-UA").format(Math.round(sum));
+      document.getElementById("price-compare").hidden = n < 2;
       if (bar) bar.classList.toggle("show", n > 0);
     }
+    document.getElementById("price-compare").onclick = () => {
+      const dialog = document.getElementById("prices");
+      const offers = Object.values(pickLoad());
+      const price = p => Number(p.price) > 0 ? Number(p.price) : Infinity;
+      offers.sort((a, b) => price(a) - price(b));
+      dialog.querySelector(".offers").innerHTML = offers.map(p => `
+        <article>
+          <div><strong>${escapeHtml(p.site || "—")}</strong> ${stockBadge(p.stock)}
+            <div>${escapeHtml(p.name)}</div><small>${escapeHtml(p.sku || "")}</small>
+          </div>
+          <b>${Number.isFinite(price(p)) ? money(price(p)) : "Ціну не вказано"}</b>
+        </article>`).join("");
+      dialog.showModal();
+    };
     async function downloadBlob(res, filename) {
       const blob = await res.blob();
       const a = document.createElement("a");
@@ -990,7 +1050,7 @@
         return;
       }
       results.innerHTML = list.map((p, i) => {
-        const num = (currentPage - 1) * PAGE_SIZE + i + 1;
+
         const idx = i;
         const key = pickKey(p);
         const stored = pickLoad()[key] || {};
@@ -1016,11 +1076,11 @@
           <div class="pick">
             <input type="checkbox" data-pick="${idx}" ${checked} title="Додати до пропозиції" />
             <div style="flex:1;min-width:0">
-              <div class="name">${num}. ${escapeHtml(p.name)}</div>
+              <div class="name">${escapeHtml(p.name)}</div>
               <div class="row">
                 <span class="price">${money(p.price)}</span>
                 ${stockBadge(p.stock)}
-                <span>${escapeHtml(p.site)}</span>
+                <span class="supplier">${escapeHtml(p.site)}</span>
                 ${p.sku ? '<span class="sku">арт. ' + escapeHtml(p.sku) + '</span>' : ''}
                 ${p.url ? '<a class="link" href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener">Відкрити</a>' : ''}
               </div>
@@ -1337,8 +1397,8 @@
       const db = document.getElementById("db-count");
       if (db && d.products) db.textContent = d.products;
       if (el) {
-        if (d.at) el.textContent = "· синк " + d.at;
-        else el.textContent = "· автосинк кожні " + (d.interval_hours || 6) + " год";
+        if (d.at) el.textContent = "· Оновлено " + d.at;
+        else el.textContent = "· Оновлення кожні " + (d.interval_hours || 6) + " год";
       }
     }).catch(() => {});
     btn.addEventListener("click", () => doSearch(1));
@@ -1374,6 +1434,14 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") closeModal();
     });
+    document.getElementById("reset-filters").addEventListener("click", () => {
+      for (const id of ["f-site", "f-pmin", "f-pmax"]) document.getElementById(id).value = "";
+      document.getElementById("f-stock").checked = false;
+      clearTimeout(timer);
+      if (qEl.value.trim().length >= 2) doSearch(1);
+      qEl.focus();
+    });
+
     ["f-site", "f-pmin", "f-pmax", "f-stock"].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;

@@ -65,11 +65,11 @@
     .addsec select{width:auto;min-width:170px}
   </style>
 </head>
-<body>
+<body class="work-page proposal">
 <div class="wrap">
   <div class="ph">
     <div>
-      <h1>🧾 Комерційна <span class="g">пропозиція</span></h1>
+      <h1>Комерційна пропозиція</h1>
       <div class="sub">Товари підбираються з номенклатури 1С. Ціни постачальників — кнопкою «Перевірити у постачальників»</div>
       <div class="c1 hidden" id="c1bar"><span class="dot" id="c1dot"></span><span id="c1txt"></span>
         <button class="btn small hidden" id="c1sync" type="button">Оновити з 1С</button>
@@ -80,6 +80,7 @@
   </div>
 
   <div class="box">
+    <h2>Дані пропозиції</h2>
     <div class="tplrow">
       <div><label class="f">Шаблон замовника</label>
         <select id="tpl"><option value="">— без шаблону —</option></select></div>
@@ -104,6 +105,7 @@
   </div>
 
   <div class="box">
+    <h2>Товари та послуги</h2>
     <div class="add">
       <div class="q">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
@@ -147,11 +149,11 @@
   <div class="bar" id="bar">
     <button class="btn danger small" id="clear" type="button">Очистити</button>
     <span class="sp"></span>
-    <button class="btn" id="chk" type="button">🔎 Перевірити у постачальників</button>
+    <button class="btn" id="chk" type="button">Перевірити у постачальників</button>
     <button class="btn" id="x1c" type="button">Excel для 1С</button>
     <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">🖨 Друк / PDF</button>
     <button class="btn" id="kp1c" type="button" title="Excel у вигляді документа 1С: розділи, код, знижка, сума прописом">📑 КП як у 1С</button>
-    <button class="btn primary" id="kp" type="button">📄 Завантажити КП (Excel)</button>
+    <button class="btn primary" id="kp" type="button">Завантажити КП (Excel)</button>
   </div>
 </div>
 
@@ -407,8 +409,8 @@ $("#custFull").onclick = async () => {
   const skip = /^(найменування|наименование|назва|description|код|code|єдрпоу|едрпоу|іпн|инн)$/i;
   const detRows = Object.entries(det).filter(([k, v]) => !skip.test(k.trim()) && String(v).trim() && String(v) !== full);
   const links = edrpou ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
-      <a class="btn small" href="https://opendatabot.ua/c/${edrpou}" target="_blank" rel="noopener">🔎 Opendatabot</a>
-      <a class="btn small" href="https://youcontrol.com.ua/catalog/company_details/${edrpou}/" target="_blank" rel="noopener">🔎 YouControl</a>
+      <a class="btn small" href="https://opendatabot.ua/c/${edrpou}" target="_blank" rel="noopener">Opendatabot</a>
+      <a class="btn small" href="https://youcontrol.com.ua/catalog/company_details/${edrpou}/" target="_blank" rel="noopener">YouControl</a>
       <span class="s" style="align-self:center">перевірити компанію в реєстрах за ЄДРПОУ</span></div>` : "";
   const w = document.createElement("div"); w.className = "modal";
   w.innerHTML = `<div class="card" style="width:min(620px,94vw)"><h3 style="margin-top:0">ℹ️ ${esc(meta.customer || "Замовник")}</h3>

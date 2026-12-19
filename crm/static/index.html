@@ -213,6 +213,23 @@ td .who{display:flex;align-items:center;gap:10px}
   <link rel="stylesheet" href="/crm/static/theme.css" />
   <script src="/crm/static/theme.js"></script>
 <script src="/crm/static/shell.js" defer></script>
+<style>
+:root{--card:#152237;--card-h:#1a2c45;--muted:#a7b8cf;--dim:#91a6bf;--grad-btn:#215fcf;--radius:10px}
+body{background:#0b1321}
+.btn.primary,.btn.primary:hover{box-shadow:none}
+.btn.primary:hover{background:#194fae}
+.toolbar{gap:12px;padding-bottom:16px}
+.toolbar .search{flex:1 1 260px;max-width:440px;min-width:0}
+.toolbar .search input{min-width:0;width:100%}
+.toolbar select,.toolbar .btn,.toolbar .search{min-height:40px;border-radius:9px}
+.col{background:#101b2c;border-radius:12px}
+.card{border-radius:9px;box-shadow:none}
+#app :focus-visible{outline:2px solid #93c5fd;outline-offset:3px}
+@media(max-width:640px){
+  .toolbar{padding:14px;gap:10px}
+  .toolbar .search,.toolbar #fAssignee,.toolbar #passAllBtn{flex:1 1 100%;max-width:100%;justify-content:center}
+}
+</style>
 </head>
 <body>
 
@@ -232,9 +249,9 @@ td .who{display:flex;align-items:center;gap:10px}
 <!-- ДОДАТОК -->
 <div id="app" class="hidden">
   <header>
-    <div class="ptitle">📋 Задачі</div>
+    <div class="ptitle">Задачі</div>
     <nav>
-      <button data-view="board" class="active">Задачі</button>
+      <button data-view="board" class="active">Дошка</button>
       <button data-view="team" id="navTeam" class="hidden">Команда</button>
     </nav>
     <span class="sp"></span>
@@ -243,14 +260,26 @@ td .who{display:flex;align-items:center;gap:10px}
     <button class="hidden" id="pwBtn" type="button"></button>
   </header>
 
-  <section id="view-board">
+  <section id="overview" class="hidden">
+    <div class="overview-top"><h1>Мої задачі</h1><a href="/crm/?view=board">Відкрити дошку →</a></div>
+    <div id="metrics"></div>
+    <div class="overview-grid">
+      <section class="box"><h2>Найближчі терміни</h2><div id="upcoming"></div></section>
+      <section class="box"><h2>Швидкі дії</h2>
+        <a href="/search">Знайти товар <span>→</span></a>
+        <a href="/excel">Імпортувати Excel або PDF <span>→</span></a>
+        <a href="/proposal">Відкрити пропозицію <span id="draft-size"></span></a>
+      </section>
+    </div>
+  </section>
+  <section id="view-board" class="hidden">
     <div class="toolbar">
       <div class="search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="fSearch" placeholder="Пошук задачі або #номер">
+        <input id="fSearch" type="search" aria-label="Пошук задач" placeholder="Назва задачі або #номер">
       </div>
-      <select id="fAssignee"></select>
-      <button class="btn" id="passAllBtn" title="Передати свої задачі іншій людині">🔁 Передати мої задачі</button>
+      <select id="fAssignee" aria-label="Фільтр за виконавцем"></select>
+      <button class="btn" id="passAllBtn" title="Передати свої задачі іншій людині">Передати мої задачі</button>
       <div class="stats" id="counts"></div>
     </div>
     <div class="board" id="board"></div>
@@ -433,18 +462,24 @@ async function start(){
   document.querySelector('header nav').classList.toggle('hidden', S.me.role !== 'admin');
   $('#botName').textContent = S.me.bot_username ? '@'+S.me.bot_username : '';
   window.cvitShell && window.cvitShell.refresh();
+  showView(onBoard ? 'board' : 'home');
   await loadUsers();
   await refresh();
   openFromHash();
 }
 
 // ---------- навігація ----------
-document.querySelectorAll('header nav button').forEach(b => b.onclick = () => showView(b.dataset.view));
+const onBoard = new URLSearchParams(location.search).get("view") === "board";
+document.querySelectorAll('header nav button').forEach(b => b.onclick = () => {
+  if (!onBoard && b.dataset.view === 'board') location.href = '/crm/?view=board';
+  else showView(b.dataset.view);
+});
 function showView(v){
   document.querySelectorAll('header nav button').forEach(b => b.classList.toggle('active', b.dataset.view===v));
+  $('#overview').classList.toggle('hidden', v!=='home');
   $('#view-board').classList.toggle('hidden', v!=='board');
   $('#view-team').classList.toggle('hidden', v!=='team');
-  $('.ptitle').textContent = v==='team' ? '👥 Команда' : '📋 Задачі';
+  $('.ptitle').textContent = v==='home' ? 'Огляд' : v==='team' ? 'Команда' : 'Задачі';
   if (v==='team') renderTeam();
 }
 
@@ -463,7 +498,33 @@ async function loadUsers(){
 $('#fAssignee').onchange = e => { S.filter = e.target.value; localStorage.setItem('crm_filter', S.filter); refresh(); };
 let searchT; $('#fSearch').oninput = () => { clearTimeout(searchT); searchT = setTimeout(refresh, 250); };
 
+function renderOverview(tasks){
+  const today = todayISO();
+  const open = tasks.filter(t => t.status !== 'done');
+  const dated = open.filter(t => t.due_date).sort((a,b) => a.due_date.localeCompare(b.due_date));
+  const metrics = [
+    ['Відкриті',open.length], ['У роботі',open.filter(t => t.status === 'in_progress').length],
+    ['На сьогодні',dated.filter(t => t.due_date === today).length],
+    ['Прострочені',dated.filter(t => t.due_date < today).length]
+  ];
+  $('#metrics').innerHTML = metrics.map(([name,n],i) =>
+    `<div class="box"><span>${name}</span><strong class="${i===3 && n ? 'late' : ''}">${n}</strong></div>`).join('');
+  const upcoming = $('#upcoming');
+  upcoming.innerHTML = dated.slice(0,6).map(t =>
+    `<button class="due-task" data-task="${Number(t.id)}"><span>${esc(t.title)}</span><time class="${t.due_date<today?'late':''}">${t.due_date===today?'Сьогодні':esc(fmtDate(t.due_date))}</time></button>`).join('')
+    || '<p>Немає відкритих задач із терміном.</p>';
+  upcoming.querySelectorAll('button').forEach(b => b.onclick = () => openTask(Number(b.dataset.task)));
+  try {
+    const items = JSON.parse(localStorage.getItem('cvit_picked_v2') || '{}');
+    $('#draft-size').textContent = Object.keys(items).length + ' поз. →';
+  } catch { $('#draft-size').textContent = '→'; }
+}
 async function refresh(){
+  if (!onBoard) {
+    try { renderOverview(await api('/tasks?assignee=me')); }
+    catch { $('#upcoming').textContent = 'Не вдалося оновити задачі. Повторимо автоматично.'; }
+    return;
+  }
   const qs = new URLSearchParams({assignee:S.filter, q:$('#fSearch').value});
   const [tasks, counts] = await Promise.all([api('/tasks?'+qs), api('/tasks/counts')]);
   S.tasks = tasks; renderBoard(); renderCounts(counts);
@@ -481,12 +542,12 @@ function cardHTML(t){
   let due = '';
   if (t.due_date) {
     const cls = t.status!=='done' && t.due_date < today ? 'over' : (t.status!=='done' && t.due_date === today ? 'soon' : '');
-    due = `<span class="tag ${cls}">⏰ ${fmtDate(t.due_date)}</span>`;
+    due = `<span class="tag ${cls}">${fmtDate(t.due_date)}</span>`;
   }
   const pend = !t.assignee_name ? `<span class="tag pending">${esc(t.pending_label || 'без виконавця')}</span>` : '';
-  return `<div class="card p-${t.priority} ${t.status==='done'?'done':''}" draggable="true" data-id="${t.id}">
+  return `<div class="card p-${t.priority} ${t.status==='done'?'done':''}" role="button" tabindex="0" draggable="true" data-id="${t.id}">
     <div class="t">${esc(t.title)}</div>
-    <div class="meta"><span class="id">#${t.id}</span>${t.priority==='high'?'<span class="tag hot">🔥 терміново</span>':''}${due}${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}${pend}
+    <div class="meta"><span class="id">#${t.id}</span>${t.priority==='high'?'<span class="tag hot">Терміново</span>':''}${due}${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}${pend}
       ${avatar(t.assignee_name, t.assignee_id)}</div>
   </div>`;
 }
@@ -498,6 +559,9 @@ function renderBoard(){
       ${list.map(cardHTML).join('') || `<div class="empty">${empty}</div>`}</div>`;
   }).join('');
   document.querySelectorAll('.card').forEach(c => {
+    c.onkeydown = e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); }
+    };
     c.onclick = () => openTask(+c.dataset.id);
     c.ondragstart = e => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); };
     c.ondragend = () => c.classList.remove('dragging');
@@ -517,7 +581,7 @@ function renderBoard(){
 }
 
 // ---------- модальне вікно задачі ----------
-function closeModal(){ $('#modalRoot').innerHTML=''; if (location.hash.startsWith('#task-')) history.replaceState(null,'',location.pathname); }
+function closeModal(){ $('#modalRoot').innerHTML=''; if (location.hash.startsWith('#task-')) history.replaceState(null,'',location.pathname+location.search); }
 function userOptions(sel, exclude, mustChoose){
   return (mustChoose ? `<option value="" disabled ${sel==null?'selected':''}>Оберіть виконавця…</option>`
           : (S.me.role==='admin' ? `<option value="">— без виконавця —</option>` : '')) +
@@ -630,7 +694,7 @@ function openTransfer(tasks, currentAssignee, isBulk){
        <div class="checklist">
        ${tasks.map(t=>`<label>
          <input type="checkbox" name="tid" value="${t.id}" checked>
-         <span>#${t.id} ${esc(t.title)}${t.due_date?` <span class="tag">⏰ ${fmtDate(t.due_date)}</span>`:''}</span></label>`).join('')}
+         <span>#${t.id} ${esc(t.title)}${t.due_date?` <span class="tag">${fmtDate(t.due_date)}</span>`:''}</span></label>`).join('')}
        </div>`
     : `<div class="hint">#${tasks[0].id} ${esc(tasks[0].title)}</div>`;
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="passForm" style="width:min(520px,100%)">
@@ -661,7 +725,7 @@ $('#passAllBtn').onclick = async () => {
   openTransfer(mine, S.me.id, true);
 };
 
-function openFromHash(){ if (location.hash === '#profile') { history.replaceState(null,'',location.pathname); openProfile(S.me); return; }
+function openFromHash(){ if (location.hash === '#profile') { history.replaceState(null,'',location.pathname+location.search); openProfile(S.me); return; }
   const m = location.hash.match(/^#task-(\d+)$/); if (m) openTask(+m[1]); }
 window.addEventListener('hashchange', openFromHash);
 document.addEventListener('keydown', e => { if (e.key==='Escape') closeModal(); });
@@ -732,7 +796,7 @@ $('#newUserForm').onsubmit = async e => {
 };
 
 // автооновлення дошки
-setInterval(() => { if (S.me && !$('#view-board').classList.contains('hidden') && !$('#modalRoot').innerHTML && !document.hidden) refresh().catch(()=>{}); }, 20000);
+setInterval(() => { if (S.me && $('#view-team').classList.contains('hidden') && !$('#modalRoot').innerHTML && !document.hidden) refresh().catch(()=>{}); }, 20000);
 start();
 </script>
 </body>
