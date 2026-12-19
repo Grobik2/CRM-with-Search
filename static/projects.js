@@ -54,6 +54,8 @@ async function api(path = "", body, method) {
     throw Error("Увійдіть у CRM");
   }
   const d = await r.json();
+  if ([403, 404].includes(r.status))
+    throw Object.assign(Error(d.detail || "Доступ закрито"), { denied: true });
   if (!r.ok)
     throw Error(
       typeof d.detail === "string" ? d.detail : "Перевірте введені дані",
@@ -67,11 +69,13 @@ async function reload() {
   $("#create").hidden = tech;
   const tabs = [
     ["list", "Проєкти"],
+    ["chat", "Чати"],
     ["stock", "Каталог"],
     ["alerts", "Сповіщення · " + state.alerts.filter((a) => !a.seen).length],
   ];
   if (!tech) tabs.push(["assistant", "ШІ-інженер"], ["bin", "Кошик"]);
   if (admin) tabs.push(["manage", "Керування"]);
+  setTimeout(() => refreshCounts().catch(() => {}), 0);
   $("#tabs").innerHTML = tabs
     .map(([k, v]) => btn(v, "tab:" + k, tab === k ? "active" : ""))
     .join("");
@@ -119,6 +123,7 @@ async function detail(id) {
   current = { ...p, id };
   const owner = admin || j.owner === state.uid;
   let html = `<div class="row">${btn("← До списку", "tab:list")}<span class="badge">${state.stages[j.stage]}</span></div><h1 style="margin-top:20px">${esc(j.name)}</h1>`;
+  html += btn("Обговорення проєкту", "discuss:" + id);
   if (tech)
     html += panel(
       p.lines
@@ -290,6 +295,7 @@ async function scan() {
   }
 }
 async function show(which) {
+  if (which === "chat") return openChat();
   tab = which;
   await reload();
   if (tab === "list" || tab === "bin") list();
@@ -347,6 +353,8 @@ async function show(which) {
   }
 }
 async function action(code) {
+  if (code.startsWith("discuss:"))
+    return openChat("project/" + code.split(":")[1]);
   const [op, a, b] = code.split(":"),
     id = Number(a);
   if (op === "tab") return show(a);
@@ -561,6 +569,7 @@ document.addEventListener("click", async (e) => {
 });
 async function start() {
   const query = new URLSearchParams(location.search);
+  if (query.has("chat")) return openChat();
   if (query.get("site") && query.get("sku")) {
     await show("stock");
     $("#stockQ").value = query.get("sku");
@@ -571,3 +580,150 @@ async function start() {
   } else await show("list");
 }
 start().catch(report);
+
+let counts = {},
+  drafts = new Map();
+async function refreshCounts() {
+  if (document.hidden || !state) return;
+  counts = await api("/chat");
+  const badge = $('[data-fn="tab:chat"]');
+  const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  if (badge) badge.textContent = "Чати" + (total ? " · " + total : "");
+  for (const opt of document.querySelectorAll("#rooms option")) {
+    const n = counts[opt.value];
+    opt.textContent = opt.dataset.label + (n ? " (" + n + ")" : "");
+  }
+}
+setInterval(() => refreshCounts().catch(() => {}), 10000);
+async function openChat(room = "team/0") {
+  tab = "chat";
+  await reload();
+  const group = (title, rows) =>
+    `<optgroup label="${title}">${rows.map(([key, label]) => `<option value="${key}" data-label="${esc(label)}">${esc(label)}</option>`).join("")}</optgroup>`;
+  screenEl.innerHTML =
+    panel(`<h2>Командний чат</h2><select id="rooms" aria-label="Розмова">
+ ${group("Команда", [["team/0", "Загальний чат"]])}
+ ${group(
+   "Особисті",
+   state.people
+     .filter((x) => x.id !== state.uid)
+     .map((x) => ["dm/" + x.id, x.name + " · №" + x.id]),
+ )}
+ ${group(
+   "Проєкти",
+   state.jobs
+     .filter((x) => !x.archived)
+     .map((x) => ["project/" + x.id, x.name + " · №" + x.id]),
+ )}
+ </select><p id="audience" class="muted"></p><button id="older" hidden>Показати попередні</button>
+ <div id="thread" role="log" aria-label="Повідомлення"></div>
+ <form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small>`);
+  const select = $("#rooms"),
+    log = $("#thread"),
+    form = $("#compose"),
+    field = form.querySelector("textarea"),
+    older = $("#older"),
+    status = $("#chatStatus");
+  select.value = room;
+  if (!select.value) {
+    screenEl.textContent = "Чат недоступний";
+    return;
+  }
+  select.onchange = () => openChat(select.value).catch(report);
+  $("#audience").textContent = room.startsWith("dm")
+    ? "Лише ви та співрозмовник"
+    : room.startsWith("project")
+      ? "Команда проєкту й адміністратори, включно з майбутніми учасниками"
+      : "Усі працівники, включно з монтажниками";
+  field.value = drafts.get(room) || "";
+  field.oninput = () => drafts.set(room, field.value);
+  field.onkeydown = (e) => {
+    if (
+      e.key === "Enter" &&
+      !e.shiftKey &&
+      !e.isComposing &&
+      matchMedia("(pointer:fine)").matches
+    ) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  };
+  const path = "/chat/" + room;
+  let first = 0,
+    last = 0,
+    seen = 0,
+    busy = false,
+    jump = true;
+  const bottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 45;
+  async function poll(back = false) {
+    if (busy || !log.isConnected || document.hidden) return;
+    busy = true;
+    try {
+      const rows = await api(
+        path + (back ? "?before=" + first : "?after=" + last),
+      );
+      if (!log.isConnected) return;
+      const height = log.scrollHeight,
+        follow = jump || bottom();
+      if (back || !last) older.hidden = rows.length < 50;
+      if (rows.length) {
+        const html = rows
+          .map(
+            (m) =>
+              `<article class="${m.author === state.uid ? "mine" : ""}"><small>${esc(m.name || "Працівник")} · ${esc(m.stamp)}</small>${esc(m.body)}</article>`,
+          )
+          .join("");
+        log.insertAdjacentHTML(back ? "afterbegin" : "beforeend", html);
+        if (!first || back) first = rows[0].id;
+        if (back) log.scrollTop += log.scrollHeight - height;
+        else {
+          last = rows.at(-1).id;
+          if (follow) log.scrollTop = log.scrollHeight;
+          jump = false;
+        }
+      }
+      status.textContent = !last
+        ? "Тут ще немає повідомлень"
+        : bottom()
+          ? ""
+          : "Прокрутіть донизу для останніх повідомлень";
+      if (last > seen && bottom() && !document.hidden) {
+        await api(path + "/seen?upto=" + last, {});
+        seen = last;
+        await refreshCounts();
+      }
+    } catch (e) {
+      status.textContent = e.message;
+      if (e.denied) {
+        log.replaceChildren();
+        form.remove();
+        clearInterval(timer);
+      }
+    } finally {
+      busy = false;
+    }
+  }
+  older.onclick = () => poll(true);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (!field.value.trim() || field.disabled) return;
+    field.disabled = true;
+    try {
+      await api(path, { body: field.value });
+      drafts.delete(room);
+      field.value = "";
+      jump = true;
+      await poll();
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      field.disabled = false;
+      if (field.isConnected) field.focus();
+    }
+  };
+  const timer = setInterval(
+    () => (log.isConnected ? poll() : clearInterval(timer)),
+    3000,
+  );
+  await poll();
+}

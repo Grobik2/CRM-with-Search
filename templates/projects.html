@@ -207,6 +207,51 @@
           flex: auto;
         }
       }
+      #thread {
+        height: clamp(240px, 46dvh, 650px);
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 8px;
+        overflow-anchor: none;
+      }
+      #thread article {
+        background: var(--selection);
+        border-radius: 14px 14px 14px 3px;
+        padding: 10px 14px;
+        margin: 8px 0;
+        width: fit-content;
+        max-width: 86%;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #thread article.mine {
+        background: #235fcd;
+        color: white;
+        margin-left: auto;
+        border-radius: 14px 14px 3px 14px;
+      }
+      #thread small {
+        display: block;
+        color: inherit;
+        opacity: 0.85;
+        margin-bottom: 5px;
+      }
+      #compose {
+        display: flex;
+        align-items: end;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      #compose textarea {
+        min-height: 54px;
+        flex: 1;
+        min-width: 0;
+        resize: vertical;
+      }
+      #rooms {
+        width: 100%;
+        max-width: 100%;
+      }
     </style>
   </head>
   <body>

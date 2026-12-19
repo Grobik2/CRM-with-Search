@@ -266,6 +266,7 @@ body{background:#0b1321}
     <div class="overview-grid">
       <section class="box"><h2>Найближчі терміни</h2><div id="upcoming"></div></section>
       <section class="box"><h2>Швидкі дії</h2>
+        <a href="/projects?chat">Командний чат <span>→</span></a>
         <a href="/projects">Проєкти та сповіщення <span>→</span></a>
         <a href="/search">Знайти товар <span>→</span></a>
         <a href="/excel">Імпортувати Excel або PDF <span>→</span></a>
@@ -464,7 +465,7 @@ async function start(){
   $('#botName').textContent = S.me.bot_username ? '@'+S.me.bot_username : '';
   window.cvitShell && window.cvitShell.refresh();
   showView(onBoard ? 'board' : 'home');
-  if (S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href="/projects"])').forEach(a=>a.style.display="none");
+  if (S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href^="/projects"])').forEach(a=>a.style.display="none");
   await loadUsers();
   await refresh();
   openFromHash();

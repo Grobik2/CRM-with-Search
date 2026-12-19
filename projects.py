@@ -28,6 +28,9 @@ user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, room TEXT NOT NULL, author INTEGER NOT NULL, body TEXT NOT NULL, stamp TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS messages_room ON messages(room,id);
+CREATE TABLE IF NOT EXISTS chat_seen(uid INTEGER, room TEXT, upto INTEGER, PRIMARY KEY(uid,room));
 CREATE TABLE IF NOT EXISTS jobs(
  id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, rev INTEGER NOT NULL,
  payload TEXT NOT NULL, modified TEXT NOT NULL, archived INTEGER DEFAULT 0);
@@ -759,3 +762,91 @@ def monitor(u=admin):
         free=round(shutil.disk_usage(".").free / 1e9, 1),
         events=db.q("SELECT * FROM events ORDER BY id DESC LIMIT 80"),
     )
+
+
+def channel(c, u, kind, target):
+    if kind == "team" and target == 0:
+        return "team"
+    if kind == "project":
+        read(c, target, u)
+        return f"p:{target}"
+    if (
+        kind == "dm"
+        and target != u["id"]
+        and c.execute(
+            "SELECT 1 FROM users WHERE id=? AND active=1", (target,)
+        ).fetchone()
+    ):
+        a, b = sorted([target, u["id"]])
+        return f"d:{a}:{b}"
+    raise HTTPException(404, "Чат недоступний")
+
+
+@router.get("/chat")
+def inbox(u=user):
+    uid = u["id"]
+    rooms = {"team": "team/0"}
+    for r in db.q("SELECT id FROM users WHERE active=1 AND id<>?", (uid,)):
+        a, b = sorted([uid, r["id"]])
+        rooms[f"d:{a}:{b}"] = f'dm/{r["id"]}'
+    for r in db.q(
+        """SELECT id FROM jobs WHERE archived=0 AND
+        (? OR owner=? OR json_extract(payload,'$.lead')=? OR EXISTS
+        (SELECT 1 FROM json_each(jobs.payload,'$.team') WHERE value=?))""",
+        (u["role"] == "admin", uid, uid, uid),
+    ):
+        rooms[f'p:{r["id"]}'] = f'project/{r["id"]}'
+    return {
+        rooms[r["room"]]: r["n"]
+        for r in db.q(
+            """SELECT m.room,count(*) n FROM messages m
+        LEFT JOIN chat_seen s ON s.room=m.room AND s.uid=?
+        WHERE m.author<>? AND m.id>coalesce(s.upto,0) GROUP BY m.room""",
+            (uid, uid),
+        )
+        if r["room"] in rooms
+    }
+
+
+@router.get("/chat/{kind}/{target}")
+def messages(kind: str, target: int, after: int = 0, before: int = 0, u=user):
+    with db.connect() as c:
+        room = channel(c, u, kind, target)
+        order = "ASC" if after else "DESC"
+        rows = c.execute(
+            f"""SELECT m.id,m.author,m.body,m.stamp,u.name FROM messages m
+            LEFT JOIN users u ON u.id=m.author WHERE m.room=? AND m.id>? AND m.id<?
+            ORDER BY m.id {order} LIMIT 50""",
+            (room, after, before or 9223372036854775807),
+        ).fetchall()
+        return [dict(x) for x in (rows if after else reversed(rows))]
+
+
+class Message(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+
+
+@router.post("/chat/{kind}/{target}")
+def send_message(kind: str, target: int, data: Message, u=user):
+    if not data.body.strip():
+        raise HTTPException(422, "Введіть повідомлення")
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        room = channel(c, u, kind, target)
+        mid = c.execute(
+            "INSERT INTO messages(room,author,body,stamp) VALUES(?,?,?,?)",
+            (room, u["id"], data.body.strip(), db.now()),
+        ).lastrowid
+        return {"id": mid}
+
+
+@router.post("/chat/{kind}/{target}/seen")
+def mark_seen(kind: str, target: int, upto: int, u=user):
+    with db.connect() as c:
+        room = channel(c, u, kind, target)
+        c.execute(
+            """INSERT INTO chat_seen SELECT ?,room,id FROM messages WHERE room=? AND id=?
+            ON CONFLICT(uid,room) DO UPDATE SET upto=max(upto,excluded.upto)""",
+            (u["id"], room, upto),
+        )
+        return {"ok": True}

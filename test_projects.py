@@ -138,3 +138,32 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(p.history("Brain", "AA", 30, self.u), [])
         self.assertEqual(p.overview(self.u)["alerts"], [])
         self.assertTrue(engine.search_product("Camera"))
+
+    def test_chat(self):
+        m = p.Message(body="Привіт")
+        mid = p.send_message("dm", 3, m, self.u)["id"]
+        self.assertEqual(p.inbox(self.tech), {"dm/1": 1})
+        self.assertEqual(p.inbox(self.other), {})
+        self.assertEqual(p.messages("dm", 3, u=self.other), [])
+        self.assertEqual(p.messages("dm", 1, u=self.tech)[0]["id"], mid)
+        p.mark_seen("dm", 1, mid, self.tech)
+        self.assertFalse(p.inbox(self.tech))
+        p.send_message("project", self.j, m, self.tech)
+        self.assertEqual(p.inbox(self.u), {f"project/{self.j}": 1})
+        with self.assertRaises(HTTPException):
+            p.messages("project", self.j, u=self.other)
+        self.data.rev = 1
+        self.data.team = []
+        p.update(self.j, self.data, self.u)
+        with self.assertRaises(HTTPException):
+            p.send_message("project", self.j, m, self.tech)
+
+    def test_team_history(self):
+        for i in range(51):
+            p.send_message("team", 0, p.Message(body=str(i)), self.u)
+        page = p.messages("team", 0, u=self.tech)
+        self.assertEqual(len(page), 50)
+        self.assertEqual(
+            p.messages("team", 0, before=page[0]["id"], u=self.tech)[0]["body"], "0"
+        )
+        self.assertEqual(p.messages("team", 0, after=page[-1]["id"], u=self.tech), [])
