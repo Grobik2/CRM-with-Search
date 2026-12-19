@@ -19,7 +19,8 @@ from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from sync_engine import PartnerSyncEngine, PRICES_DIR
+from sync_engine import PartnerSyncEngine, PRICES_DIR, AI_MODEL, AI_URL
+from offer_review import ReviewRequest, review
 from web_search_util import search_web, format_web_context
 from html_price_compare import (
     extract_products_from_excel,
@@ -472,6 +473,11 @@ async def api_web_search(q: str = "", parse: int = 1):
     if not res.get("serper"):
         lines.append("Додайте SERPER_API_KEY у .env, щоб шукати через Google і Google Shopping (зараз лише DuckDuckGo).")
     return {"ok": True, "summary": " ".join(lines), **res, "catalog": ours}
+
+
+@app.post("/api/offer-review")
+def api_offer_review(data: ReviewRequest):
+    return review(data, engine.ai_key, AI_URL, AI_MODEL)
 
 
 @app.post("/api/chat")

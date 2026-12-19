@@ -585,6 +585,13 @@
       .search-box #btn-export { grid-column:1/-1 }
     }
   </style>
+<style>
+    .review-label {display:inline-block;margin:4px 4px 0 6px;padding:3px 8px;font:600 12px/1.45 system-ui;border-radius:7px;color:var(--link);background:var(--selection)}
+    .review-label.code {color:var(--positive);background:rgba(20,170,120,.11)}
+    .review-label.warn {color:var(--danger);background:rgba(220,80,80,.1)}
+    .review-option,.review-note {display:block;margin:12px 0;color:var(--muted);font-size:.85rem}
+    .review-option input {width:auto;accent-color:#2463cc}
+  </style>
 </head>
 <body>
   <header>
@@ -634,6 +641,12 @@
           <button id="reset-filters" type="button">Скинути фільтри</button>
         </div>
         
+        {% if ai_enabled %}
+        <label class="review-option"><input type="checkbox" id="review-ai">
+          Перевіряти неоднозначні збіги з ШІ в інтернеті та кабінетах.
+          Groq отримає запит і до 10 назв товарів за пошук.
+        </label>
+        {% endif %}
         {% if partner_sites %}
         <details class="partner-links">
           <summary>Пошук на сайтах партнерів</summary>
@@ -1177,6 +1190,71 @@
     const webBox = document.getElementById("web-box");
     const escH = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
     const fmtUah = v => new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 0 }).format(v) + " грн";
+    // External searches only. Match model codes locally before optional AI review.
+    const reviewSwitch = document.getElementById("review-ai");
+    reviewSwitch?.addEventListener("change", () => {
+      if (!reviewSwitch.checked) {
+        document.querySelectorAll(".review-note,.review-label.model").forEach(node => node.remove());
+      }
+    });
+    function reviewOffers(query, offers, nodes) {
+      if (!offers.length || nodes.length !== offers.length) return;
+      const model = query.replace(/[\s‐‑–—-]/g, "").toUpperCase();
+      const isCode = /^[A-Z0-9]{5,48}$/.test(model) && /[A-Z]/.test(model) && /\d/.test(model);
+      const pattern = isCode && new RegExp("(^|[^A-Z0-9])" + model.split("").join("[\\s‐‑–—-]*") + "(?![A-Z0-9]|[-‐‑–—][A-Z0-9])", "i");
+      const candidates = new Map(), matches = [];
+      const mark = (i, text, kind) => {
+        const label = document.createElement("span");
+        label.className = "review-label " + kind;
+        label.textContent = text;
+        nodes[i].appendChild(label);
+      };
+      offers.forEach((offer, i) => {
+        const title = String(offer.title || offer.name || "").trim();
+        const accessory = /сумісн|чохол|кабель|адаптер|кронштейн|compatible|replacement|\bfor\b|для\s/i.test(title);
+        if (pattern && !accessory && (pattern.test(title) || pattern.test(offer.sku || ""))) {
+          mark(i, "Збіг коду", "code");
+          if (Number(offer.price) > 0) matches.push({i, price:Number(offer.price)});
+        } else if (title) {
+          const key = title.slice(0,180);
+          if (!candidates.has(key)) candidates.set(key, []);
+          candidates.get(key).push(i);
+        }
+      });
+      if (matches.length >= 3) {
+        matches.sort((a,b) => a.price - b.price);
+        const mid = Math.floor(matches.length / 2);
+        const median = (matches[mid].price + matches[Math.floor((matches.length-1)/2)].price) / 2;
+        for (const m of matches) {
+          if (m.price < median * .7) mark(m.i, "Перевірте ціну · понад 30% нижче медіани збігів коду", "warn");
+        }
+      }
+      if (!reviewSwitch?.checked || !candidates.size || query !== qEl.value.trim()) return;
+      const note = document.createElement("div");
+      note.className = "review-note";
+      note.setAttribute("role", "status");
+      webBox.prepend(note);
+      if (query.length < 2 || query.length > 160) {
+        note.textContent = "Для перевірки ШІ введіть від 2 до 160 символів.";
+        return;
+      }
+      const titles = Array.from(candidates.keys()).slice(0,10);
+      note.textContent = "ШІ звіряє назви з вашим запитом…";
+      const labels = {likely:"Ймовірний збіг", alternative:"Можливий аналог",
+                      different:"Інший товар", uncertain:"Бракує даних"};
+      fetch("/api/offer-review", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({query,titles})})
+        .then(r => r.json()).then(data => {
+          if (!note.isConnected || !reviewSwitch.checked || query !== qEl.value.trim()) { note.remove(); return; }
+          if (!data.available || data.labels.length !== titles.length) throw Error();
+          data.labels.forEach((label,k) => {
+            for (const i of candidates.get(titles[k])) mark(i, "ШІ · " + labels[label], "model");
+          });
+          note.textContent = "ШІ перевірив назв: " + titles.length + " з " + candidates.size +
+            ". Перевірте характеристики перед замовленням.";
+        }).catch(() => { note.textContent = "ШІ недоступний. Усі пропозиції залишилися на місці."; });
+    }
+
     function webItem(x, cheapest) {
       const price = x.price ? `<span class="p">${fmtUah(x.price)}<small>${x.price_from_page ? "зі сторінки" : escH(x.source || "")}</small></span>` : "";
       const meta = `<b>${escH(x.shop || x.domain)}</b>${x.shop && x.shop !== x.domain ? " · " + escH(x.domain) : ""}${x.availability ? " · " + escH(x.availability) : ""}`;
@@ -1205,6 +1283,7 @@
         currentPage = 1; totalPages = (d.catalog || []).length ? 1 : 0;
         pager.classList.remove("show");
         renderCards(d.catalog || []);
+        reviewOffers(q, [...d.priced, ...d.others], webBox.querySelectorAll(".web-item .t"));
       } catch (e) {
         status.textContent = "Помилка мережі";
       } finally {
@@ -1251,6 +1330,7 @@
       webBox.classList.add("show");
       currentPage = 1; totalPages = items.length ? 1 : 0; pager.classList.remove("show");
       if (items.length || d.done) renderCards(items);
+      if (d.done) reviewOffers(d.q || "", items, results.querySelectorAll(".card .name"));
       if (!items.length && d.done) results.innerHTML = '<div class="empty">У кабінетах нічого не знайдено.</div>';
       else if (!items.length) results.innerHTML = "";
     }
