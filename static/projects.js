@@ -74,6 +74,8 @@ async function reload() {
     ["alerts", "Сповіщення · " + state.alerts.filter((a) => !a.seen).length],
   ];
   if (!tech) tabs.push(["assistant", "ШІ-інженер"], ["bin", "Кошик"]);
+  if (!tech) tabs.push(["orders", "Закупівлі"]);
+  if (admin) tabs.push(["dashboard", "Дашборд"]);
   if (admin) tabs.push(["manage", "Керування"]);
   setTimeout(() => refreshCounts().catch(() => {}), 0);
   $("#tabs").innerHTML = tabs
@@ -136,7 +138,7 @@ async function detail(id) {
   else {
     const f = p.finance;
     html +=
-      `<div class="actions"><a class="action primary" href="/proposal?project=${id}">Редагувати КП · v${p.rev}</a>${btn("Копіювати", "copy")}${owner ? btn("У кошик", "trash") : ""}</div>` +
+      `<div class="actions"><a class="action primary" href="/proposal?project=${id}">Редагувати КП · v${p.rev}</a>${btn("Закупівлі", "buy:" + id)}${btn("Копіювати", "copy")}${owner ? btn("У кошик", "trash") : ""}</div>` +
       tiles([
         ["Товари", money(f.goods)],
         ["Роботи", money(f.work)],
@@ -300,6 +302,8 @@ async function show(which) {
   await reload();
   if (tab === "list" || tab === "bin") list();
   if (tab === "stock") stock();
+  if (tab === "dashboard") return dashboard();
+  if (tab === "orders") return purchases(0);
   if (tab === "alerts")
     screenEl.innerHTML = panel(
       `<h2>Сповіщення</h2><div class="actions">${btn("Позначити прочитаними", "seen")}${btn(state.telegram ? "Вимкнути Telegram" : "Увімкнути Telegram", "tg")}</div><p class="muted">Для зведень потрібен налаштований бот і прив’язаний чат. У Telegram надходить лише кількість нових подій.</p>` +
@@ -359,6 +363,7 @@ async function action(code) {
     id = Number(a);
   if (op === "tab") return show(a);
   if (op === "open") return detail(id);
+  if (op === "buy") return purchases(id);
   if (op === "copy") {
     const files =
       !!current.files.length &&
@@ -1093,4 +1098,173 @@ function groupForm(g = {}) {
     }
   };
   dialog.showModal();
+}
+
+async function dashboard() {
+  const { jobs, staff, orders } = await api("/dashboard");
+  screenEl.innerHTML =
+    `<div class="row"><h2>Огляд керівника</h2><select style="width:auto" id="period"><option value="active">Активні проєкти</option><option value="all">Усі етапи</option>${options(state.stages.map((name, id) => ({ name, id })))}</select></div><div id="planTotals"></div>` +
+    panel(
+      `<div class="row"><h2>Доставки · усі проєкти</h2>${btn("Усі закупівлі", "tab:orders")}</div><div class="line">Очікуємо · ${orders.pending}　 У дорозі · ${orders.transit}　 Прострочено · ${orders.late}</div>`,
+    ) +
+    panel(
+      '<h2>Завантаженість команди</h2><p class="muted">Відкриті задачі та активні проєкти відповідального</p>' +
+        staff
+          .map(
+            (s) =>
+              `<div class="line"><strong>${esc(s.name)}<small>Проєктів · ${jobs.filter((j) => j.lead === s.id && j.stage !== 5).length}</small></strong><progress max="${Math.max(1, staff[0].tasks)}" value="${s.tasks}" style="accent-color:var(--link);max-width:100%"></progress> Задач · ${s.tasks} <span style="color:${s.late ? "var(--danger)" : "inherit"}">Прострочено · ${s.late}</span></div>`,
+          )
+          .join("") +
+        '<p class="muted">Довжина смуги показує кількість задач відносно найбільшої кількості в команді.</p>',
+    ) +
+    '<div id="balances"></div>';
+  const filter = $("#period");
+  function draw() {
+    const rows = jobs.filter(
+      (j) =>
+        filter.value === "all" ||
+        (filter.value === "active" ? j.stage !== 5 : j.stage === +filter.value),
+    );
+    const known = rows.filter((j) => j.profit != null && j.total > 0);
+    const sum = (a, k) => a.reduce((s, j) => s + j[k], 0);
+    const profit = sum(known, "profit");
+    $("#planTotals").innerHTML =
+      tiles([
+        ["Проєкти", rows.length],
+        ["Сума КП", money(sum(rows, "total"))],
+        ["Плановий прибуток", money(known.length ? profit : null)],
+        [
+          "Планова маржа",
+          known.length
+            ? ((100 * profit) / sum(known, "total")).toFixed(1) + " %"
+            : "—",
+        ],
+      ]) +
+      `<p class="muted">Прибуток і маржа за кошторисами з повною собівартістю та додатною сумою · ${known.length} із ${rows.length}. Фактичні оплати не враховано.</p>`;
+    $("#balances").innerHTML = panel(
+      "<h2>Економіка проєктів</h2>" +
+        (rows
+          .map(
+            (j) =>
+              `<div class="line"><strong>${esc(j.name)}<small>${esc(byId(j.lead))} · ${esc(state.stages[j.stage])}</small></strong>КП · ${money(j.total)} <span style="color:${j.profit < 0 ? "var(--danger)" : "inherit"}">Прибуток · ${money(j.profit)}</span>${btn("Відкрити", "open:" + j.id)}</div>`,
+          )
+          .join("") || "Немає проєктів"),
+    );
+  }
+  filter.onchange = draw;
+  draw();
+}
+
+async function purchases(job) {
+  const d = await api("/orders?job=" + job),
+    j = state.jobs.find((x) => x.id === job);
+  const groups = new Map();
+  for (const x of d.available) {
+    const vendor = x.site || "";
+    if (!groups.has(vendor)) groups.set(vendor, []);
+    groups.get(vendor).push(x);
+  }
+  const groupsList = [...groups];
+  const line = (x) =>
+    `<b>${esc(x.name)}</b> · ${esc(x.sku)} · ${x.qty} ${esc(x.unit)} × ${money(x.price)} = ${money(x.qty * x.price)}`;
+  screenEl.innerHTML =
+    `<div class="row"><h2>Закупівлі ${j ? "· " + esc(j.name) : ""}</h2>${j ? btn("До проєкту", "open:" + job) : btn("Обрати проєкт", "tab:list")}</div>
+ <p class="muted">Внутрішній облік. Замовлення постачальникам надсилайте окремо. ${j ? "Виберіть товари з кошторису." : "Для створення відкрийте проєкт → Закупівлі."}</p>` +
+    groupsList
+      .map(([vendor, items], i) =>
+        panel(`<form data-buy="${i}"><label>Постачальник<input name="vendor" maxlength="120" required value="${esc(vendor)}"></label>
+ ${items.map((x, n) => `<label class="line"><input type="checkbox" name="item" value="${n}" ${x.price > 0 ? "checked" : "disabled"}><span>${line(x)} ${x.price > 0 ? "" : "· задайте ціну в КП"}</span></label>`).join("")}
+ <button class="primary">Створити чернетку</button></form>`),
+      )
+      .join("") +
+    `<div class="actions"><input id="supplierQ" placeholder="Постачальник, проєкт, ТТН або товар"><select id="shipment"><option value="">Усі статуси</option><option value="late">Прострочені</option>${options(d.states.map((name, id) => ({ name, id })))}</select></div><div id="shipments"></div>`;
+  const filter = $("#shipment"),
+    q = $("#supplierQ");
+  function draw() {
+    $("#shipments").innerHTML =
+      d.orders
+        .filter(
+          (x) =>
+            (!filter.value ||
+              (filter.value === "late"
+                ? x.late
+                : x.status === +filter.value)) &&
+            [
+              x.vendor,
+              x.project,
+              x.tracking,
+              ...x.lines.flatMap((y) => [y.name, y.sku]),
+            ]
+              .join(" ")
+              .toLowerCase()
+              .includes(q.value.toLowerCase()),
+        )
+        .map((x) =>
+          panel(`<div class="row"><strong>№${x.id} · ${esc(x.vendor)}</strong><b>${money(x.total)}</b></div>
+ <p>${esc(x.project)} · КП v${x.source_rev} · ${d.states[x.status]} ${x.archived ? "· Проєкт у кошику" : ""}</p>
+ ${x.late ? '<b style="color:var(--danger)">Доставка прострочена</b>' : ""}
+ ${x.changed ? "<p>Кошторис змінився. Перевірте позиції перед замовленням.</p>" : ""}
+ <details><summary>Товари · ${x.lines.length}</summary>${x.lines.map((y) => "<p>" + line(y) + "</p>").join("")}</details>
+ <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
+   d.states.map((name, id) => ({ name, id })),
+   x.status,
+ )}</select></label>
+ <label>Очікуємо до<input type="date" name="eta" value="${esc(x.eta)}"></label>
+ <label>ТТН<input name="tracking" maxlength="120" value="${esc(x.tracking)}"></label>
+ <label>Примітка<input name="note" maxlength="500" value="${esc(x.note)}"></label></div>
+ <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`),
+        )
+        .join("") || panel("Замовлень немає");
+  }
+  filter.onchange = q.oninput = draw;
+  draw();
+  screenEl
+    .querySelectorAll("form[data-buy]")
+    .forEach((f) => (f.onsubmit = submit));
+  $("#shipments").onsubmit = submit;
+  async function submit(e) {
+    e.preventDefault();
+    const f = e.target,
+      form = new FormData(f),
+      b = f.querySelector("button");
+    const oid = +f.dataset.order;
+    b.disabled = true;
+    try {
+      if (oid) {
+        const x = d.orders.find((x) => x.id === oid);
+        if (
+          form.get("status") === "4" &&
+          !confirm(
+            "Скасувати замовлення й повернути позиції до списку доступних?",
+          )
+        )
+          return;
+        await api(
+          "/orders/" + oid,
+          {
+            ...Object.fromEntries(form),
+            eta: form.get("eta") || null,
+            version: x.version,
+          },
+          "PUT",
+        );
+      } else {
+        const keys = form
+          .getAll("item")
+          .map((i) => groupsList[f.dataset.buy][1][i].key);
+        if (!keys.length) throw Error("Виберіть товари");
+        await api("/orders/" + job, {
+          vendor: form.get("vendor"),
+          keys,
+          rev: d.rev,
+        });
+      }
+      $("#error").textContent = "";
+      await purchases(job);
+    } catch (err) {
+      report(err);
+    } finally {
+      b.disabled = false;
+    }
+  }
 }

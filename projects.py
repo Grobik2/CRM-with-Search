@@ -37,6 +37,8 @@ user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS supplier_orders(id INTEGER PRIMARY KEY,job INTEGER,source_rev INTEGER,vendor TEXT,lines TEXT,status INTEGER,eta TEXT,tracking TEXT,note TEXT,version INTEGER,updated TEXT,actor INTEGER);
+CREATE INDEX IF NOT EXISTS supplier_orders_job ON supplier_orders(job);
 CREATE TABLE IF NOT EXISTS client_sales(id INTEGER PRIMARY KEY, ref TEXT, day TEXT, document TEXT, description TEXT, cents INTEGER, author INTEGER, UNIQUE(ref,document,day));
 CREATE TABLE IF NOT EXISTS circles(id INTEGER PRIMARY KEY,name TEXT,icon TEXT,public INTEGER,members TEXT,admins TEXT,pin INTEGER,rev INTEGER);
 CREATE TABLE IF NOT EXISTS media(mid INTEGER PRIMARY KEY,mime TEXT,data BLOB);
@@ -1262,3 +1264,186 @@ def sale(data: Sale, u=user):
     except sqlite3.IntegrityError:
         raise HTTPException(409, "Такий документ за цю дату вже є")
     return {"ok": True}
+
+
+ORDER_STATES = ["Чернетка", "Замовлено", "В дорозі", "Отримано", "Скасовано"]
+
+
+class Purchase(BaseModel):
+    vendor: str = Field(min_length=1, max_length=120)
+    keys: list[str] = Field(min_length=1, max_length=1000)
+    rev: int
+
+
+class Delivery(BaseModel):
+    version: int
+    status: int = Field(ge=0, le=4)
+    eta: date | None = None
+    tracking: str = Field("", max_length=120)
+    note: str = Field("", max_length=500)
+
+
+def reservations(c, jid):
+    return {
+        x["key"]
+        for r in c.execute(
+            "SELECT lines FROM supplier_orders WHERE job=? AND status<>4", (jid,)
+        )
+        for x in json.loads(r["lines"])
+    }
+
+
+def goods(p):
+    return {
+        k: dict(
+            key=k,
+            name=x.get("name") or x.get("sku") or "Без назви",
+            sku=x.get("sku"),
+            site=x.get("site"),
+            unit=x.get("unit") or "шт",
+            qty=float(x.get("qty") or 1),
+            price=float(x.get("price") or 0),
+        )
+        for k, x in p["items"].items()
+        if not x.get("is_work")
+    }
+
+
+@router.get("/orders")
+def procurement(job: int = 0, u=user):
+    manager(u)
+    result = []
+    available = []
+    with db.connect() as c:
+        if job:
+            row, p = read(c, job, u)
+            taken = reservations(c, job)
+            available = [x for k, x in goods(p).items() if k not in taken]
+        cache = {}
+        for r in c.execute(
+            "SELECT * FROM supplier_orders WHERE job=? OR ?=0 ORDER BY id DESC",
+            (job, job),
+        ):
+            jid = r["job"]
+            if jid not in cache:
+                try:
+                    j, p = read(c, jid, u, True)
+                except HTTPException:
+                    continue
+                cache[jid] = (j, p["name"], goods(p))
+            j, name, items = cache[jid]
+            lines = json.loads(r["lines"])
+            result.append(
+                dict(
+                    r,
+                    lines=lines,
+                    project=name,
+                    archived=j["archived"],
+                    changed=any(items.get(x["key"]) != x for x in lines),
+                    total=round(sum(x["price"] * x["qty"] for x in lines), 2),
+                    late=bool(
+                        r["eta"]
+                        and r["eta"] < date.today().isoformat()
+                        and r["status"] < 3
+                    ),
+                )
+            )
+    return dict(
+        orders=result,
+        available=available,
+        states=ORDER_STATES,
+        rev=row["rev"] if job else None,
+    )
+
+
+@router.post("/orders/{job:int}")
+def purchase(job: int, data: Purchase, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        r, p = read(c, job, u)
+        items = goods(p)
+        keys = set(data.keys)
+        if r["rev"] != data.rev or keys & reservations(c, job):
+            raise HTTPException(
+                409, "Кошторис або закупівлі змінились. Оновіть список."
+            )
+        if (
+            not data.vendor.strip()
+            or not keys <= items.keys()
+            or any(items[k]["price"] <= 0 for k in keys)
+        ):
+            raise HTTPException(
+                422, "Перевірте постачальника і закупівельні ціни товарів"
+            )
+        lines = [x for k, x in items.items() if k in keys]
+        oid = c.execute(
+            "INSERT INTO supplier_orders(job,source_rev,vendor,lines,status,version,updated,actor) VALUES(?,?,?,?,0,1,?,?)",
+            (job, data.rev, data.vendor.strip(), json.dumps(lines), db.now(), u["id"]),
+        ).lastrowid
+        audit(c, u, f"Закупівля №{oid} · Чернетка", job)
+    return {"id": oid}
+
+
+@router.put("/orders/{oid:int}")
+def delivery(oid: int, data: Delivery, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        r = c.execute("SELECT * FROM supplier_orders WHERE id=?", (oid,)).fetchone()
+        if not r:
+            raise HTTPException(404)
+        _, p = read(c, r["job"], u, True)
+        if r["version"] != data.version or r["status"] == 4:
+            raise HTTPException(409, "Оновіть список замовлень")
+        c.execute(
+            "UPDATE supplier_orders SET status=?,eta=?,tracking=?,note=?,version=version+1,updated=?,actor=? WHERE id=?",
+            (
+                data.status,
+                data.eta.isoformat() if data.eta else None,
+                data.tracking.strip(),
+                data.note.strip(),
+                db.now(),
+                u["id"],
+                oid,
+            ),
+        )
+        msg = f"Закупівля №{oid} · {ORDER_STATES[data.status]}"
+        audit(c, u, msg, r["job"])
+        if r["status"] != data.status and p["lead"] != u["id"]:
+            alert(c, p["lead"], msg, f"order:{oid}:{data.version}")
+    return {"ok": True}
+
+
+@router.get("/dashboard")
+def dashboard(u=admin):
+    if u["role"] != "admin":
+        raise HTTPException(403)
+    today = date.today().isoformat()
+    staff = db.q(
+        """SELECT u.id,u.name,count(t.id) tasks,
+        coalesce(sum(CASE WHEN t.due_date<>'' AND t.due_date<? THEN 1 ELSE 0 END),0) late
+        FROM users u LEFT JOIN tasks t ON t.assignee_id=u.id AND t.status!='done'
+        WHERE u.active=1 GROUP BY u.id ORDER BY tasks DESC,u.name""",
+        (today,),
+    )
+    jobs = []
+    for r in db.q(
+        "SELECT id,payload FROM jobs WHERE archived=0 ORDER BY modified DESC"
+    ):
+        p = json.loads(r["payload"])
+        jobs.append(
+            dict(
+                id=r["id"],
+                name=p["name"],
+                lead=p["lead"],
+                stage=p["stage"],
+                **financial(p),
+            )
+        )
+    orders = db.q1(
+        """SELECT count(*) pending,count(CASE WHEN status=2 THEN 1 END) transit,
+        count(CASE WHEN eta<? THEN 1 END) late FROM supplier_orders WHERE status IN (1,2)""",
+        (today,),
+    )
+    return dict(staff=staff, jobs=jobs, orders=orders)

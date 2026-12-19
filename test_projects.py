@@ -242,3 +242,33 @@ class ProjectTests(unittest.TestCase):
                 p.client("C1", self.tech)
             with self.assertRaises(HTTPException):
                 p.sale(data, self.u)
+
+    def test_procurement(self):
+        order = p.Purchase(vendor="Brain", keys=["a"], rev=1)
+        for who in [self.tech, self.other]:
+            with self.assertRaises(HTTPException):
+                p.purchase(self.j, order, who)
+        with self.assertRaises(HTTPException):
+            p.purchase(self.j, p.Purchase(vendor="Brain", keys=["b"], rev=1), self.u)
+        oid = p.purchase(self.j, order, self.u)["id"]
+        with self.assertRaises(HTTPException):
+            p.purchase(self.j, order, self.u)
+        self.assertFalse(p.procurement(self.j, self.u)["available"])
+        self.assertFalse(p.procurement(0, self.other)["orders"])
+        self.data.items["a"]["price"] = 150
+        self.data.rev = 1
+        p.update(self.j, self.data, self.u)
+        r = p.procurement(self.j, self.u)["orders"][0]
+        self.assertTrue(r["changed"])
+        self.assertEqual(r["total"], 200)
+        d = p.Delivery(status=2, version=1, eta=p.date(2001, 1, 1), tracking="ABC")
+        p.delivery(oid, d, self.u)
+        with self.assertRaises(HTTPException):
+            p.delivery(oid, d, self.u)
+        with self.assertRaises(HTTPException):
+            p.dashboard(self.u)
+        dash = p.dashboard(dict(self.u, role="admin"))
+        self.assertEqual(dash["orders"]["late"], 1)
+        self.assertEqual(dash["orders"]["transit"], 1)
+        p.delivery(oid, p.Delivery(version=2, status=4), self.u)
+        self.assertEqual(len(p.procurement(self.j, self.u)["available"]), 1)

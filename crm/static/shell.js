@@ -264,7 +264,7 @@ document.addEventListener("keydown", event => {
       event.altKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
   const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
   const modal = [...document.querySelectorAll("dialog[open], #modalRoot .overlay, .modal, .overlay")].filter(visible).pop();
-  const scope = modal || document;
+  const scope = modal || event.target.closest("form[data-order]") || document;
   const candidates = [...scope.querySelectorAll("button")].filter(b =>
     visible(b) && (b.matches('#saveNow, [data-fn="save"], #taskForm button.primary[type="submit"]') ||
       (b.form?.id === "taskForm" && b.type === "submit") ||
