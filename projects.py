@@ -1,6 +1,9 @@
 """Shared CVIT estimates, attachments, rules, price observations and maintenance."""
 
 import asyncio
+import httpx
+import re
+from decimal import Decimal
 import threading
 import json
 import math
@@ -37,6 +40,10 @@ user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS np_watch(oid INTEGER PRIMARY KEY,number TEXT, status TEXT, checked TEXT);
+CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY,oid INTEGER,line INTEGER,qty TEXT,state INTEGER,holder INTEGER,serial TEXT UNIQUE,warranty TEXT,version INTEGER);
+CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,asset INTEGER,action TEXT,qty TEXT,actor INTEGER,holder INTEGER,stamp TEXT);
+CREATE INDEX IF NOT EXISTS assets_oid ON assets(oid);
 CREATE TABLE IF NOT EXISTS supplier_orders(id INTEGER PRIMARY KEY,job INTEGER,source_rev INTEGER,vendor TEXT,lines TEXT,status INTEGER,eta TEXT,tracking TEXT,note TEXT,version INTEGER,updated TEXT,actor INTEGER);
 CREATE INDEX IF NOT EXISTS supplier_orders_job ON supplier_orders(job);
 CREATE TABLE IF NOT EXISTS client_sales(id INTEGER PRIMARY KEY, ref TEXT, day TEXT, document TEXT, description TEXT, cents INTEGER, author INTEGER, UNIQUE(ref,document,day));
@@ -744,6 +751,7 @@ async def maintain():
             health["error"] = type(exc).__name__
         try:
             await asyncio.to_thread(poll_deadlines)
+            await asyncio.to_thread(track_shipments)
             if main.bot:
                 for row in db.q(
                     """SELECT u.id,u.tg_user_id,d.last_id FROM users u JOIN dispatch d
@@ -1276,6 +1284,7 @@ class Purchase(BaseModel):
 
 
 class Delivery(BaseModel):
+    nova: bool = False
     version: int
     status: int = Field(ge=0, le=4)
     eta: date | None = None
@@ -1333,10 +1342,18 @@ def procurement(job: int = 0, u=user):
                 cache[jid] = (j, p["name"], goods(p))
             j, name, items = cache[jid]
             lines = json.loads(r["lines"])
+            watch = c.execute(
+                "SELECT * FROM np_watch WHERE oid=?", (r["id"],)
+            ).fetchone()
+            posted = c.execute(
+                "SELECT 1 FROM assets WHERE oid=?", (r["id"],)
+            ).fetchone()
             result.append(
                 dict(
                     r,
                     lines=lines,
+                    watch=dict(watch) if watch else None,
+                    posted=bool(posted),
                     project=name,
                     archived=j["archived"],
                     changed=any(items.get(x["key"]) != x for x in lines),
@@ -1350,6 +1367,7 @@ def procurement(job: int = 0, u=user):
             )
     return dict(
         orders=result,
+        nova_ready=bool(os.getenv("NOVA_POSHTA_API_KEY", "").strip()),
         available=available,
         states=ORDER_STATES,
         rev=row["rev"] if job else None,
@@ -1408,6 +1426,23 @@ def delivery(oid: int, data: Delivery, u=user):
                 oid,
             ),
         )
+        if (
+            data.status != 3
+            and c.execute("SELECT 1 FROM assets WHERE oid=?", (oid,)).fetchone()
+        ):
+            raise HTTPException(
+                409, "Товар уже на складі. Змінити статус отримання неможливо."
+            )
+        if data.nova and data.status != 4:
+            number = re.sub(r"\s", "", data.tracking)
+            if not re.fullmatch(r"[0-9]{14}", number):
+                raise HTTPException(422, "Вкажіть 14 цифр ТТН Нової пошти")
+            c.execute(
+                "INSERT INTO np_watch(oid,number) VALUES(?,?) ON CONFLICT(oid) DO UPDATE SET number=excluded.number,status=NULL,checked=NULL WHERE number<>excluded.number",
+                (oid, number),
+            )
+        else:
+            c.execute("DELETE FROM np_watch WHERE oid=?", (oid,))
         msg = f"Закупівля №{oid} · {ORDER_STATES[data.status]}"
         audit(c, u, msg, r["job"])
         if r["status"] != data.status and p["lead"] != u["id"]:
@@ -1447,3 +1482,216 @@ def dashboard(u=admin):
         (today,),
     )
     return dict(staff=staff, jobs=jobs, orders=orders)
+
+
+def track_shipments():
+    key = os.getenv("NOVA_POSHTA_API_KEY", "").strip()
+    if not key:
+        return
+    rows = db.q(
+        """SELECT w.* FROM np_watch w JOIN supplier_orders o ON w.oid=o.id WHERE o.status IN (1,2)"""
+    )
+    for offset in range(0, len(rows), 50):
+        batch = rows[offset : offset + 50]
+        docs = [{"DocumentNumber": n} for n in sorted({r["number"] for r in batch})]
+        try:
+            resp = httpx.post(
+                "https://api.novaposhta.ua/v2.0/json/",
+                json={
+                    "apiKey": key,
+                    "modelName": "TrackingDocument",
+                    "calledMethod": "getStatusDocuments",
+                    "methodProperties": {"Documents": docs},
+                },
+                timeout=12,
+            )
+            resp.raise_for_status()
+            obj = resp.json()
+            if not obj.get("success"):
+                raise ValueError()
+            results = {str(x["Number"]): x for x in obj["data"]}
+        except (httpx.HTTPError, TypeError, KeyError, ValueError, AttributeError):
+            results = {}
+        with db.connect() as c:
+            for row in batch:
+                x = results.get(row["number"], {})
+                status = str(x.get("Status") or "Не вдалося перевірити ТТН")[:300]
+                oid = row["oid"]
+                if not c.execute(
+                    "UPDATE np_watch SET status=?,checked=? WHERE oid=? AND number=?",
+                    (status, db.now(), oid, row["number"]),
+                ).rowcount:
+                    continue
+                if str(x.get("StatusCode")) in ("7", "8", "9", "10", "11"):
+                    j = c.execute(
+                        "SELECT j.payload FROM jobs j JOIN supplier_orders o ON j.id=o.job WHERE o.id=? AND o.status IN (1,2)",
+                        (oid,),
+                    ).fetchone()
+                    if j:
+                        alert(
+                            c,
+                            json.loads(j["payload"])["lead"],
+                            f"Нова пошта · закупівля №{oid} · {status}",
+                            f"arrival:{oid}:{row['number']}",
+                        )
+
+
+def movement(c, aid, action, qty, u, holder=None):
+    c.execute(
+        "INSERT INTO movements(asset,action,qty,actor,holder,stamp) VALUES(?,?,?,?,?,?)",
+        (aid, action, str(qty), u["id"], holder, db.now()),
+    )
+
+
+@router.post("/receive/{oid:int}")
+def receive(oid: int, version: int, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        o = c.execute("SELECT * FROM supplier_orders WHERE id=?", (oid,)).fetchone()
+        if not o:
+            raise HTTPException(404)
+        read(c, o["job"], u, True)
+        if (
+            o["status"] != 3
+            or o["version"] != version
+            or c.execute("SELECT 1 FROM assets WHERE oid=?", (oid,)).fetchone()
+        ):
+            raise HTTPException(
+                409, "Перевірте статус замовлення. Повторне приймання недоступне."
+            )
+        for n, x in enumerate(json.loads(o["lines"])):
+            qty = str(x["qty"])
+            aid = c.execute(
+                "INSERT INTO assets(oid,line,qty,state,version) VALUES(?,?,?,0,1)",
+                (oid, n, qty),
+            ).lastrowid
+            movement(c, aid, "Приймання", qty, u)
+        audit(c, u, f"Оприбутковано №{oid}", o["job"])
+    return {"ok": True}
+
+
+@router.get("/warehouse")
+def warehouse(u=user):
+    rows = []
+    with db.connect() as c:
+        for o in c.execute(
+            "SELECT * FROM supplier_orders WHERE EXISTS(SELECT 1 FROM assets WHERE oid=supplier_orders.id) ORDER BY id DESC"
+        ):
+            try:
+                _, p = read(c, o["job"], u, True)
+            except HTTPException:
+                continue
+            lines = json.loads(o["lines"])
+            for a in c.execute("SELECT * FROM assets WHERE oid=?", (o["id"],)):
+                if u["role"] == "installer" and a["holder"] != u["id"]:
+                    continue
+                x = lines[a["line"]]
+                days = (
+                    (date.fromisoformat(a["warranty"]) - date.today()).days
+                    if a["warranty"]
+                    else None
+                )
+                history = [
+                    dict(m)
+                    for m in c.execute(
+                        "SELECT * FROM movements WHERE asset=? ORDER BY id DESC",
+                        (a["id"],),
+                    )
+                ]
+                rows.append(
+                    dict(
+                        a,
+                        job=o["job"],
+                        team=p["team"] if u["role"] != "installer" else [],
+                        project=p["name"],
+                        name=x["name"],
+                        unit=x["unit"],
+                        sku=x["sku"],
+                        days=days,
+                        history=history,
+                    )
+                )
+    return rows
+
+
+class Move(BaseModel):
+    version: int
+    action: str
+    qty: Decimal = Field(gt=0, max_digits=24, decimal_places=10)
+    serial: str = Field("", max_length=160)
+    warranty: date | None = None
+    holder: int | None = None
+
+
+@router.post("/warehouse/{aid:int}")
+def move(aid: int, data: Move, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        a = c.execute(
+            "SELECT a.*,o.job FROM assets a JOIN supplier_orders o ON a.oid=o.id WHERE a.id=?",
+            (aid,),
+        ).fetchone()
+        if not a:
+            raise HTTPException(404)
+        _, p = read(c, a["job"], u, True)
+        if a["version"] != data.version:
+            raise HTTPException(409, "Оновіть залишки")
+        transitions = {
+            (0, "reserve"): (1, "Резерв"),
+            (1, "release"): (0, "Зняття резерву"),
+            (1, "issue"): (2, "Видача"),
+            (2, "return"): (1, "Повернення"),
+            (2, "install"): (3, "Встановлено"),
+        }
+        state, label = transitions.get(
+            (a["state"], data.action),
+            (a["state"], "Облік" if data.action == "edit" else None),
+        )
+        holder = a["holder"] if state >= 2 else None
+        if data.action == "issue":
+            holder = data.holder
+            if (
+                holder not in p["team"]
+                or not c.execute(
+                    "SELECT 1 FROM users WHERE id=? AND role='installer' AND active=1",
+                    (holder,),
+                ).fetchone()
+            ):
+                raise HTTPException(422, "Додайте монтажника до команди проєкту")
+        remain = Decimal(a["qty"]) - data.qty
+        serial = data.serial.strip().upper() or None
+        if (
+            not label
+            or remain < 0
+            or (remain and a["state"] >= 2)
+            or (serial and data.qty != 1)
+        ):
+            raise HTTPException(
+                422,
+                "Перевірте кількість та дію. Серійний номер задається для однієї одиниці.",
+            )
+        if remain:
+            rest = c.execute(
+                "INSERT INTO assets(oid,line,qty,state,warranty,version) VALUES(?,?,?,?,?,1)",
+                (a["oid"], a["line"], str(remain), a["state"], a["warranty"]),
+            ).lastrowid
+            movement(c, rest, f"Залишок з партії №{aid}", remain, u)
+        try:
+            c.execute(
+                "UPDATE assets SET qty=?,state=?,holder=?,serial=?,warranty=?,version=version+1 WHERE id=?",
+                (
+                    str(data.qty),
+                    state,
+                    holder,
+                    serial,
+                    data.warranty.isoformat() if data.warranty else None,
+                    aid,
+                ),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "Такий серійний номер уже є на складі")
+        movement(c, aid, label, data.qty, u, holder or a["holder"])
+        audit(c, u, f"{label} · партія №{aid}", a["job"])
+    return {"ok": True}

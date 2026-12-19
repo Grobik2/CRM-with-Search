@@ -272,3 +272,60 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(dash["orders"]["transit"], 1)
         p.delivery(oid, p.Delivery(version=2, status=4), self.u)
         self.assertEqual(len(p.procurement(self.j, self.u)["available"]), 1)
+
+    def test_inventory_and_tracking(self):
+        oid = p.purchase(self.j, p.Purchase(vendor="Brain", keys=["a"], rev=1), self.u)[
+            "id"
+        ]
+        n = "20450000000001"
+        p.delivery(oid, p.Delivery(version=1, status=2, tracking=n, nova=True), self.u)
+        with patch.dict(os.environ, {"NOVA_POSHTA_API_KEY": "test"}), patch.object(
+            p.httpx, "post"
+        ) as post:
+            post.return_value.json.return_value = {
+                "success": True,
+                "data": [{"Number": n, "Status": "Прибуло", "StatusCode": 7}],
+            }
+            p.track_shipments()
+            p.track_shipments()
+            self.assertEqual(len(p.overview(self.u)["alerts"]), 1)
+            self.assertEqual(
+                p.procurement(0, self.u)["orders"][0]["watch"]["status"], "Прибуло"
+            )
+        with self.assertRaises(HTTPException):
+            p.receive(oid, 2, self.u)
+        p.delivery(oid, p.Delivery(version=2, status=3), self.u)
+        p.receive(oid, 3, self.u)
+        with self.assertRaises(HTTPException):
+            p.receive(oid, 3, self.u)
+        with self.assertRaises(HTTPException):
+            p.delivery(oid, p.Delivery(version=3, status=4), self.u)
+        aid = p.warehouse(self.u)[0]["id"]
+        self.assertFalse(p.warehouse(self.tech))
+
+        def change(id, v, act):
+            p.move(
+                id,
+                p.Move(
+                    version=v,
+                    action=act,
+                    qty=1,
+                    holder=3,
+                    serial="ab1",
+                    warranty=p.date.today(),
+                ),
+                self.u,
+            )
+
+        change(aid, 1, "reserve")
+        rest = next(x for x in p.warehouse(self.u) if x["id"] != aid)
+        with self.assertRaises(HTTPException):
+            change(rest["id"], 1, "edit")
+        change(aid, 2, "issue")
+        self.assertEqual(p.warehouse(self.tech)[0]["days"], 0)
+        self.assertNotIn("price", p.warehouse(self.tech)[0])
+        change(aid, 3, "return")
+        change(aid, 4, "issue")
+        change(aid, 5, "install")
+        self.assertEqual(p.warehouse(self.tech)[0]["state"], 3)
+        self.assertEqual(sum(float(x["qty"]) for x in p.warehouse(self.u)), 2)

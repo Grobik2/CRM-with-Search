@@ -74,6 +74,7 @@ async function reload() {
     ["alerts", "Сповіщення · " + state.alerts.filter((a) => !a.seen).length],
   ];
   if (!tech) tabs.push(["assistant", "ШІ-інженер"], ["bin", "Кошик"]);
+  tabs.push(["warehouse", "Склад"]);
   if (!tech) tabs.push(["orders", "Закупівлі"]);
   if (admin) tabs.push(["dashboard", "Дашборд"]);
   if (admin) tabs.push(["manage", "Керування"]);
@@ -268,7 +269,7 @@ async function historyChart(i, days) {
       : "Ще немає спостережень. Дані записуються під час синхронізації.");
   $("#history").scrollIntoView();
 }
-async function scan() {
+async function scan(field) {
   if (!window.BarcodeDetector || !navigator.mediaDevices)
     throw Error("Камера або розпізнавання недоступні. Введіть код вручну.");
   const dlg = $("#scan"),
@@ -285,9 +286,9 @@ async function scan() {
     while (dlg.open) {
       const [found] = await detector.detect(v);
       if (found) {
-        $("#stockQ").value = found.rawValue;
+        (field || $("#stockQ")).value = found.rawValue;
         dlg.close();
-        await action("lookup");
+        if (!field) await action("lookup");
         break;
       }
       await new Promise((r) => setTimeout(r, 250));
@@ -303,6 +304,7 @@ async function show(which) {
   if (tab === "list" || tab === "bin") list();
   if (tab === "stock") stock();
   if (tab === "dashboard") return dashboard();
+  if (tab === "warehouse") return warehouse();
   if (tab === "orders") return purchases(0);
   if (tab === "alerts")
     screenEl.innerHTML = panel(
@@ -361,6 +363,19 @@ async function action(code) {
     return openChat("project/" + code.split(":")[1]);
   const [op, a, b] = code.split(":"),
     id = Number(a);
+  if (op === "receive") {
+    if (
+      confirm(
+        "Фактично отримали всі позиції закупівлі №" +
+          id +
+          "? Після оприбуткування скасування неможливе.",
+      )
+    ) {
+      await api("/receive/" + id + "?version=" + b, {});
+      return show("warehouse");
+    }
+    return;
+  }
   if (op === "tab") return show(a);
   if (op === "open") return detail(id);
   if (op === "buy") return purchases(id);
@@ -1205,12 +1220,15 @@ async function purchases(job) {
  ${x.late ? '<b style="color:var(--danger)">Доставка прострочена</b>' : ""}
  ${x.changed ? "<p>Кошторис змінився. Перевірте позиції перед замовленням.</p>" : ""}
  <details><summary>Товари · ${x.lines.length}</summary>${x.lines.map((y) => "<p>" + line(y) + "</p>").join("")}</details>
+ ${x.status === 3 ? (x.posted ? "<p>✓ Оприбутковано</p>" : btn("Прийняти на склад", "receive:" + x.id + ":" + x.version)) : ""}
+ ${x.watch ? `<p>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
  <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
    d.states.map((name, id) => ({ name, id })),
    x.status,
  )}</select></label>
  <label>Очікуємо до<input type="date" name="eta" value="${esc(x.eta)}"></label>
  <label>ТТН<input name="tracking" maxlength="120" value="${esc(x.tracking)}"></label>
+ <label><input type="checkbox" name="nova" ${x.watch ? "checked" : ""}> Нова пошта · відстежувати ТТН</label><small>${d.nova_ready ? "Перевірка кожні 5 хв для замовлених та відправлених" : "Потрібен NOVA_POSHTA_API_KEY у .env"}</small>
  <label>Примітка<input name="note" maxlength="500" value="${esc(x.note)}"></label></div>
  <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`),
         )
@@ -1243,6 +1261,7 @@ async function purchases(job) {
           "/orders/" + oid,
           {
             ...Object.fromEntries(form),
+            nova: form.has("nova"),
             eta: form.get("eta") || null,
             version: x.version,
           },
@@ -1267,4 +1286,106 @@ async function purchases(job) {
       b.disabled = false;
     }
   }
+}
+
+async function warehouse() {
+  const rows = await api("/warehouse"),
+    states = ["Вільно", "У резерві", "У монтажника", "Встановлено"];
+  const actions = [
+    ["reserve", "У резерв"],
+    ["issue", "Видати"],
+    ["install", "Встановлено"],
+  ];
+  screenEl.innerHTML =
+    tiles(
+      states.map((label, i) => [
+        label + " · партій",
+        rows.filter((x) => x.state === i).length,
+      ]),
+    ) +
+    `<p class="muted">${tech ? "Обладнання, видане вам" : "Резерв у межах проєкту закупівлі. Для окремого серійного номера виберіть кількість 1. Залишок збережеться окремою партією."}</p>
+ <div class="actions"><input id="whQ" placeholder="Назва, серійний номер, монтажник, проєкт або артикул"><button id="whScan">Сканувати</button><select id="whFilter"><option value="">Усі партії</option>${options(states.map((name, id) => ({ name, id })))}<option value="soon">Гарантія до 30 днів</option><option value="expired">Гарантія закінчилась</option></select></div><div id="lots"></div>`;
+  const q = $("#whQ"),
+    filter = $("#whFilter"),
+    lots = $("#lots");
+  function draw() {
+    lots.innerHTML =
+      rows
+        .filter(
+          (x) =>
+            (!filter.value ||
+              (filter.value === "soon"
+                ? x.days != null && x.days >= 0 && x.days <= 30
+                : filter.value === "expired"
+                  ? x.days < 0
+                  : x.state === +filter.value)) &&
+            [x.name, x.serial, x.sku, x.project, x.oid, byId(x.holder)]
+              .join(" ")
+              .toLowerCase()
+              .includes(q.value.trim().toLowerCase()),
+        )
+        .map((x) =>
+          panel(`
+ <div class="row"><strong>${esc(x.name)} · ${esc(x.sku)}</strong><b>${Number(x.qty)} ${esc(x.unit)}</b></div>
+ <p>Партія №${x.id} · закупівля №${x.oid} · ${esc(x.project)}</p>
+ <span class="badge">${states[x.state]}</span> ${x.holder ? esc(byId(x.holder)) : ""} <p>S/N · ${esc(x.serial || "—")}　Гарантія · ${x.warranty ? esc(x.warranty) + (x.days < 0 ? " (закінчилась)" : " · " + x.days + " дн.") : "—"}</p>
+ ${
+   tech
+     ? ""
+     : `<form data-lot="${x.id}"><div class="grid"><label>Кількість<input name="qty" required type="number" step="any" min="0" max="${x.qty}" value="${x.qty}" ${x.state >= 2 ? "readonly" : ""}></label>
+ <label>Серійний номер<input name="serial" maxlength="160" value="${esc(x.serial)}"></label>
+ <label>Гарантія до<input type="date" name="warranty" value="${esc(x.warranty)}"></label>
+ ${x.state === 1 ? `<label>Монтажник<select name="holder"><option value="">Оберіть для видачі</option></select></label>` : ""}</div>
+ <div class="actions"><button type="button" data-camera>Сканувати S/N</button><button value="edit">Зберегти дані</button>
+ ${x.state < 3 ? `<button class="primary" value="${actions[x.state][0]}">${actions[x.state][1]}</button>` : ""}
+ ${x.state === 1 ? '<button value="release">Зняти резерв</button>' : x.state === 2 ? '<button value="return">Повернути в резерв</button>' : ""}</div></form>`
+ }
+ <details><summary>Історія руху</summary>${x.history.map((m) => `<p>${esc(m.stamp)} · ${esc(m.action)} · ${esc(m.qty)} · ${esc(byId(m.actor))} ${m.holder ? " → " + esc(byId(m.holder)) : ""}</p>`).join("")}</details>`),
+        )
+        .join("") || panel("Партій немає");
+    for (const el of lots.querySelectorAll("select[name=holder]")) {
+      const row = rows.find((x) => x.id === +el.form.dataset.lot);
+      el.innerHTML += options(
+        state.people.filter(
+          (p) => p.role === "installer" && row.team.includes(p.id),
+        ),
+      );
+    }
+  }
+  q.oninput = filter.onchange = draw;
+  draw();
+  $("#whScan").onclick = () => scan(q).then(draw).catch(report);
+  lots.onclick = (e) => {
+    if (e.target.hasAttribute("data-camera"))
+      scan(e.target.form.elements.serial).catch(report);
+  };
+  lots.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target,
+      b = e.submitter;
+    if (!b?.value) return;
+    const x = rows.find((y) => y.id === +f.dataset.lot),
+      data = Object.fromEntries(new FormData(f));
+    if (
+      b.value === "install" &&
+      !confirm("Підтвердити встановлення цієї партії?")
+    )
+      return;
+    b.disabled = true;
+    try {
+      await api("/warehouse/" + x.id, {
+        ...data,
+        action: b.value,
+        version: x.version,
+        warranty: data.warranty || null,
+        holder: +data.holder || null,
+      });
+      $("#error").textContent = "";
+      await warehouse();
+    } catch (err) {
+      report(err);
+    } finally {
+      b.disabled = false;
+    }
+  };
 }
