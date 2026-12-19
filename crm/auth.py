@@ -42,6 +42,19 @@ def current_user(request: Request) -> dict:
     u = identity.resolve(token)
     if not u or not access.can(u, "view_projects"):
         raise HTTPException(401, "Сесія завершилась")
+    from .administration import get
+    rights = {"chat": True, "customers": True, "costs": True}
+    if u["role"] != "admin":
+        assignment = get("user." + str(u["id"]), {})
+        role = get("roles", {}).get(assignment.get("role"), {}) if assignment.get("role") else {}
+        for key in rights:
+            rights[key] = role.get(key, True) and assignment.get("restrict", {}).get(key, True)
+        if not rights["costs"]:
+            u["role"] = "installer"
+        if u["role"] == "installer":
+            rights.update(costs=False, customers=False)
+        u["profile_name"] = role.get("name")
+    u["rights"] = rights
     return u
 
 

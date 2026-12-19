@@ -33,12 +33,14 @@
   paths.splice(5,0,"M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6");
   MAIN.splice(2,0,{href:"/projects?chat",label:"Чати",short:"Чати"});
   paths.splice(2,0,"M5 18l-2 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H5z M7 9h10 M7 13h6");
+  paths.push("M4 21V5l9-3v19 M13 9h7v12 M7 8h2 M7 12h2 M7 16h2 M2 21h20");
   const MORE = [
     { href: "/bulk", match: /^\/bulk\/?$/, ic: "⚡", label: "Масовий пошук" },
     { href: "/nomenclature", match: /^\/nomenclature\/?$/, ic: "📚", label: "Номенклатура" },
     { href: "/portals", match: /^\/portals\/?$/, ic: "🏢", label: "Кабінети постачальників", admin: true },
     { href: "/templates", match: /^\/templates\/?$/, ic: "🗂️", label: "Шаблони КП", admin: true },
     { href: "/admin", match: /^\/admin\/?$/, ic: "⚙️", label: "Прайси (адмін)", admin: true },
+    { href: "/crm/manage", label: "Компанія та доступ", admin: true },
   ];
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const path = location.pathname;
@@ -46,7 +48,7 @@
   function current(item) {
     if(item.href.startsWith("/projects"))return /^\/projects\/?$/.test(path)&&!new URLSearchParams(location.search).has("section")&&new URLSearchParams(location.search).has("chat")===item.href.includes("?");
     if (item.home) return /^\/crm\/?$/.test(path) && !board;
-    return item.match.test(path) && (item !== MAIN[1] || board);
+    return (item.match ? item.match.test(path) : item.href === path) && (item !== MAIN[1] || board);
   }
 
   function pickCount() {
@@ -152,7 +154,7 @@
     if (document.querySelector(".cvit-sb-backdrop")) document.querySelector(".cvit-sb-backdrop").remove();
     const tech = me.role === "installer";
     document.body.classList.toggle("crew",tech);
-    const nav = MAIN.filter(x=>!tech || x.home || x.href.includes("board") || x.href.startsWith("/projects"));
+    const nav = MAIN.filter(x=>me.rights?.chat!==false || x!==MAIN[2]).filter(x=>!tech || x.home || x.href.includes("board") || x.href.startsWith("/projects"));
     const n = tech ? 0 : pickCount();
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
@@ -168,9 +170,9 @@
         <button class="sb-item cv-tool" data-cvwork="search">Пошук у CRM <kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
         <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span>Календар</button>
-        ${item(MAIN[2])}
+        ${me.rights?.chat===false?"":item(MAIN[2])}
         <div class="sb-sec">Робота</div>
-        ${tech?"":'<button class="sb-item cv-tool" data-cvwork="clients"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5"/></svg></span>Клієнти</button>'}
+        ${tech||me.rights?.customers===false?"":'<button class="sb-item cv-tool" data-cvwork="clients"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5"/></svg></span>Клієнти</button>'}
         ${item(MAIN[6])}
         ${tech?"":item(MAIN[3])+item(MAIN[5])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
         ${section("warehouse","Склад","M3 21V8l9-5 9 5v13H3z M7 21V11h10v10 M7 15h10")}
@@ -180,7 +182,7 @@
       </nav>
       <button type="button" class="sb-theme" title="Перемкнути світлу / темну тему"></button>
       <div class="sb-user" title="Мій профіль і фото">${av}
-        <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
+        <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.profile_name ? esc(me.profile_name) : me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
       </div>`;
     sb.querySelectorAll("[data-cvwork]").forEach(b=>b.onclick=()=>{sb.classList.remove("open");workspace(b.dataset.cvwork,me)});
@@ -233,15 +235,17 @@
     });
   }
   async function refreshUnread() {
-    if (document.hidden || !document.querySelector(".cvit-sb") || location.pathname==="/projects") return;
+    if (document.hidden || !document.querySelector('.cvit-sb a[href="/projects?chat"]') || location.pathname==="/projects") return;
     try {
       const r=await fetch("/api/projects/chat");
       if(r.ok) showUnread(Object.values(await r.json()).reduce((a,b)=>a+b,0));
     } catch {}
   }
   setInterval(refreshUnread,20000);
+  let logoUrl;
   const company = fetch("/crm/api/company")
     .then(r => r.ok ? r.json() : null).then(data => {
+      logoUrl = data?.logo;
       const name = data?.name || "CVIT";
       if (document.title === "CVIT CRM") document.title = name + " CRM";
       return name;
@@ -255,6 +259,11 @@
     });
     document.querySelectorAll(".cvit-sb .sb-logo,.brand .logo-mark").forEach(el => {
       el.textContent = Array.from(name)[0];
+      if(logoUrl){
+        const img=document.createElement("img");
+        img.src=logoUrl; img.alt=name; img.style.cssText="width:100%;height:100%;object-fit:contain;border-radius:inherit";
+        el.replaceChildren(img);
+      }
     });
   }
   company.then(brand);

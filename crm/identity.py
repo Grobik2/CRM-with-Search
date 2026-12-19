@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from . import db, sales_store
 
 LOCAL = """
+CREATE TABLE IF NOT EXISTS admin_history(id INTEGER PRIMARY KEY, actor INTEGER, action TEXT, stamp TEXT);
 CREATE TABLE IF NOT EXISTS identity_versions(
  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  version TEXT NOT NULL);

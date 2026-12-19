@@ -30,6 +30,49 @@ def exercise_accounts(case):
     path = "/api/users/" + str(created.json()["id"])
     for client in (worker, second):
         login(client, "manager", "first-test")
+    case.assertEqual(worker.get("/api/manage").status_code, 403)
+    case.assertEqual(
+        admin.put(
+            "/api/manage/profile", json={"name": "Тест", "code": "234"}
+        ).status_code,
+        200,
+    )
+    case.assertEqual(worker.get("/api/company").json(), {"name": "Тест", "logo": ""})
+    case.assertEqual(
+        admin.post("/api/manage/logo", files={"file": ("bad.png", b"bad")}).status_code,
+        422,
+    )
+    from PIL import Image
+    from io import BytesIO
+
+    image = BytesIO()
+    Image.new("RGB", (48, 48), "blue").save(image, "PNG")
+    case.assertEqual(
+        admin.post(
+            "/api/manage/logo", files={"file": ("logo.png", image.getvalue())}
+        ).status_code,
+        200,
+    )
+    case.assertTrue(
+        worker.get("/api/company").json()["logo"].startswith("data:image/png;base64,")
+    )
+    role = admin.put(
+        "/api/manage/roles", json={"name": "Виїзд", "costs": False}
+    ).json()["key"]
+    case.assertEqual(
+        admin.put(
+            "/api/manage" + path.removeprefix("/api"),
+            json={"role": role, "restrict": {"chat": False}},
+        ).status_code,
+        200,
+    )
+    me = worker.get("/api/me").json()
+    case.assertEqual(me["role"], "installer")
+    case.assertFalse(any(me["rights"].values()))
+    case.assertEqual(
+        admin.put("/api/manage" + path.removeprefix("/api"), json={}).status_code, 200
+    )
+    case.assertEqual(worker.get("/api/me").json()["role"], "member")
     case.assertEqual(worker.patch(path, json=dict(role="admin")).status_code, 403)
     case.assertEqual(
         worker.post(
@@ -63,6 +106,15 @@ def exercise_accounts(case):
     case.assertEqual(admin.patch(path, json=dict(active=False)).status_code, 200)
     case.assertEqual(admin.patch(path, json=dict(active=True)).status_code, 200)
     case.assertEqual(worker.get("/api/me").status_code, 401)
+    login(worker, "manager", "second-test")
+    sessions = admin.get("/api/manage/sessions").json()
+    case.assertEqual(len(sessions), 2)
+    for entry in sessions:
+        case.assertNotIn("token", entry)
+        status = admin.delete("/api/manage/sessions/" + entry["key"]).status_code
+        case.assertEqual(status, 400 if entry["current"] else 200)
+    case.assertEqual(worker.get("/api/me").status_code, 401)
+    case.assertTrue(admin.get("/api/manage/history").json())
     login(worker, "manager", "second-test")
     case.assertEqual(worker.post("/api/logout").status_code, 200)
     case.assertEqual(worker.get("/api/me").status_code, 401)

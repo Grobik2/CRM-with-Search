@@ -89,6 +89,8 @@ def init():
 
 
 def audit(c, u, action, job=None):
+    c.execute("INSERT INTO admin_history(actor,action,stamp) VALUES(?,?,?)",
+              (u["id"],(f"Проєкт №{job} · " if job else "")+action,db.now()))
     c.execute(
         "INSERT INTO events(actor,action,job,stamp) VALUES(?,?,?,?)",
         (u["id"], action, job, db.now()),
@@ -1080,6 +1082,8 @@ def notify_room(room):
 
 def live_access(ws, kind, target):
     u = auth.current_user(ws)
+    if not u["rights"]["chat"]:
+        raise HTTPException(403, "Чати вимкнено")
     with db.connect() as c:
         return channel(c, u, kind, target)
 

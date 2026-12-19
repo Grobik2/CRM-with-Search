@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
+from . import administration
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -73,6 +74,9 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="CVIT CRM", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+app.include_router(administration.router)
+
+
 def fire(coro):
     """Запустити сповіщення у фоні, не блокуючи відповідь."""
     if coro is not None:
@@ -98,6 +102,8 @@ def login(data: LoginIn, response: Response):
     if not u or u["role"] not in access.PERMISSIONS or not auth.check_password(data.password, u["password_hash"]):
         raise HTTPException(401, "Невірний логін або пароль")
     _session_cookie(response, u)
+    with db.connect() as c:
+        administration.audit(c,u["id"],"Вхід у CRM")
     return auth.public_user(u)
 
 
@@ -112,13 +118,12 @@ def logout(request: Request, response: Response):
 
 @app.get("/api/company")
 def company():
-    from .company import NAME
-    return {"name": NAME}
+    return administration.public()
 
 
 @app.get("/api/me")
 async def me(u=Depends(auth.current_user)):
-    return {**auth.public_user(u), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
+    return {**auth.public_user(u), "rights":u["rights"], "profile_name":u.get("profile_name"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
             "bot_username": (bot.me.get("username") if bot else None)}
 
 
@@ -139,6 +144,7 @@ def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.curr
         if not changed:
             raise HTTPException(409, "Обліковий запис змінився")
         updated = dict(c.execute(identity.USER + "WHERE u.id=?", (u["id"],)).fetchone())
+        administration.audit(c,u["id"],"Змінено власний пароль")
     identity.refresh()
     _session_cookie(response, updated)
     return {"ok": True}
@@ -205,6 +211,7 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
                         "VALUES(?,?,?,?,?,?,?)",
                         (data.login.strip(), data.name.strip(), hashed, data.role,
                          tg_username, tg_user_id, db.now())).lastrowid
+        administration.audit(c,admin["id"],"Створено працівника №"+str(uid))
     identity.refresh()
     user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
@@ -247,7 +254,9 @@ def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
             raise HTTPException(400, "Не можна вимкнути власний акаунт")
         sets.append("active=?"); params.append(1 if f["active"] else 0)
     if sets:
-        db.ex(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
+        with db.connect() as c:
+            c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
+            administration.audit(c,admin["id"],"Оновлено працівника №"+str(uid))
     identity.refresh()
     user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)

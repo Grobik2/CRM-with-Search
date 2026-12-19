@@ -197,6 +197,12 @@ async def require_crm_login(request: Request, call_next):
     if path == "/sw.js":
         return await call_next(request)
     who = await asyncio.to_thread(crm_user_from_request, request) if not path.startswith(_OPEN_PATHS) else None
+    if who:
+        rights = who["rights"]
+        if (not rights["chat"] and path.startswith(("/api/projects/chat", "/api/projects/groups"))) or (
+            not rights["customers"] and path.startswith("/api/projects/client")
+        ):
+            return JSONResponse(status_code=403, content={"detail":"Доступ обмежено адміністратором"})
     if who and not crm_can(who, "manage_projects") and path not in ("/","/crm","/projects","/projects/") and not (path == "/api/projects" or path.startswith("/api/projects/")):
         return JSONResponse(status_code=403, content={"detail":"Для монтажника доступні задачі й проєкти"})
     if who and (path.startswith("/admin") or path in ("/templates","/portals")) and not crm_can(who, "administer"):

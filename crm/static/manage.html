@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Компанія та доступ</title>
+    <link rel="stylesheet" href="/crm/static/shell.css" />
+    <script src="/crm/static/theme.js"></script>
+    <link rel="stylesheet" href="/crm/static/theme.css" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background:
+          radial-gradient(ellipse at 80% 0, #e3eaff, transparent 52%), #f5f7fb;
+        color: #202c46;
+        font: 15px/1.5 system-ui;
+        min-height: 100vh;
+      }
+      main {
+        max-width: 950px;
+        margin: auto;
+        padding: 48px 5% 130px;
+      }
+      h1 {
+        font-size: clamp(25px, 4vw, 36px);
+        letter-spacing: -0.04em;
+        margin: 4px 0 24px;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 0 0 16px;
+        letter-spacing: -0.02em;
+      }
+      main small,
+      main p {
+        color: #596982;
+        font-size: 14px;
+        margin: 4px 0 14px;
+      }
+      main button,
+      main input,
+      main select {
+        font: inherit;
+        color: inherit;
+        border: 1px solid #dce3ef;
+        border-radius: 12px;
+        padding: 11px 14px;
+        background: white;
+        width: 100%;
+        min-width: 0;
+      }
+      main button {
+        width: auto;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      main button:hover {
+        border-color: #7584ec;
+      }
+      #tabs {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+      #tabs button {
+        background: transparent;
+        border: 0;
+        color: #536382;
+        padding: 10px 13px;
+      }
+      #tabs .on {
+        background: #fff;
+        color: #5149ce;
+        box-shadow: 0 3px 12px #364e9220;
+      }
+      #panel {
+        background: #ffffffed;
+        border: 1px solid #e4e9f6;
+        padding: clamp(16px, 4vw, 32px);
+        border-radius: 24px;
+        box-shadow: 0 14px 50px #3854860c;
+      }
+      main form,
+      .grid {
+        display: grid;
+        gap: 18px;
+      }
+      .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      main label {
+        display: grid;
+        gap: 6px;
+        font-weight: 500;
+        min-width: 0;
+      }
+      main input,
+      main select {
+        font-size: 16px;
+        font-weight: 400;
+      }
+      main .line {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid #e9edf6;
+        padding: 14px 0;
+      }
+      .line > div {
+        flex: 1;
+        min-width: 150px;
+        overflow-wrap: anywhere;
+      }
+      .line small {
+        display: block;
+        margin: 3px 0;
+      }
+      main .save {
+        color: white;
+        background: #5853d8;
+        border: none;
+        justify-self: start;
+        padding: 12px 24px;
+      }
+      main .tick {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .tick input {
+        width: 20px;
+        height: 20px;
+        accent-color: #5955d7;
+      }
+      #mark {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        object-fit: contain;
+        background: #edf1ff;
+      }
+      #status:not(:empty) {
+        position: fixed;
+        bottom: 95px;
+        right: 5vw;
+        max-width: 90vw;
+        background: #23334d;
+        color: white;
+        padding: 14px 20px;
+        border-radius: 16px;
+        z-index: 500;
+      }
+      #panel form + form {
+        margin-top: 30px;
+      }
+      main .muted {
+        background: #eff3ff;
+        padding: 14px;
+        border-radius: 12px;
+        margin: 0;
+      }
+      @media (max-width: 660px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding-top: 26px;
+        }
+        #tabs button {
+          font-size: 14px;
+          padding: 9px;
+        }
+        #panel {
+          border-radius: 17px;
+        }
+      }
+      html[data-theme="dark"] body {
+        background: #10182b;
+        color: #e3ecff;
+      }
+      html[data-theme="dark"]
+        main
+        :is(#panel, input, select, button, .muted, #tabs .on) {
+        background: #1a2640;
+        color: #edf3ff;
+        border-color: #374764;
+      }
+      html[data-theme="dark"] main :is(small, p, #tabs button) {
+        color: #bdcbe6;
+      }
+      html[data-theme="dark"] main .save,
+      html[data-theme="dark"] #tabs .on {
+        background: #554dd1;
+        color: white;
+      }
+    </style>
+    <script defer src="/crm/static/shell.js"></script>
+    <script defer src="/crm/static/manage.js"></script>
+  </head>
+  <body>
+    <main>
+      <small>Адміністрування</small>
+      <h1>Компанія та доступ</h1>
+      <div id="tabs"></div>
+      <section id="panel">Завантаження…</section>
+      <div id="status" role="status"></div>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,278 @@
+(() => {
+  const $ = (s) => document.querySelector(s),
+    panel = $("#panel"),
+    tabs = $("#tabs");
+  let data,
+    timer,
+    active = 0,
+    version = 0;
+  const titles = ["Компанія", "Ролі", "Працівники", "Сеанси", "Журнал"];
+  const escape = (s) =>
+    String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+  function notify(msg) {
+    $("#status").textContent = msg;
+    clearTimeout(timer);
+    timer = setTimeout(() => ($("#status").textContent = ""), 4000);
+  }
+  async function api(path = "", method = "GET", value) {
+    const opt = { method, cache: "no-store" };
+    if (value instanceof FormData) opt.body = value;
+    else if (value) {
+      opt.body = JSON.stringify(value);
+      opt.headers = { "Content-Type": "application/json" };
+    }
+    const res = await fetch("/crm/api/manage" + path, opt);
+    if (res.status === 401) {
+      location.replace("/crm/");
+      throw Error("Увійдіть повторно");
+    }
+    const body = await res.json();
+    if (!res.ok)
+      throw Error(
+        typeof body.detail === "string"
+          ? body.detail
+          : "Перевірте заповнені поля",
+      );
+    return body;
+  }
+  function handle(fn) {
+    return async (e) => {
+      e.preventDefault();
+      const b = e.submitter || e.currentTarget;
+      b.disabled = true;
+      try {
+        await fn(e);
+      } catch (err) {
+        notify(err.message);
+      } finally {
+        b.disabled = false;
+      }
+    };
+  }
+  function options(entries) {
+    return entries
+      .map(
+        ([id, text]) =>
+          '<option value="' + escape(id) + '">' + escape(text) + "</option>",
+      )
+      .join("");
+  }
+  function company() {
+    const labels = {
+      name: "Назва в CRM",
+      legal: "Юридична назва",
+      code: "ЄДРПОУ або ІПН",
+      address: "Адреса",
+      phone: "Телефон",
+      email: "Електронна пошта",
+    };
+    panel.innerHTML =
+      '<h2>Профіль компанії</h2><form id="logoForm"><div class="line">' +
+      (data.logo ? '<img id="mark" alt="Логотип">' : "") +
+      '<div><label>Логотип<input type="file" name="file" accept="image/png,image/jpeg,image/webp" required></label><small>PNG, JPEG або WebP до 2 МБ</small></div><button>Завантажити</button>' +
+      (data.logo ? '<button id="remove" type="button">Прибрати</button>' : "") +
+      '</div></form><form id="profile"><div class="grid">' +
+      Object.entries(labels)
+        .map(
+          ([k, label]) =>
+            "<label>" +
+            label +
+            '<input name="' +
+            k +
+            '" value="' +
+            escape(data.profile[k]) +
+            '" ' +
+            (k === "name"
+              ? 'required maxlength="64"'
+              : k === "email"
+                ? 'type="email"'
+                : "") +
+            "></label>",
+        )
+        .join("") +
+      '</div><p>До входу видно лише назву та логотип.</p><button class="save">Зберегти</button></form>';
+    if (data.logo) {
+      $("#mark").src = data.logo;
+      $("#remove").onclick = handle(async () => {
+        await api("/logo", "DELETE");
+        location.reload();
+      });
+    }
+    $("#logoForm").onsubmit = handle(async (e) => {
+      await api("/logo", "POST", new FormData(e.target));
+      location.reload();
+    });
+    $("#profile").onsubmit = handle(async (e) => {
+      await api("/profile", "PUT", Object.fromEntries(new FormData(e.target)));
+      location.reload();
+    });
+  }
+  const rights = {
+    chat: "Командні чати",
+    customers: "Історія клієнтів і продажі",
+    costs: "Закупівельні ціни та прибуток",
+  };
+  function checks(v, cap = {}) {
+    return (
+      Object.entries(rights)
+        .map(
+          ([k, label]) =>
+            '<label class="tick"><input type="checkbox" name="' +
+            k +
+            '" ' +
+            (v[k] !== false && cap[k] !== false ? "checked " : "") +
+            (cap[k] === false ? "disabled " : "") +
+            ">" +
+            label +
+            "</label>",
+        )
+        .join("") +
+      '<p class="muted">Без доступу до цін працівник працює в режимі монтажника. Редагування кошторисів, закупівлі та історія клієнтів недоступні. Вміст вкладених файлів не змінюється.</p>'
+    );
+  }
+  function permissions(form, prior = {}) {
+    return Object.fromEntries(
+      Object.keys(rights).map((k) => [
+        k,
+        form.elements[k].disabled
+          ? prior[k] !== false
+          : form.elements[k].checked,
+      ]),
+    );
+  }
+  function roles(key = "") {
+    panel.innerHTML =
+      '<h2>Профілі доступу</h2><p>Профіль звужує права базової ролі. Зміни стосуються всіх працівників із цим профілем.</p><select id="role" aria-label="Профіль"><option value="">+ Нова роль</option>' +
+      options(Object.entries(data.roles).map(([k, r]) => [k, r.name])) +
+      '</select><form id="edit" style="margin-top:16px"></form>';
+    const select = $("#role"),
+      form = $("#edit");
+    select.value = key;
+    select.onchange = () => {
+      const r = data.roles[select.value] || {};
+      form.innerHTML =
+        '<label>Назва ролі<input name="title" required maxlength="48" placeholder="Наприклад, координатор" value="' +
+        escape(r.name) +
+        '"></label>' +
+        checks(r) +
+        '<button class="save">Зберегти роль</button>';
+    };
+    select.onchange();
+    form.onsubmit = handle(async () => {
+      const r = await api("/roles?key=" + select.value, "PUT", {
+        name: form.elements.title.value,
+        ...permissions(form),
+      });
+      await show(1, r.key);
+      notify("Роль збережено");
+    });
+  }
+  function staff() {
+    const users = data.users.filter((u) => u.role !== "admin");
+    if (!users.length) {
+      panel.textContent =
+        "Спочатку додайте працівника у розділі користувачів CRM.";
+      return;
+    }
+    panel.innerHTML =
+      '<h2>Індивідуальний доступ</h2><p>Права адміністратора тут не змінюються. Сірі перемикачі обмежені профілем або базовою роллю.</p><div class="grid"><label>Працівник<select id="person">' +
+      options(
+        users.map((u) => [
+          u.id,
+          u.name +
+            " · " +
+            (u.role === "installer" ? "монтажник" : "менеджер") +
+            (u.active ? "" : " · вимкнено"),
+        ]),
+      ) +
+      '</select></label><label>Профіль<select id="role"><option value="">Базові права</option>' +
+      options(Object.entries(data.roles).map(([k, r]) => [k, r.name])) +
+      '</select></label></div><form id="edit" style="margin-top:20px"></form>';
+    const person = $("#person"),
+      role = $("#role"),
+      form = $("#edit"),
+      user = () => users[person.selectedIndex];
+    role.onchange = () => {
+      const cap = { ...data.roles[role.value] };
+      if (user().role === "installer") cap.costs = false;
+      if (cap.costs === false) cap.customers = false;
+      form.innerHTML =
+        checks(user().assignment.restrict, cap) +
+        '<button class="save">Зберегти доступ</button>';
+    };
+    person.onchange = () => {
+      role.value = user().assignment.role;
+      role.onchange();
+    };
+    person.onchange();
+    form.onsubmit = handle(async () => {
+      const payload = {
+        role: role.value,
+        restrict: permissions(form, user().assignment.restrict),
+      };
+      const u = user();
+      await api("/users/" + u.id, "PUT", payload);
+      u.assignment = payload;
+      notify("Доступ оновлено");
+    });
+  }
+  async function show(index, key) {
+    const seq = ++version;
+    active = index;
+    tabs
+      .querySelectorAll("button")
+      .forEach((b, i) => b.classList.toggle("on", i === index));
+    panel.textContent = "Завантаження…";
+    try {
+      const result = await api(
+        index === 3 ? "/sessions" : index === 4 ? "/history" : "",
+      );
+      if (seq !== version) return;
+      if (index < 3) {
+        data = result;
+        [company, roles, staff][index](key);
+        return;
+      }
+      panel.innerHTML =
+        "<h2>" +
+        (index === 3 ? "Активні сеанси" : "Останні 150 подій") +
+        "</h2>" +
+        result
+          .map(
+            (r) =>
+              '<div class="line"><div><strong>' +
+              escape(r.name || "Система") +
+              "</strong><small>" +
+              escape(index === 3 ? r.login + " · до " + r.expires : r.stamp) +
+              "</small></div>" +
+              (index === 4
+                ? "<div>" + escape(r.action) + "</div>"
+                : r.current
+                  ? "<small>Цей сеанс</small>"
+                  : '<button data-key="' +
+                    escape(r.key) +
+                    '">Завершити</button>') +
+              "</div>",
+          )
+          .join("");
+      panel.querySelectorAll("[data-key]").forEach(
+        (b) =>
+          (b.onclick = handle(async () => {
+            if (!confirm("Завершити цей сеанс?")) return;
+            await api("/sessions/" + b.dataset.key, "DELETE");
+            await show(3);
+            notify("Сеанс завершено");
+          })),
+      );
+    } catch (err) {
+      if (seq === version) panel.textContent = err.message;
+    }
+  }
+  titles.forEach((title, i) => {
+    const b = document.createElement("button");
+    b.textContent = title;
+    b.onclick = () => show(i);
+    tabs.append(b);
+  });
+  show(0);
+})();
