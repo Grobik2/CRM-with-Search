@@ -1,0 +1,140 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from crm import db
+import projects as p
+import sync_engine as se
+
+
+class ProjectTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for obj, k, v in [
+            (db.settings, "DB_PATH", str(self.root / "crm.db")),
+            (se, "DB_PATH", str(self.root / "catalog.db")),
+            (se, "PRICES_DIR", str(self.root)),
+            (p, "BACKUPS", self.root / "backup"),
+            (p.kp_templates, "DB_PATH", str(self.root / "tpl.db")),
+        ]:
+            override = patch.object(obj, k, v)
+            override.start()
+            self.addCleanup(override.stop)
+        db.init()
+        p.init()
+        self.u = {"id": 1, "role": "member"}
+        self.other = {"id": 2, "role": "member"}
+        self.tech = {"id": 3, "role": "installer"}
+        for u in [self.u, self.other, self.tech]:
+            db.ex(
+                "INSERT INTO users(id,name,role,password_hash,created_at,login) VALUES(?,?,?,'',?,?)",
+                (u["id"], u["role"], u["role"], db.now(), str(u["id"])),
+            )
+        self.data = p.Estimate(
+            name="Test",
+            team=[3],
+            travel=10,
+            items={
+                "a": dict(
+                    name="Camera", sku="A1", site="Brain", price=100, markup=20, qty=2
+                ),
+                "b": dict(
+                    name="Install", price=20, qty=1.5, is_work=True, client_price=50
+                ),
+            },
+        )
+        self.j = p.create(self.data, self.u)["id"]
+
+    def test_costs(self):
+        f = p.detail(self.j, self.u)["finance"]
+        self.assertEqual((f["total"], f["profit"], f["work"]), (315, 75, 75))
+        self.data.items["b"]["price"] = 0
+        self.assertIsNone(p.financial(self.data.model_dump())["profit"])
+
+    def test_team(self):
+        self.assertNotIn("finance", p.detail(self.j, self.tech))
+        self.assertNotIn("price", p.detail(self.j, self.tech)["lines"][0])
+        with self.assertRaises(HTTPException):
+            p.snapshot(self.j, self.tech)
+        with self.assertRaises(HTTPException):
+            p.detail(self.j, self.other)
+
+    def test_conflict_rollback_archive(self):
+        self.data.rev = 1
+        self.data.stage = 2
+        p.update(self.j, self.data, self.u)
+        with self.assertRaises(HTTPException) as e:
+            p.update(self.j, self.data, self.u)
+        self.assertEqual(e.exception.status_code, 409)
+        self.assertEqual(p.rollback(self.j, 1, 2, self.u)["rev"], 3)
+        self.assertEqual(p.detail(self.j, self.u)["stage"], 0)
+        p.archive(self.j, True, 3, self.u)
+        with self.assertRaises(HTTPException):
+            p.detail(self.j, self.u)
+        p.archive(self.j, False, 3, self.u)
+        self.assertEqual(p.detail(self.j, self.u)["rev"], 3)
+
+    def test_snapshot_and_alert(self):
+        engine = se.PartnerSyncEngine()
+        with engine._connect() as c:
+            c.execute(
+                "INSERT INTO products(sku,name,site_name,price,in_stock) VALUES('A1','Camera','Brain',90,'available')"
+            )
+        p.observe(engine)
+        p.observe(engine)
+        self.assertEqual(len(p.overview(self.u)["alerts"]), 1)
+        self.assertEqual(p.history("Brain", "A1", 30, self.u)[0]["price"], 90)
+        with patch.object(
+            p.onec, "settings", return_value={"db_path": str(self.root / "no.db")}
+        ):
+            p.backup()
+        with sqlite3.connect(next(p.BACKUPS.glob("*/crm.db"))) as saved:
+            self.assertEqual(
+                saved.execute("SELECT count(*) FROM jobs").fetchone()[0], 1
+            )
+
+    def test_copy(self):
+        db.ex(
+            "INSERT INTO docs(job,author,stamp,name,data) VALUES(?,?,?,?,?)",
+            (self.j, 1, db.now(), "file.jpg", b"test"),
+        )
+        j = p.copy_job(self.j, 1, True, self.u)["id"]
+        self.assertEqual(len(p.detail(j, self.u)["files"]), 1)
+        self.assertEqual(p.detail(j, self.u)["team"], [])
+        j = p.copy_job(self.j, 1, False, self.u)["id"]
+        self.assertFalse(p.detail(j, self.u)["files"])
+
+    def test_partial_sync(self):
+        engine = se.PartnerSyncEngine()
+        engine.megatech_key = ""
+        with engine._connect() as c:
+            c.execute(
+                "INSERT INTO products(sku,name,site_name,price) VALUES('AA','Disk','Brain',90)"
+            )
+        (self.root / "a.xlsx").touch()
+        (self.root / "b.xml").touch()
+
+        def load(stage, path):
+            with stage._connect() as c:
+                c.execute(
+                    "INSERT INTO products(sku,name,site_name,price) VALUES('BB','Camera','Viatec',70)"
+                )
+            return 1
+
+        with patch.object(
+            se.PartnerSyncEngine, "_load_brain_xlsx", return_value=0
+        ), patch.object(se.PartnerSyncEngine, "_load_xml", load), self.assertLogs(
+            se.logger, level="ERROR"
+        ):
+            self.assertIn("Brain", engine._load_all_prices())
+        self.assertEqual(engine.count_products(), 2)
+        p.observe(engine)
+        self.assertEqual(p.history("Brain", "AA", 30, self.u), [])
+        self.assertEqual(p.overview(self.u)["alerts"], [])
+        self.assertTrue(engine.search_product("Camera"))

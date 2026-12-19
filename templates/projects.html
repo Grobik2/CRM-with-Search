@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Проєкти · CVIT</title>
+    <link rel="stylesheet" href="/crm/static/pages.css" />
+    <link rel="stylesheet" href="/crm/static/shell.css" />
+    <link rel="stylesheet" href="/crm/static/theme.css" />
+    <script src="/crm/static/theme.js"></script>
+    <script defer src="/crm/static/shell.js"></script>
+    <style>
+      main {
+        max-width: 1250px;
+        margin: auto;
+        padding: 30px 3% 110px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0 0 12px;
+      }
+      h1 {
+        letter-spacing: -1px;
+      }
+      h2 {
+        font-size: 19px;
+      }
+      a {
+        color: var(--link);
+      }
+      button,
+      a {
+        cursor: pointer;
+      }
+      .row,
+      .actions,
+      .tiles {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .actions {
+        margin-bottom: 16px;
+      }
+      .actions input,
+      .actions select {
+        flex: 1 1 145px;
+        min-width: 0;
+      }
+      button,
+      .action {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+        padding: 10px 14px;
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      button:hover,
+      .action:hover,
+      .active {
+        color: var(--link);
+        border-color: var(--link);
+        background: var(--selection);
+      }
+      .primary {
+        background: #235fcd;
+        color: white;
+        border-color: transparent;
+      }
+      .tiles {
+        margin: 20px 0;
+        align-items: stretch;
+      }
+      .tile {
+        flex: 1 1 130px;
+      }
+      .tile,
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        padding: 18px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .panel {
+        margin: 12px 0;
+      }
+      .tile strong {
+        display: block;
+        font-size: 23px;
+        letter-spacing: -0.6px;
+      }
+      small,
+      .muted,
+      label {
+        color: var(--secondary);
+      }
+      label {
+        display: block;
+        margin: 8px 0;
+      }
+      label input,
+      label select {
+        margin-top: 5px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+        gap: 10px;
+      }
+      .line {
+        border-top: 1px solid var(--edge);
+        padding: 14px 0;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .line:first-child {
+        border: 0;
+      }
+      .line:last-child {
+        padding-bottom: 0;
+      }
+      .line strong {
+        flex: 1 1 170px;
+      }
+      .line small {
+        display: block;
+        font-weight: 400;
+      }
+      .badge {
+        padding: 5px 10px;
+        color: var(--link);
+        background: var(--selection);
+        border-radius: 8px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      #error {
+        color: var(--danger);
+        position: sticky;
+        top: 0;
+        background: var(--canvas);
+        z-index: 5;
+      }
+      #error:not(:empty) {
+        padding: 14px;
+      }
+      dialog {
+        background: var(--surface);
+        color: var(--ink);
+        width: min(92vw, 590px);
+        border: 1px solid var(--edge);
+        border-radius: 15px;
+      }
+      dialog::backdrop {
+        background: #06112799;
+      }
+      video {
+        max-width: 100%;
+      }
+      #chart {
+        width: 100%;
+        max-height: 200px;
+      }
+      input[type="checkbox"] {
+        width: auto;
+      }
+      textarea {
+        min-height: 105px;
+      }
+      @media (max-width: 650px) {
+        main {
+          padding: 18px 12px 100px;
+        }
+        .panel,
+        .tile {
+          padding: 12px;
+        }
+        .tile strong {
+          font-size: 19px;
+        }
+        .line {
+          gap: 8px;
+        }
+        button,
+        .action {
+          padding: 9px 10px;
+        }
+        .actions {
+          gap: 6px;
+        }
+        .actions button {
+          flex: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="row">
+        <h1>Проєкти</h1>
+        <button class="primary" id="create" hidden>＋ Новий проєкт</button>
+      </div>
+      <div id="tabs" class="actions"></div>
+      <div id="error" role="alert"></div>
+      <div id="screen">Завантаження…</div>
+      <dialog id="scan">
+        <form method="dialog"><button>Закрити</button></form>
+        <video playsinline muted></video>
+      </dialog>
+    </main>
+    <script src="/static/projects.js"></script>
+  </body>
+</html>

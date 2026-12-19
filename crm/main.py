@@ -164,7 +164,7 @@ def _check_tg_unique(tg_user_id, uid=None):
 
 @app.post("/api/users")
 async def create_user(data: UserIn, admin=Depends(auth.admin_user)):
-    if data.role not in ("admin", "member"):
+    if data.role not in ("admin", "member", "installer"):
         raise HTTPException(400, "Невідома роль")
     if db.q1("SELECT id FROM users WHERE lower(login)=?", (data.login.strip().lower(),)):
         raise HTTPException(400, "Такий логін уже є")
@@ -202,7 +202,7 @@ async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user))
     if "name" in f and f["name"]:
         sets.append("name=?"); params.append(f["name"].strip())
     if "role" in f:
-        if f["role"] not in ("admin", "member"):
+        if f["role"] not in ("admin", "member", "installer"):
             raise HTTPException(400, "Невідома роль")
         if uid == admin["id"] and f["role"] != "admin":
             raise HTTPException(400, "Не можна зняти права адміністратора з себе")

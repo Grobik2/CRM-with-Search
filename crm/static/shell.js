@@ -1,6 +1,11 @@
 /* Спільне бічне меню CVIT. Підключається на кожній сторінці:
    <link rel="stylesheet" href="/crm/static/shell.css"><script src="/crm/static/shell.js" defer></script> */
 (function () {
+  const ios = document.createElement("link");
+  ios.rel="apple-touch-icon";ios.href="/static/cvit-192.png";document.head.append(ios);
+  const link = document.createElement("link");
+  link.rel="manifest"; link.href="/static/cvit.webmanifest"; document.head.append(link);
+  if (window.isSecureContext && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(()=>{});
   const paths = [
     "M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z",
     "M4 4h16v16H4z M8 9l2 2 5-5 M8 16h8",
@@ -24,6 +29,8 @@
     { href: "/excel", match: /^\/excel\/?$/, ic: "📊", label: "Проєкт з Excel", short: "Excel" },
     { href: "/proposal", match: /^\/proposal\/?$/, ic: "🧾", label: "Пропозиція", short: "КП", badge: true },
   ];
+  MAIN.push({href:"/projects",match:/^\/projects\/?$/, label:"Проєкти",short:"Проєкти"});
+  paths.splice(5,0,"M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6");
   const MORE = [
     { href: "/bulk", match: /^\/bulk\/?$/, ic: "⚡", label: "Масовий пошук" },
     { href: "/nomenclature", match: /^\/nomenclature\/?$/, ic: "📚", label: "Номенклатура" },
@@ -51,7 +58,10 @@
     if (document.querySelector(".cvit-sb")) document.querySelector(".cvit-sb").remove();
     if (document.querySelector(".cvit-tabbar")) document.querySelector(".cvit-tabbar").remove();
     if (document.querySelector(".cvit-sb-backdrop")) document.querySelector(".cvit-sb-backdrop").remove();
-    const n = pickCount();
+    const tech = me.role === "installer";
+    document.body.classList.toggle("crew",tech);
+    const nav = MAIN.filter(x=>!tech || x.home || x.href.includes("board") || x.href==="/projects");
+    const n = tech ? 0 : pickCount();
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
     const av = me.avatar_url
@@ -62,13 +72,13 @@
     sb.innerHTML = `
       <a class="sb-brand" href="/crm/"><div class="sb-logo">C</div><div><div class="sb-name">CVIT <span>CRM</span></div><div class="sb-sub">Робочий простір</div></div></a>
       <nav class="sb-nav">
-        ${MAIN.map(x => item(x)).join("")}
-        <div class="sb-sec">Інструменти</div>
-        ${MORE.filter(x => !x.admin || me.role === "admin").map(x => item(x, "small")).join("")}
+        ${nav.map(x => item(x)).join("")}
+        ${tech ? "" : '<div class="sb-sec">Інструменти</div>'}
+        ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
       </nav>
       <button type="button" class="sb-theme" title="Перемкнути світлу / темну тему"></button>
       <div class="sb-user" title="Мій профіль і фото">${av}
-        <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.role === "admin" ? "Адміністратор" : "Співробітник"}</div></div>
+        <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
       </div>`;
     document.body.prepend(sb);
@@ -79,7 +89,7 @@
 
     const tb = document.createElement("div");
     tb.className = "cvit-tabbar";
-    tb.innerHTML = MAIN.filter(x => x.href !== "/excel").map(x => `<a href="${x.href}" class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
+    tb.innerHTML = nav.filter(x => !["/excel","/proposal"].includes(x.href)).map(x => `<a href="${x.href}" class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
         ${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`).join("") +
       `<button type="button" data-more><span class="ic">☰</span>Ще</button>`;
     document.body.appendChild(tb);
@@ -117,6 +127,7 @@
     document.querySelectorAll(".cvit-sb,.cvit-tabbar,.cvit-sb-backdrop").forEach(x => x.remove());
   }
   function updateBadge() {
+    if (document.body.classList.contains("crew")) return;
     const n = pickCount();
     document.querySelectorAll("[data-pick-badge]").forEach(b => { b.textContent = n; b.style.display = n ? "" : "none"; });
     if (n && !document.querySelector("[data-pick-badge]")) load();

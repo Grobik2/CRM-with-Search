@@ -86,6 +86,20 @@
 </head>
 <body class="work-page proposal">
 <div class="wrap">
+  <div class="box" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+    <a href="/projects">← Проєкти</a>
+    {% if project %}<b>{{ project.name|e }}</b><span role="status" id="projectState">Версія {{ project.rev }}</span>
+    {% else %}<b>Локальна чернетка</b>{% endif %}
+    <button type="button" id="saveNow" class="btn small{% if not project %} hidden{% endif %}">Зберегти</button>
+    <button type="button" id="asJob" class="btn small">{% if project %}Зберегти копію{% else %}Зберегти як проєкт{% endif %}</button>
+    <button type="button" id="appendDraft" class="btn small{% if not project %} hidden{% endif %}">Додати з чернетки</button>
+    <button type="button" id="suggest" class="btn small">Підібрати роботи й матеріали</button>
+  </div>
+  <dialog id="recipe" style="background:var(--surface);color:var(--text);max-width:92vw;border:1px solid var(--edge);border-radius:12px">
+    <h2>Комплектація за правилами</h2><div id="ruleList"></div>
+    <button type="button" class="btn primary" id="acceptRules">Додати вибрані</button>
+    <button type="button" class="btn" onclick="this.closest('dialog').close()">Скасувати</button>
+  </dialog>
   <div class="ph">
     <div>
       <h1>Комерційна пропозиція</h1>
@@ -198,8 +212,10 @@
   </div>
 </div>
 
+<script id="jobData" type="application/json">{{ project|default(none)|tojson }}</script>
 {% raw %}
 <script>
+const project=JSON.parse(document.getElementById("jobData").textContent);
 const PICK_KEY = "cvit_picked_v2", META_KEY = "cvit_kp_meta";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -210,17 +226,81 @@ function toast(t){ const d=document.createElement("div"); d.className="toast"; d
 const api = async (url, opt={}) => { const r = await fetch(url, { credentials:"same-origin", ...opt }); let j = {}; try { j = await r.json(); } catch(e){} if (!r.ok && !j.message) j.message = "Помилка " + r.status; j._ok = r.ok; return j; };
 const post = (url, body) => api(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
 
-function load(){ try { return JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch(e){ return {}; } }
-function save(map){ localStorage.setItem(PICK_KEY, JSON.stringify(map)); window.cvitShell && window.cvitShell.updateBadge(); }
+function load(){ if(project)return structuredCloneSafe(project.items); try { return JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch(e){ return {}; } }
+function structuredCloneSafe(obj){return JSON.parse(JSON.stringify(obj))}
+function save(map){ if(project){project.items=map;changed();return} localStorage.setItem(PICK_KEY, JSON.stringify(map)); window.cvitShell && window.cvitShell.updateBadge(); }
 const keyOf = p => p.onec_ref ? "1c||" + p.onec_ref : [p.sku || "", p.site || "", p.name || ""].join("||");
 
 // --- реквізити КП (+ параметри шаблону)
-const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch(e){ return {}; } })();
-const saveMeta = () => localStorage.setItem(META_KEY, JSON.stringify(meta));
+const meta = project ? project.meta : (() => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch(e){ return {}; } })();
+const saveMeta = () => project ? changed() : localStorage.setItem(META_KEY, JSON.stringify(meta));
 ["customer","object","number","note"].forEach(k => {
   $("#"+k).value = meta[k] || "";
   $("#"+k).oninput = () => { meta[k] = $("#"+k).value; saveMeta(); };
 });
+
+let saving=false,dirty=false,saveTimer;
+function changed(){
+  dirty=true;
+  $("#projectState").textContent="Незбережені зміни";
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(flush,1100);
+}
+async function flush(){
+  if(saving||!dirty||!project)return;
+  dirty=false;saving=true;
+  $("#projectState").textContent="Зберігаю…";
+  try{
+    const r=await api("/api/projects/"+project.id,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(project)});
+    if(!r._ok)throw Error(typeof r.detail==="string"?r.detail:"Не вдалося зберегти");
+    project.rev=r.rev;
+    $("#projectState").textContent="Збережено · v"+r.rev;
+    if(dirty)setTimeout(flush,0);
+  }catch(e){
+    dirty=true;$("#projectState").textContent=e.message+" · Зміни залишились у цій вкладці.";
+  }finally{saving=false}
+}
+window.addEventListener("beforeunload",e=>{if(dirty||saving){e.preventDefault();e.returnValue=""}});
+$("#saveNow").onclick=flush;
+$("#asJob").onclick=async()=>{
+  const name=prompt("Назва нового проєкту",project?project.name+" · копія":meta.object||meta.customer||"");
+  if(!name?.trim())return;
+  try{
+    const r=await post("/api/projects",{name,items:load(),meta,travel:project?.travel||0,expenses:project?.expenses||0});
+    if(!r.id)throw Error("Не вдалося створити проєкт");
+    dirty=false;clearTimeout(saveTimer);location.href="/proposal?project="+r.id;
+  }catch(e){toast(e.message)}
+};
+$("#appendDraft").onclick=()=>{
+  const m=load(), draft=JSON.parse(localStorage.getItem(PICK_KEY)||"{}");
+  let n=0;
+  for(const [k,x] of Object.entries(draft))if(!Object.hasOwn(m,k)){m[k]=x;n++}
+  if(n){save(m);render()}
+  toast("Додано нових позицій: "+n);
+};
+$("#suggest").onclick=async()=>{
+  const m=load(), data=await api("/api/projects");
+  const extra=[];
+  for(const r of data.rules||[]){
+    const qty=Object.values(m).filter(x=>!x.is_work&&!x.ruleId&&String(x.name).toLowerCase().includes(r.keyword))
+      .reduce((sum,x)=>sum+(Number(x.qty)||1),0)*r.factor;
+    const x=JSON.parse(r.item);
+    if(!x.inactive&&qty>0&&!Object.values(m).some(i=>i.ruleId===r.id||i.onec_ref===x.ref_key)){
+      extra.push({ruleId:r.id,onec_ref:x.ref_key,name:x.name,code:x.code,sku:x.sku,unit:x.unit||"шт",
+        qty:Math.round(qty*100)/100,is_work:x.work,section:x.work?"Роботи":"Матеріали",
+        price:0,client_price:x.rate||null});
+    }
+  }
+  if(!extra.length){toast("Нових відповідностей немає. Перевірте правила у Проєкти → Керування.");return}
+  const dialog=$("#recipe");
+  $("#ruleList").innerHTML=extra.map((x,i)=>`<p><label><input type="checkbox" value="${i}" checked> ${esc(x.name)} · ${x.qty} ${esc(x.unit)} · ${x.client_price?money(x.client_price):"потрібна ціна"}</label></p>`).join("");
+  $("#acceptRules").onclick=()=>{
+    const next=load();
+    dialog.querySelectorAll("input:checked").forEach(el=>{const x=extra[+el.value];next["rule-"+x.ruleId]=x});
+    save(next);render();dialog.close();
+  };
+  dialog.showModal();
+};
 
 // ціна клієнту — так само, як на сервері: фіксована → роздріб − знижка → закупка + націнка
 function sale(p){
@@ -778,7 +858,7 @@ render();
 Promise.all([c1Status(), tplLoad()]).then(() => {
   normalizeCustomer(); custInfo(); render();
   const want = new URLSearchParams(location.search).get("tpl");  // «Відкрити в пропозиції» зі сторінки шаблонів
-  if (want && [...$("#tpl").options].some(o => o.value === want)) { $("#tpl").value = want; history.replaceState(null, "", "/proposal"); $("#tplApply").click(); }
+  if (!project && want && [...$("#tpl").options].some(o => o.value === want)) { $("#tpl").value = want; history.replaceState(null, "", "/proposal"); $("#tplApply").click(); }
 });
 </script>
 {% endraw %}

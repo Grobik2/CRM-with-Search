@@ -248,8 +248,8 @@ def index_is_stale(conn: sqlite3.Connection) -> bool:
         return True
 
 
-def rebuild_index(conn: sqlite3.Connection) -> int:
-    if not ensure_index(conn):
+def rebuild_index(conn: sqlite3.Connection, *, atomic=False) -> int:
+    if not atomic and not ensure_index(conn):
         return 0
     conn.execute(f"DELETE FROM {INDEX_TABLE}")
     cur = conn.execute("SELECT id, IFNULL(name,''), IFNULL(sku,''), IFNULL(category,'') FROM products")
@@ -264,7 +264,8 @@ def rebuild_index(conn: sqlite3.Connection) -> int:
     if batch:
         conn.executemany(f"INSERT INTO {INDEX_TABLE}(rowid, txt) VALUES(?,?)", batch)
         n += len(batch)
-    conn.commit()
+    if not atomic:
+        conn.commit()
     return n
 
 

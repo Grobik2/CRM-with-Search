@@ -266,6 +266,7 @@ body{background:#0b1321}
     <div class="overview-grid">
       <section class="box"><h2>Найближчі терміни</h2><div id="upcoming"></div></section>
       <section class="box"><h2>Швидкі дії</h2>
+        <a href="/projects">Проєкти та сповіщення <span>→</span></a>
         <a href="/search">Знайти товар <span>→</span></a>
         <a href="/excel">Імпортувати Excel або PDF <span>→</span></a>
         <a href="/proposal">Відкрити пропозицію <span id="draft-size"></span></a>
@@ -302,7 +303,7 @@ body{background:#0b1321}
         <div><label>Логін для входу</label><input name="login" required placeholder="ivan"></div>
         <div><label>Пароль (мін. 6 символів)</label><input name="password" required minlength="6"></div>
         <div><label>Telegram @username</label><input name="tg_username" placeholder="@ivan"></div>
-        <div><label>Роль</label><select name="role"><option value="member">Співробітник</option><option value="admin">Адміністратор</option></select></div>
+        <div><label>Роль</label><select name="role"><option value="member">Менеджер</option><option value="installer">Монтажник</option><option value="admin">Адміністратор</option></select></div>
         <div style="display:flex;align-items:flex-end"><button class="btn primary">＋ Додати</button></div>
       </form>
     </div>
@@ -463,6 +464,7 @@ async function start(){
   $('#botName').textContent = S.me.bot_username ? '@'+S.me.bot_username : '';
   window.cvitShell && window.cvitShell.refresh();
   showView(onBoard ? 'board' : 'home');
+  if (S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href="/projects"])').forEach(a=>a.style.display="none");
   await loadUsers();
   await refresh();
   openFromHash();
@@ -761,7 +763,7 @@ async function renderTeam(){
         : (freeTg.length ? `<select data-link="${u.id}" style="max-width:190px"><option value="">прив'язати акаунт…</option>${freeTg.map(g=>`<option value="${g.id}">${esc(tgName(g))}</option>`).join('')}</select>` : '<span class="no">не прив\'язано</span>'))}</div>`;
     return `<tr class="${u.active?'':'off'}">
       <td><div class="who"><span class="av-edit" data-av="${u.id}" title="Змінити фото">${avatar(u.name,u.id,'lg')}</span><b>${esc(u.name)}</b></div></td><td>${esc(u.login)}</td>
-      <td><select data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Співробітник</option><option value="admin" ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
+      <td><select data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Менеджер</option><option value="installer" ${u.role==='installer'?'selected':''}>Монтажник</option><option value="admin"  ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
       <td>${tgCell}</td>
       <td>${u.bot_started?'<span class="ok">✓</span>':'<span class="no">—</span>'}</td>
       <td>${u.open_tasks}</td>

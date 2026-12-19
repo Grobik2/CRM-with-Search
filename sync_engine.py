@@ -93,7 +93,7 @@ def _stock_rank(value):
 
 class PartnerSyncEngine:
     def _connect(self):
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(getattr(self, "_stage", DB_PATH), timeout=30)
         conn.create_function("PYLOWER", 1, lambda s: (s or "").lower())
         return conn
 
@@ -152,26 +152,55 @@ class PartnerSyncEngine:
                 f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
                 f"або додайте MEGATECH_API_KEY у .env"
             )
-        conn = self._connect()
-        conn.execute("DELETE FROM products")
-        conn.commit()
-        conn.close()
-        total = 0
-        for filepath in xlsx_files:
-            total += self._load_brain_xlsx(filepath)
-        for filepath in xml_files:
-            total += self._load_xml(filepath)
-        total += self._load_neo(xls_files)
-        total += self._load_infotech(json_files)
+        from contextlib import closing
+        import copy
+        import tempfile
+        jobs = [("Brain", "_load_brain_xlsx", f) for f in xlsx_files]
+        jobs += [(self._xml_site(f), "_load_xml", f) for f in xml_files]
+        if xls_files:
+            jobs.append(("Neoservice", "_load_neo", xls_files))
+        if json_files:
+            jobs.append(("Infotech", "_load_infotech", json_files))
         if has_megatech:
-            total += self._load_megatech_api()
-        if getattr(self, "fts", False):
-            conn = self._connect()
-            try:
-                catalog_search.rebuild_index(conn)
-            finally:
-                conn.close()
-        print(f"Синхронізація завершена! Усього товарів у базі: {total}")
+            jobs.append(("Megatech", "_load_megatech_api", None))
+        failures = []
+        fields = "sku,name,site_name,price,in_stock,url,characteristics,category"
+        batches = {}
+        with tempfile.TemporaryDirectory() as td:
+            for i,(group,method,arg) in enumerate(jobs):
+                stage = copy.copy(self)
+                stage._stage = os.path.join(td, str(i)+".db")
+                try:
+                    stage._init_db()
+                    load = getattr(stage, method)
+                    count = load() if arg is None else load(arg)
+                    if not count:
+                        raise ValueError("порожній прайс")
+                    batches.setdefault(group, []).append(stage._stage)
+                except Exception:
+                    logger.exception("Не вдалося оновити %s",group)
+                    failures.append(group)
+            # Avoid incomplete replacement when a supplier spans multiple files.
+            with closing(self._connect()) as live, live:
+                live.execute("BEGIN IMMEDIATE")
+                replaced = set()
+                for group, paths in batches.items():
+                    if group in failures:
+                        continue
+                    for path in paths:
+                        with closing(sqlite3.connect(path)) as source:
+                            sites = {r[0] for r in source.execute("SELECT DISTINCT site_name FROM products")}
+                            for site in sites - replaced:
+                                live.execute("DELETE FROM products WHERE site_name=?", (site,))
+                            replaced.update(sites)
+                            live.executemany(f"INSERT INTO products({fields}) VALUES(?,?,?,?,?,?,?,?)",
+                                             source.execute(f"SELECT {fields} FROM products"))
+                if self.fts and replaced:
+                    catalog_search.rebuild_index(live, atomic=True)
+        if not replaced:
+            raise RuntimeError("Не оновлено жодного прайсу. Збережено попередні ціни.")
+        self.refreshed_sites = replaced
+        return sorted(set(failures))
 
     def _load_neo(self, xls_files):
         """Прайс Neoservice (.xls). Якщо файлів кілька — лише найсвіжіший."""
@@ -439,6 +468,13 @@ class PartnerSyncEngine:
                 return found[a]
         return ""
 
+    @staticmethod
+    def _xml_site(filepath):
+        low = os.path.basename(filepath).lower()
+        if "video" in low or "nagliad" in low:
+            return "Viatec Video"
+        return "Viatec Energy" if "energo" in low else "Viatec"
+
     def _load_xml(self, filepath):
         filename = os.path.basename(filepath)
         print(f"Завантажую {filename} (XML)...")
@@ -463,14 +499,7 @@ class PartnerSyncEngine:
             print(f"  !!! Немає товарів у {filename}")
             return 0
 
-        low = filename.lower()
-        if "video" in low or "nagliad" in low:
-            site = "Viatec Video"
-        elif "energo" in low:
-            site = "Viatec Energy"
-        else:
-            site = "Viatec"
-
+        site = self._xml_site(filepath)
         conn = self._connect()
         total = 0
         batch = []

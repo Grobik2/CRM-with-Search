@@ -3,6 +3,7 @@
 Запуск:  python -m uvicorn app:app --host 0.0.0.0 --port 8000
 """
 import os
+import asyncio
 import re
 import base64
 import secrets
@@ -13,7 +14,7 @@ from pathlib import Path
 from io import BytesIO
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File
+from fastapi import Response, FastAPI, Request, HTTPException, Depends, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
@@ -45,6 +46,7 @@ from fastapi.responses import RedirectResponse
 from crm.main import app as crm_app, crm_startup, crm_shutdown
 from crm.auth import user_from_request as crm_user_from_request
 from crm.config import settings as crm_settings
+import projects
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 ADMIN_USER = os.getenv("ADMIN_USER", "admin")
@@ -92,6 +94,18 @@ async def portals_page(request: Request):
 import kp_templates
 from kp_routes import router as kp_router
 app.include_router(kp_router)
+app.include_router(projects.router)
+
+
+@app.get("/projects")
+def projects_page(request: Request, u=Depends(projects.auth.current_user)):
+    return templates.TemplateResponse(request, "projects.html", {})
+
+
+@app.get("/sw.js")
+def worker():
+    return Response((APP_DIR / "static" / "sw.js").read_bytes(),media_type="application/javascript")
+
 
 
 def _stock_rank(stock: str) -> int:
@@ -184,9 +198,16 @@ _OPEN_PATHS = ("/crm/", "/static/")
 @app.middleware("http")
 async def require_crm_login(request: Request, call_next):
     path = request.url.path
+    if path == "/sw.js":
+        return await call_next(request)
+    who = crm_user_from_request(request) if not path.startswith(_OPEN_PATHS) else None
+    if who and who["role"] == "installer" and path not in ("/","/crm","/projects","/projects/") and not (path == "/api/projects" or path.startswith("/api/projects/")):
+        return JSONResponse(status_code=403, content={"detail":"Для монтажника доступні задачі й проєкти"})
+    if who and (path.startswith("/admin") or path in ("/templates","/portals")) and who["role"]!="admin":
+        return JSONResponse(status_code=403,content={"detail":"Лише для адміністратора"})
     if (crm_settings.PROTECT_SITE and path not in ("/", "/crm", "/favicon.ico")
             and not path.startswith(_OPEN_PATHS)
-            and not crm_user_from_request(request)):
+            and not who):
         if path.startswith("/api/") or request.method != "GET":
             return JSONResponse(status_code=401, content={"ok": False, "message": "Увійдіть у CVIT CRM"})
         return RedirectResponse("/crm/?next=" + quote(path))
@@ -201,10 +222,15 @@ async def root():
 @app.on_event("startup")
 async def _crm_start():
     await crm_startup()
+    projects.init()
+    app.state.catalog = engine
+    app.state.maintenance = asyncio.create_task(projects.maintain())
 
 
 @app.on_event("shutdown")
 async def _crm_stop():
+    app.state.maintenance.cancel()
+    await asyncio.gather(app.state.maintenance,return_exceptions=True)
     await crm_shutdown()
 security = HTTPBasic()
 engine = PartnerSyncEngine()
@@ -221,21 +247,26 @@ def run_sync(source: str = "manual") -> dict:
             "products": last_sync_info.get("products") or 0,
         }
     try:
-        engine._load_all_prices()
+        failures = engine._load_all_prices()
+        projects.observe(engine)
+        message = "Збережено попередні прайси: " + ", ".join(failures) if failures else f"OK ({source})"
+        if failures:
+            projects.sync_alert(message)
         count = engine.count_products()
         last_sync_info = {
-            "ok": True,
-            "message": f"OK ({source})",
+            "ok": not failures,
+            "message": message,
             "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "products": count,
         }
         return {
-            "ok": True,
-            "message": f"Готово. У базі {count} товарів.",
+            "ok": not failures,
+            "message": message if failures else f"Готово. У базі {count} товарів.",
             "products": count,
             "at": last_sync_info["at"],
         }
     except Exception as e:
+        projects.sync_alert("Не вдалося оновити прайси")
         last_sync_info = {
             "ok": False,
             "message": str(e),
@@ -1319,8 +1350,11 @@ async def excel_page(request: Request):
 
 
 @app.get("/proposal", response_class=HTMLResponse)
-async def proposal_page(request: Request):
-    return templates.TemplateResponse(request, "proposal.html", {"product_count": _count_safe()})
+def proposal_page(request: Request, project: int | None = None):
+    data = projects.snapshot(project, projects.auth.current_user(request)) if project else None
+    response = templates.TemplateResponse(request, "proposal.html", {"product_count": _count_safe(), "project":data})
+    response.headers["Cache-Control"]="no-store"
+    return response
 
 
 def _search_query(name: str) -> str:

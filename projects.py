@@ -1,0 +1,761 @@
+"""Shared CVIT estimates, attachments, rules, price observations and maintenance."""
+
+import asyncio
+import json
+import math
+import os
+import shutil
+import sqlite3
+import time
+from contextlib import closing
+from datetime import date, timedelta
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, Request
+from fastapi.responses import Response
+from pydantic import BaseModel, Field
+
+from crm import db, auth
+from crm.config import settings
+import kp_export
+import kp_templates
+import onec
+import sync_engine
+
+router = APIRouter(prefix="/api/projects")
+user = Depends(auth.current_user)
+admin = Depends(auth.admin_user)
+STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs(
+ id INTEGER PRIMARY KEY, owner INTEGER NOT NULL, rev INTEGER NOT NULL,
+ payload TEXT NOT NULL, modified TEXT NOT NULL, archived INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS revisions(
+ job INTEGER, rev INTEGER, author INTEGER, stamp TEXT, payload TEXT, PRIMARY KEY(job,rev));
+CREATE TABLE IF NOT EXISTS docs(
+ id INTEGER PRIMARY KEY, job INTEGER, author INTEGER, stamp TEXT, name TEXT, data BLOB);
+CREATE TABLE IF NOT EXISTS events(
+ id INTEGER PRIMARY KEY, actor INTEGER, action TEXT, job INTEGER, stamp TEXT);
+CREATE TABLE IF NOT EXISTS alerts(
+ id INTEGER PRIMARY KEY, recipient INTEGER, stamp TEXT, msg TEXT, token TEXT, seen INTEGER DEFAULT 0,
+ UNIQUE(recipient,token));
+CREATE TABLE IF NOT EXISTS recipes(
+ id INTEGER PRIMARY KEY, keyword TEXT, title TEXT, factor REAL, item TEXT);
+CREATE TABLE IF NOT EXISTS observations(
+ day TEXT, site TEXT, sku TEXT, price REAL, stock TEXT, PRIMARY KEY(site,sku,day));
+CREATE TABLE IF NOT EXISTS dispatch(user_id INTEGER PRIMARY KEY, enabled INTEGER, last_id INTEGER);
+"""
+
+
+def init():
+    with db.connect() as c:
+        c.executescript(SCHEMA)
+
+
+def audit(c, u, action, job=None):
+    c.execute(
+        "INSERT INTO events(actor,action,job,stamp) VALUES(?,?,?,?)",
+        (u["id"], action, job, db.now()),
+    )
+
+
+def alert(c, uid, msg, key):
+    c.execute(
+        "INSERT OR IGNORE INTO alerts(recipient,stamp,msg,token) VALUES(?,?,?,?)",
+        (uid, db.now(), msg, key),
+    )
+
+
+def manager(u):
+    if u["role"] not in ("admin", "member"):
+        raise HTTPException(403, "Потрібні права менеджера")
+
+
+def allowed(u, row, p):
+    return (
+        u["role"] == "admin"
+        or u["id"] in (row["owner"], p.get("lead"))
+        or u["id"] in p["team"]
+    )
+
+
+def read(c, jid, u, archived=False):
+    row = c.execute("SELECT * FROM jobs WHERE id=?", (jid,)).fetchone()
+    if not row or (row["archived"] and not archived):
+        raise HTTPException(404, "Проєкт недоступний")
+    p = json.loads(row["payload"])
+    if not allowed(u, row, p):
+        raise HTTPException(403)
+    return dict(row), p
+
+
+def snapshot(jid, u):
+    manager(u)
+    with db.connect() as c:
+        row, p = read(c, jid, u)
+        return dict(p, id=jid, rev=row["rev"], owner=row["owner"])
+
+
+class Estimate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    rev: int = 0
+    stage: int = Field(0, ge=0, le=5)
+    lead: int | None = None
+    team: list[int] = Field(default_factory=list, max_length=100)
+    expires: date | None = None
+    travel: float = Field(0, ge=0, le=1e9)
+    expenses: float = Field(0, ge=0, le=1e9)
+    meta: dict = Field(default_factory=dict)
+    items: dict[str, dict] = Field(default_factory=dict, max_length=1000)
+
+
+def financial(p):
+    goods = work = purchases = wages = missing = 0
+    for item in p["items"].values():
+        line = kp_export._line(
+            item,
+            {
+                "markup_pct": p["meta"].get("tpl_markup"),
+                "discount_pct": p["meta"].get("tpl_discount"),
+            },
+        )
+        cost = float(item.get("price") or 0) * line["qty"]
+        missing += cost <= 0
+        if item.get("is_work"):
+            work += line["sum"]
+            wages += cost
+        else:
+            goods += line["sum"]
+            purchases += cost
+    total = goods + work
+    balance = total - wages - purchases - p["travel"] - p["expenses"]
+    return dict(
+        total=total,
+        goods=goods,
+        work=work,
+        wages=wages,
+        purchases=purchases,
+        missing=missing,
+        profit=None if missing else round(balance, 2),
+    )
+
+
+def write(c, u, data, jid=None):
+    manager(u)
+    p = data.model_dump(mode="json", exclude={"rev"})
+    p["name"] = p["name"].strip()
+    if not p["name"]:
+        raise HTTPException(422, "Вкажіть назву")
+    if any(key in ("__proto__", "constructor", "prototype") for key in p["items"]):
+        raise HTTPException(422, "Некоректна позиція")
+    if jid:
+        row, old = read(c, jid, u)
+        if row["rev"] != data.rev:
+            raise HTTPException(
+                409,
+                "Колега зберіг нову версію. Збережіть окрему копію або оновіть сторінку.",
+            )
+        if u["role"] != "admin" and row["owner"] != u["id"]:
+            for k in ("lead", "team"):
+                p[k] = old[k]
+    if not isinstance(p["meta"].get("sections", []), list):
+        raise HTTPException(422, "Некоректні розділи")
+    for name in ("tpl_markup", "tpl_discount"):
+        if name in p["meta"] and p["meta"][name] not in ("", None):
+            try:
+                p["meta"][name] = float(p["meta"][name])
+            except (TypeError, ValueError):
+                raise HTTPException(422, "Перевірте націнку або знижку")
+    p["lead"] = p["lead"] or u["id"]
+    if not c.execute(
+        "SELECT 1 FROM users WHERE id=? AND active=1 AND role IN ('admin','member')",
+        (p["lead"],),
+    ).fetchone():
+        raise HTTPException(422, "Потрібен активний менеджер")
+    try:
+        for item in p["items"].values():
+            for key in (
+                "qty",
+                "price",
+                "retail",
+                "discount_pct",
+                "markup",
+                "client_price",
+            ):
+                value = item.get(key)
+                if value not in (None, ""):
+                    item[key] = float(value)
+                    if (
+                        not math.isfinite(item[key])
+                        or (key == "qty" and item[key] <= 0)
+                        or (
+                            key in ("client_price", "retail", "price") and item[key] < 0
+                        )
+                    ):
+                        raise ValueError()
+            for key in ("name", "unit", "sku", "code", "site", "section"):
+                if key in item:
+                    item[key] = str(item[key] or "")
+        financial(p)
+        raw = json.dumps(p, ensure_ascii=False, allow_nan=False)
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        raise HTTPException(422, "Перевірте ціни та обсяги")
+    if len(raw.encode()) > 4000000:
+        raise HTTPException(413, "Завеликий проєкт")
+    now = db.now()
+    if not jid:
+        rev = 1
+        jid = c.execute(
+            "INSERT INTO jobs(owner,rev,payload,modified) VALUES(?,?,?,?)",
+            (u["id"], rev, raw, now),
+        ).lastrowid
+        old = {}
+    else:
+        if raw == row["payload"]:
+            return dict(id=jid, rev=data.rev)
+        rev = data.rev + 1
+        c.execute(
+            "UPDATE jobs SET rev=?,payload=?,modified=? WHERE id=?",
+            (rev, raw, now, jid),
+        )
+    c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)", (jid, rev, u["id"], now, raw))
+    audit(c, u, "Версія " + str(rev), jid)
+    for uid in set([p["lead"], *p["team"]]) - {u["id"]}:
+        if uid not in [old.get("lead"), *old.get("team", [])] or p["stage"] != old.get(
+            "stage"
+        ):
+            alert(c, uid, f'Проєкт №{jid} · {STAGES[p["stage"]]}', f"share:{jid}:{rev}")
+    return dict(id=jid, rev=rev)
+
+
+@router.post("")
+def create(data: Estimate, u=user):
+    with db.connect() as c:
+        return write(c, u, data)
+
+
+@router.put("/{jid:int}")
+def update(jid: int, data: Estimate, u=user):
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        return write(c, u, data, jid)
+
+
+@router.post("/{jid:int}/copy")
+def copy_job(jid: int, rev: int, files: bool = False, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row, p = read(c, jid, u)
+        if row["rev"] != rev:
+            raise HTTPException(409, "Оновіть проєкт перед копіюванням")
+        p.update(
+            lead=u["id"],
+            team=[],
+            stage=0,
+            expires=None,
+            name=p["name"][:150] + " · копія",
+        )
+        result = write(c, u, Estimate(**p))
+        if files:
+            c.execute(
+                "INSERT INTO docs(job,author,stamp,name,data) SELECT ?,?,?,name,data FROM docs WHERE job=?",
+                (result["id"], u["id"], db.now(), jid),
+            )
+            audit(c, u, "Копіювання вкладень", result["id"])
+        return result
+
+
+def active_rules():
+    rules = db.q("SELECT * FROM recipes")
+    if not rules:
+        return []
+    with closing(onec.connect()) as c:
+        for r in rules:
+            item = json.loads(r["item"])
+            # Use today's 1C rate for new suggestions only. Saved estimates stay unchanged.
+            live = c.execute(
+                """SELECT i.name,i.sku,i.code,t.unit,t.rate FROM onec_items i
+                LEFT JOIN onec_item_rates t ON t.ref_key=i.ref_key
+                WHERE i.ref_key=? AND i.deleted=0 AND i.is_folder=0""",
+                (item["ref_key"],),
+            ).fetchone()
+            if live:
+                item.update(dict(live))
+                r["title"] = item["name"]
+            else:
+                item["inactive"] = True
+                r["title"] += " (відсутня в 1С)"
+            r["item"] = json.dumps(item)
+    return rules
+
+
+@router.get("")
+def overview(u=user):
+    rows = []
+    tech = u["role"] == "installer"
+    for row in db.q("SELECT * FROM jobs ORDER BY modified DESC,id DESC"):
+        p = json.loads(row["payload"])
+        if not allowed(u, row, p) or (
+            row["archived"] and u["role"] != "admin" and row["owner"] != u["id"]
+        ):
+            continue
+        obj = {k: row[k] for k in ("id", "rev", "modified", "archived", "owner")}
+        obj.update({k: p[k] for k in ("name", "stage", "lead", "expires")})
+        if not tech:
+            obj["total"] = financial(p)["total"]
+        rows.append(obj)
+    return dict(
+        jobs=rows,
+        stages=STAGES,
+        role=u["role"],
+        uid=u["id"],
+        people=db.q("SELECT id,name,role FROM users WHERE active=1 ORDER BY name"),
+        alerts=db.q(
+            "SELECT * FROM alerts WHERE recipient=? ORDER BY id DESC LIMIT 60",
+            (u["id"],),
+        ),
+        telegram=bool(
+            db.q1("SELECT 1 FROM dispatch WHERE enabled=1 AND user_id=?", (u["id"],))
+        ),
+        rules=[] if tech else active_rules(),
+    )
+
+
+@router.get("/{jid:int}")
+def detail(jid: int, u=user):
+    with db.connect() as c:
+        row, p = read(c, jid, u)
+    files = db.q(
+        "SELECT id,name,stamp,length(data) size FROM docs WHERE job=? ORDER BY id DESC",
+        (jid,),
+    )
+    if u["role"] == "installer":
+        return dict(
+            files=files,
+            lines=[
+                {k: i.get(k) for k in ("name", "qty", "unit", "section", "code")}
+                for i in p["items"].values()
+            ],
+        )
+    versions = db.q(
+        "SELECT rev,author,stamp FROM revisions WHERE job=? ORDER BY rev DESC", (jid,)
+    )
+    changes = []
+    with db.connect() as c:
+        for x in p["items"].values():
+            if not x.get("sku") or not x.get("site") or x.get("is_work"):
+                continue
+            latest = c.execute(
+                "SELECT day,price,stock FROM observations WHERE site=? AND sku=? ORDER BY day DESC LIMIT 1",
+                (x["site"], x["sku"]),
+            ).fetchone()
+            if latest and (
+                latest["price"] != x.get("price") or latest["stock"] != x.get("stock")
+            ):
+                changes.append(
+                    dict(
+                        name=x.get("name", ""),
+                        before=x.get("price"),
+                        site=x["site"],
+                        sku=x["sku"],
+                        **dict(latest),
+                    )
+                )
+    return dict(
+        p,
+        rev=row["rev"],
+        files=files,
+        versions=versions,
+        finance=financial(p),
+        changes=changes,
+    )
+
+
+@router.post("/{jid:int}/version/{rev:int}")
+def rollback(jid: int, rev: int, current: int, u=user):
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row, p = read(c, jid, u)
+        old = c.execute(
+            "SELECT payload FROM revisions WHERE job=? AND rev=?", (jid, rev)
+        ).fetchone()
+        if not old:
+            raise HTTPException(404)
+        data = json.loads(old[0])
+        data.update(rev=current, team=p["team"], lead=p["lead"])
+        return write(c, u, Estimate(**data), jid)
+
+
+@router.post("/{jid:int}/archive")
+def archive(jid: int, value: bool, rev: int, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row, _ = read(c, jid, u, True)
+        if row["owner"] != u["id"] and u["role"] != "admin":
+            raise HTTPException(403)
+        if row["rev"] != rev:
+            raise HTTPException(409, "Оновіть список проєктів")
+        c.execute("UPDATE jobs SET archived=? WHERE id=?", (value, jid))
+        audit(c, u, "В кошик" if value else "Відновлення", jid)
+    return {"ok": True}
+
+
+@router.post("/{jid:int}/files")
+def upload(jid: int, file: UploadFile, u=user):
+    data = file.file.read(20 * 1024 * 1024 + 1)
+    if len(data) > 20 * 1024 * 1024:
+        raise HTTPException(413, "Ліміт файлу 20 МБ")
+    if Path(file.filename or "").suffix.lower() not in {
+        ".jpg",
+        ".png",
+        ".jpeg",
+        ".heic",
+        ".webp",
+        ".pdf",
+        ".xlsx",
+        ".docx",
+        ".dwg",
+        ".dxf",
+    }:
+        raise HTTPException(422, "Оберіть фото, PDF, Excel, Word, DWG або DXF")
+    with db.connect() as c:
+        read(c, jid, u)
+        c.execute(
+            "INSERT INTO docs(job,author,stamp,name,data) VALUES(?,?,?,?,?)",
+            (jid, u["id"], db.now(), Path(file.filename).name, data),
+        )
+        audit(c, u, "Вкладення", jid)
+    return {"ok": True}
+
+
+@router.get("/{jid:int}/files/{fid:int}")
+def download(jid: int, fid: int, u=user):
+    with db.connect() as c:
+        read(c, jid, u)
+        row = c.execute(
+            "SELECT * FROM docs WHERE job=? AND id=?", (jid, fid)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404)
+    return Response(
+        row["data"],
+        media_type="application/octet-stream",
+        headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(row["name"]),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/alerts")
+def preferences(telegram: bool, seen: bool = False, u=user):
+    with db.connect() as c:
+        if seen:
+            c.execute("UPDATE alerts SET seen=1 WHERE recipient=?", (u["id"],))
+        c.execute(
+            "INSERT INTO dispatch VALUES(?,?,(SELECT coalesce(max(id),0) FROM alerts)) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,last_id=excluded.last_id",
+            (u["id"], telegram),
+        )
+    return {"ok": True}
+
+
+class Rule(BaseModel):
+    keyword: str = Field(min_length=2, max_length=100)
+    factor: float = Field(gt=0, le=10000)
+    ref: str
+    work: bool = True
+
+
+@router.post("/rules")
+def rule(data: Rule, u=admin):
+    if len(data.keyword.strip()) < 2:
+        raise HTTPException(422, "Вкажіть фрагмент назви товару")
+    with closing(onec.connect()) as c:
+        item = c.execute(
+            "SELECT ref_key,name,sku,code FROM onec_items WHERE ref_key=? AND deleted=0 AND is_folder=0",
+            (data.ref,),
+        ).fetchone()
+        if not item:
+            raise HTTPException(404, "Немає позиції 1С")
+        rate = c.execute(
+            "SELECT rate,unit FROM onec_item_rates WHERE ref_key=?", (data.ref,)
+        ).fetchone()
+        out = dict(item, work=data.work)
+        if rate:
+            out.update(dict(rate))
+    with db.connect() as c:
+        for old in c.execute(
+            "SELECT item FROM recipes WHERE keyword=?", (data.keyword.strip().lower(),)
+        ):
+            if json.loads(old["item"])["ref_key"] == data.ref:
+                raise HTTPException(409, "Правило вже існує")
+        c.execute(
+            "INSERT INTO recipes(keyword,title,factor,item) VALUES(?,?,?,?)",
+            (data.keyword.strip().lower(), item["name"], data.factor, json.dumps(out)),
+        )
+        audit(c, u, "Створення правила")
+    return {"ok": True}
+
+
+@router.delete("/rules/{rid:int}")
+def delete_rule(rid: int, u=admin):
+    with db.connect() as c:
+        c.execute("DELETE FROM recipes WHERE id=?", (rid,))
+        audit(c, u, "Видалення правила")
+    return {"ok": True}
+
+
+def observe(engine):
+    with closing(engine._connect()) as source:
+        prices = source.execute(
+            """SELECT site_name,sku,MIN(price),in_stock FROM products
+            WHERE sku<>'' AND site_name<>'' AND price>0 GROUP BY site_name,sku"""
+        ).fetchall()
+    refreshed = getattr(engine, "refreshed_sites", None)
+    if refreshed is not None:
+        prices = [r for r in prices if r[0] in refreshed]
+    current = {(site, sku): (price, stock) for site, sku, price, stock in prices}
+    day = date.today().isoformat()
+    with db.connect() as c:
+        c.executemany(
+            "INSERT OR REPLACE INTO observations VALUES(?,?,?,?,?)",
+            ((day, *r) for r in prices),
+        )
+        c.execute(
+            "DELETE FROM observations WHERE day<?",
+            ((date.today() - timedelta(days=365)).isoformat(),),
+        )
+        for job in c.execute("SELECT id,payload FROM jobs WHERE archived=0"):
+            p = json.loads(job["payload"])
+            if p["stage"] == 5:
+                continue
+            for item in p["items"].values():
+                site, sku = item.get("site"), item.get("sku")
+                if not sku or not site or item.get("is_work"):
+                    continue
+                if refreshed is not None and site not in refreshed:
+                    continue
+                price, stock = current.get((site, sku), (0, ""))
+                before = float(item.get("price") or 0)
+                if not price:
+                    msg = "немає в актуальному прайсі"
+                elif not sync_engine.catalog_search._in_stock(
+                    stock
+                ) and sync_engine.catalog_search._in_stock(item.get("stock")):
+                    msg = "змінилася наявність"
+                elif before and abs(price - before) >= 0.01:
+                    msg = f"ціна {'знизилась' if price<before else 'зросла'} з {before:g} до {price:g} грн"
+                else:
+                    continue
+                alert(
+                    c,
+                    p["lead"],
+                    f'№{job["id"]} · {site} · {sku}: {msg}',
+                    f'{day}:{job["id"]}:{site}:{sku}:{msg}',
+                )
+
+
+@router.get("/history")
+def history(site: str, sku: str, days: int = 30, u=user):
+    manager(u)
+    start = (date.today() - timedelta(days=max(1, min(90, days)) - 1)).isoformat()
+    return db.q(
+        "SELECT day,price,stock FROM observations WHERE site=? AND sku=? AND day>=? ORDER BY day",
+        (site, sku, start),
+    )
+
+
+@router.get("/stock")
+def stock(q: str, request: Request, u=user):
+    if len(q.strip()) < 2:
+        return []
+    return [
+        dict(
+            sku=r[0],
+            name=r[1],
+            site=r[2],
+            stock=r[4],
+            **({} if u["role"] == "installer" else {"price": r[3]}),
+        )
+        for r in request.app.state.catalog.search_product(q[:160], limit=20)
+    ]
+
+
+class Brief(BaseModel):
+    text: str = Field(min_length=3, max_length=1200)
+    cameras: int = Field(0, ge=0, le=500)
+    days: int = Field(0, ge=0, le=365)
+    mbps: float = Field(0, ge=0, le=100)
+
+
+@router.post("/engineer")
+def engineer(data: Brief, request: Request, u=user):
+    manager(u)
+    engine = request.app.state.catalog
+    result = {"queries": [], "questions": [], "checks": []}
+    used = False
+    if engine.ai_key:
+        raw = engine._ask_ai(
+            "Оціни запит для проєкту. Відповідь лише JSON без Markdown: "
+            '{"queries":["назва для пошуку у прайсі"],"questions":["що уточнити"],'
+            '"checks":["що перевірити для сумісності"]}. До 5 коротких рядків на список. '
+            "Не вигадуй цін. Запит: " + data.text,
+            max_tokens=1500,
+        )
+        try:
+            obj = json.loads(raw)
+            for k in result:
+                if isinstance(obj.get(k), list):
+                    result[k] = [
+                        s[:180] for s in obj[k] if isinstance(s, str) and s.strip()
+                    ][:5]
+            used = bool(result["queries"])
+        except (ValueError, TypeError, AttributeError):
+            pass
+    if not used:
+        result["queries"] = (
+            ["IP камера", "відеореєстратор", "жорсткий диск", "комутатор PoE"]
+            if data.cameras
+            else [data.text[:80]]
+        )
+        result["questions"] = [
+            "Де встановлюємо обладнання?",
+            "Який бюджет та довжина кабельних ліній?",
+        ]
+    if data.cameras:
+        result["checks"].append(
+            f"Потрібно щонайменше {data.cameras} каналів запису і {data.cameras*data.mbps:g} Мбіт/с вхідного потоку. Звірте PoE, кодек і дискові відсіки."
+        )
+    result["tb"] = math.ceil(data.cameras * data.mbps * 86400 * data.days / 80000) / 100
+    result["cameras"] = data.cameras
+    result["throughput"] = data.cameras * data.mbps
+    result["ai"] = used
+    result["options"] = []
+    for query in result["queries"]:
+        rows = engine.search_product(query, limit=4)
+        result["options"].append(
+            [dict(zip(("sku", "name", "site", "price", "stock"), r[:5])) for r in rows]
+        )
+    return result
+
+
+def poll_deadlines():
+    today = date.today()
+    with db.connect() as c:
+        for row in c.execute(
+            "SELECT id,assignee_id,title FROM tasks WHERE assignee_id IS NOT NULL AND status!='done' AND due_date<>'' AND due_date<?",
+            (today.isoformat(),),
+        ):
+            alert(
+                c,
+                row["assignee_id"],
+                f'Прострочена задача №{row["id"]}: {row["title"]}',
+                f'task:{row["id"]}:{today}',
+            )
+        for j in c.execute("SELECT id,payload FROM jobs WHERE archived=0"):
+            p = json.loads(j["payload"])
+            if (
+                p["stage"] < 3
+                and p["expires"]
+                and p["expires"] <= (today + timedelta(days=3)).isoformat()
+            ):
+                alert(
+                    c,
+                    p["lead"],
+                    f'КП №{j["id"]} · термін дії до {p["expires"]}',
+                    f'kp:{j["id"]}:{today}',
+                )
+
+
+def sync_alert(message):
+    with db.connect() as c:
+        for r in c.execute("SELECT id FROM users WHERE active=1 AND role='admin'"):
+            alert(c, r["id"], message, f"sync:{date.today()}:{message}")
+
+
+BACKUPS = Path(
+    os.getenv("CVIT_BACKUPS", str(Path(settings.DB_PATH).parent / "backups"))
+)
+started = time.time()
+health = {"backup": None, "error": None}
+
+
+def backup():
+    day = date.today().isoformat()
+    dest = BACKUPS / day
+    if (dest / "complete").exists():
+        health.update(backup=day, error=None)
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, path in [
+        ("crm", settings.DB_PATH),
+        ("catalog", sync_engine.DB_PATH),
+        ("onec", onec.settings()["db_path"]),
+        ("templates", kp_templates.DB_PATH),
+    ]:
+        if not Path(path).is_file():
+            continue
+        with closing(sqlite3.connect(path)) as src, closing(
+            sqlite3.connect(dest / (name + ".db"))
+        ) as dst:
+            src.backup(dst)
+            if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                raise RuntimeError("Помилка перевірки копії")
+    (dest / "complete").write_text("CVIT daily backup", encoding="utf8")
+    health.update(backup=day, error=None)
+    for old in BACKUPS.glob("????-??-??"):
+        if (
+            old.name < (date.today() - timedelta(days=13)).isoformat()
+            and (old / "complete").is_file()
+            and (old / "complete").read_text() == "CVIT daily backup"
+        ):
+            shutil.rmtree(old)
+
+
+async def maintain():
+    from crm import main, bot
+
+    while True:
+        try:
+            await asyncio.to_thread(backup)
+        except Exception as exc:
+            health["error"] = type(exc).__name__
+        try:
+            await asyncio.to_thread(poll_deadlines)
+            if main.bot:
+                for row in db.q(
+                    """SELECT u.id,u.tg_user_id,d.last_id FROM users u JOIN dispatch d
+                                 ON u.id=d.user_id WHERE d.enabled=1 AND u.active=1"""
+                ):
+                    chat = bot.dm_chat_for_user(row)
+                    pending = db.q(
+                        "SELECT id FROM alerts WHERE recipient=? AND id>? AND seen=0",
+                        (row["id"], row["last_id"]),
+                    )
+                    if chat and pending:
+                        sent = await main.bot.send(
+                            chat,
+                            f"CVIT CRM · Нових сповіщень: {len(pending)}. Перегляньте у вкладці Проєкти.",
+                        )
+                        if not sent:
+                            continue
+                        db.ex(
+                            "UPDATE dispatch SET last_id=? WHERE user_id=?",
+                            (max(x["id"] for x in pending), row["id"]),
+                        )
+        except Exception as exc:
+            health["error"] = type(exc).__name__
+        await asyncio.sleep(300)
+
+
+@router.get("/admin")
+def monitor(u=admin):
+    return dict(
+        health,
+        uptime=int(time.time() - started),
+        free=round(shutil.disk_usage(".").free / 1e9, 1),
+        events=db.q("SELECT * FROM events ORDER BY id DESC LIMIT 80"),
+    )

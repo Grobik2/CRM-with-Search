@@ -1094,6 +1094,7 @@
                 <span class="price">${money(p.price)}</span>
                 ${stockBadge(p.stock)}
                 <span class="supplier">${escapeHtml(p.site)}</span>
+                ${p.sku && p.site ? '<a class="link" href="/projects?'+escapeHtml(new URLSearchParams({sku:p.sku,site:p.site}).toString())+'">Історія цін</a>' : ''}
                 ${p.sku ? '<span class="sku">арт. ' + escapeHtml(p.sku) + '</span>' : ''}
                 ${p.url ? '<a class="link" href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener">Відкрити</a>' : ''}
               </div>
