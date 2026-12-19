@@ -167,3 +167,45 @@ class ProjectTests(unittest.TestCase):
             p.messages("team", 0, before=page[0]["id"], u=self.tech)[0]["body"], "0"
         )
         self.assertEqual(p.messages("team", 0, after=page[-1]["id"], u=self.tech), [])
+
+    def test_private_group(self):
+        from io import BytesIO
+        from starlette.datastructures import Headers, UploadFile
+
+        data = p.Group(name="Test", members={3}, admins=set())
+        gid = p.edit_group(data, u=self.u)["id"]
+        self.assertEqual(p.groups(self.other), [])
+        with self.assertRaises(HTTPException):
+            p.membership(gid, True, self.other)
+        mid = p.send_message("group", gid, p.Message(body="pin"), self.tech)["id"]
+        with self.assertRaises(HTTPException):
+            p.interact("group", gid, mid, "pin", self.tech)
+        p.interact("group", gid, mid, "pin", self.u)
+        p.interact("group", gid, mid, "👍", self.tech)
+        info = p.chat_info("group", gid, 1, mid, self.tech)
+        self.assertEqual(info["pin"], "pin")
+        self.assertEqual(info["reactions"][0]["n"], 1)
+        file = UploadFile(
+            BytesIO(b"audio"), headers=Headers({"content-type": "audio/webm"})
+        )
+        fid = p.add_media("group", gid, file, self.tech)["id"]
+        self.assertEqual(p.get_media("group", gid, fid, self.u).body, b"audio")
+        p.membership(gid, False, self.tech)
+        with self.assertRaises(HTTPException):
+            p.get_media("group", gid, fid, self.tech)
+
+    def test_public_group(self):
+        data = p.Group(name="Sales", members=set(), admins=set(), public=True)
+        gid = p.edit_group(data, u=self.u)["id"]
+        self.assertTrue(p.groups(self.tech)[0]["join"])
+        with self.assertRaises(HTTPException):
+            p.messages("group", gid, u=self.tech)
+        p.membership(gid, True, self.tech)
+        with self.assertRaises(HTTPException):
+            p.membership(gid, False, self.u)
+        data.rev = 2
+        data.members = {3}
+        data.admins = {3}
+        p.edit_group(data, gid, self.u)
+        p.membership(gid, False, self.u)
+        self.assertEqual(p.groups(self.tech)[0]["admins"], [3])

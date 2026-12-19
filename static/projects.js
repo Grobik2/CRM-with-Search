@@ -598,10 +598,18 @@ setInterval(() => refreshCounts().catch(() => {}), 10000);
 async function openChat(room = "team/0") {
   tab = "chat";
   await reload();
+  const groups = await api("/groups"),
+    g = groups.find((x) => !x.join && room === "group/" + x.id);
   const group = (title, rows) =>
     `<optgroup label="${title}">${rows.map(([key, label]) => `<option value="${key}" data-label="${esc(label)}">${esc(label)}</option>`).join("")}</optgroup>`;
   screenEl.innerHTML =
-    panel(`<h2>Командний чат</h2><select id="rooms" aria-label="Розмова">
+    panel(`<div class="row"><h2>Командний чат</h2><button id="newGroup">＋ Група</button></div><select id="rooms" aria-label="Розмова">
+ ${group(
+   "Мої групи",
+   groups
+     .filter((x) => !x.join)
+     .map((x) => ["group/" + x.id, x.icon + " " + x.name]),
+ )}
  ${group("Команда", [["team/0", "Загальний чат"]])}
  ${group(
    "Особисті",
@@ -615,9 +623,9 @@ async function openChat(room = "team/0") {
      .filter((x) => !x.archived)
      .map((x) => ["project/" + x.id, x.name + " · №" + x.id]),
  )}
- </select><p id="audience" class="muted"></p><button id="older" hidden>Показати попередні</button>
- <div id="thread" role="log" aria-label="Повідомлення"></div>
- <form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small>`);
+ </select><div class="actions" id="controls"></div><small id="online"></small><p id="audience" class="muted"></p><button id="older" hidden>Показати попередні</button>
+ <div id="pin" style="max-height:100px;overflow:auto"></div><div id="thread" role="log" aria-label="Повідомлення"></div>
+ <div class="actions"><label class="action">📷 Фото<input hidden type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label><button id="mic">🎙 Запис</button><button hidden id="share"></button></div><form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small>`);
   const select = $("#rooms"),
     log = $("#thread"),
     form = $("#compose"),
@@ -655,6 +663,161 @@ async function openChat(room = "team/0") {
     busy = false,
     jump = true;
   const bottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 45;
+  const isAdmin = g?.admins.includes(state.uid);
+  $("#newGroup").onclick = () => groupForm();
+  $("#controls").innerHTML =
+    groups
+      .filter((x) => x.join)
+      .map(
+        (x) =>
+          `<button data-join="${x.id}">Вступити · ${esc(x.icon + " " + x.name)}</button>`,
+      )
+      .join("") +
+    (g
+      ? `<details><summary>Учасники · ${g.members.length}</summary>${g.members.map((i) => esc(byId(i)) + (g.admins.includes(i) ? " ★" : "")).join(", ")}</details>${isAdmin ? '<button id="manageGroup">Керувати</button>' : ""}<button id="leave">Вийти з групи</button>`
+      : "");
+  if (isAdmin) $("#manageGroup").onclick = () => groupForm(g);
+  $("#controls").onclick = async (e) => {
+    const id = e.target.dataset.join;
+    if (
+      !id &&
+      !(
+        e.target.id === "leave" &&
+        confirm("Вийти з групи? Ви втратите доступ до історії.")
+      )
+    )
+      return;
+    try {
+      await api("/groups/" + (id || g.id) + "?join=" + !!id, {});
+      await openChat(id ? "group/" + id : "team/0");
+    } catch (err) {
+      report(err);
+    }
+  };
+  if (g)
+    $("#audience").textContent = g.public
+      ? "Відкрита група · усі працівники можуть вступити"
+      : "Закрита група · лише учасники";
+  const pin = $("#pin"),
+    online = $("#online");
+  const shared = sessionStorage.getItem("chatProduct");
+  if (shared) {
+    const b = $("#share");
+    b.hidden = false;
+    b.textContent = "Вставити товар · " + shared.slice(0, 40);
+    b.onclick = () => {
+      field.value += shared;
+      field.oninput();
+      field.focus();
+      sessionStorage.removeItem("chatProduct");
+      b.hidden = true;
+    };
+  }
+  const media = async (file) => {
+    const fd = new FormData();
+    fd.append("file", file, "media");
+    try {
+      await api(path + "/media", fd);
+      jump = true;
+      await poll();
+    } catch (e) {
+      report(e);
+    }
+  };
+  $("#photo").onchange = (e) => {
+    const file = e.target.files[0];
+    if (file) media(file);
+    e.target.value = "";
+  };
+  const mic = $("#mic");
+  let recorder;
+  mic.onclick = async () => {
+    if (recorder?.state === "recording") {
+      recorder.stop();
+      return;
+    }
+    if (!navigator.mediaDevices || !window.MediaRecorder)
+      return report(Error("Для запису потрібен HTTPS і підтримка мікрофона."));
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mic.isConnected) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const rec = (recorder = new MediaRecorder(stream)),
+        chunks = [];
+      rec.ondataavailable = (e) => chunks.push(e.data);
+      const stop = setInterval(() => {
+        if (!mic.isConnected || Date.now() - started >= 120000) {
+          clearInterval(stop);
+          if (rec.state === "recording") rec.stop();
+        }
+      }, 500);
+      const started = Date.now();
+      rec.onstop = () => {
+        clearInterval(stop);
+        stream.getTracks().forEach((t) => t.stop());
+        mic.textContent = "🎙 Запис";
+        if (mic.isConnected && confirm("Надіслати запис у цей чат?"))
+          media(new Blob(chunks, { type: rec.mimeType || chunks[0]?.type }));
+      };
+      rec.start();
+      mic.textContent = "⏹ Зупинити";
+    } catch (e) {
+      stream?.getTracks().forEach((t) => t.stop());
+      report(e);
+    }
+  };
+  log.onclick = async (e) => {
+    const b = e.target.closest("button[data-op]");
+    if (!b) return;
+    const article = b.closest("article"),
+      op = b.dataset.op;
+    try {
+      if (op === "task") {
+        const title = prompt(
+          "Назва задачі для себе. Її також бачитимуть адміністратори CRM.",
+          article.querySelector(".body").textContent.slice(0, 300),
+        );
+        if (!title?.trim()) return;
+        const r = await fetch("/crm/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, assignee_id: state.uid }),
+        });
+        if (!r.ok) throw Error("Не вдалося створити задачу");
+        b.textContent = "Задача №" + (await r.json()).id;
+        b.disabled = true;
+        return;
+      }
+      await api(
+        path +
+          "/action?mid=" +
+          article.dataset.mid +
+          "&op=" +
+          encodeURIComponent(op),
+        {},
+      );
+      await info();
+    } catch (err) {
+      report(err);
+    }
+  };
+  async function info() {
+    const d = await api(path + "/info?first=" + first + "&last=" + last);
+    if (!log.isConnected) return;
+    pin.textContent = d.pin ? "📌 " + d.pin : "";
+    online.textContent = "У чатах онлайн · " + d.online.map(byId).join(", ");
+    for (const b of log.querySelectorAll("[data-emoji]")) {
+      const n = d.reactions.find(
+        (r) =>
+          r.mid === +b.closest("article").dataset.mid &&
+          r.emoji === b.dataset.op,
+      )?.n;
+      b.textContent = b.dataset.op + (n ? " " + n : "");
+    }
+  }
   async function poll(back = false) {
     if (busy || !log.isConnected || document.hidden) return;
     busy = true;
@@ -670,7 +833,7 @@ async function openChat(room = "team/0") {
         const html = rows
           .map(
             (m) =>
-              `<article class="${m.author === state.uid ? "mine" : ""}"><small>${esc(m.name || "Працівник")} · ${esc(m.stamp)}</small>${esc(m.body)}</article>`,
+              `<article data-mid="${m.id}" class="${m.author === state.uid ? "mine" : ""}"><small>${esc(m.name || "Працівник")} · ${esc(m.stamp)}</small><span class="body">${esc(m.body)}</span>${m.mime ? (m.mime.startsWith("image") ? `<img style="display:block;max-width:100%;max-height:300px" src="/api/projects${path}/media/${m.id}" alt="Фото">` : `<audio controls style="max-width:100%" src="/api/projects${path}/media/${m.id}"></audio>`) : ""}<div class="msg-tools">${["👍", "❤️", "✅"].map((x) => `<button data-emoji data-op="${x}">${x}</button>`).join("")}${isAdmin ? '<button data-op="pin" title="Закріпити або зняти">📌</button>' : ""}<button data-op="task">+ Задача</button></div></article>`,
           )
           .join("");
         log.insertAdjacentHTML(back ? "afterbegin" : "beforeend", html);
@@ -682,6 +845,7 @@ async function openChat(room = "team/0") {
           jump = false;
         }
       }
+      await info();
       status.textContent = !last
         ? "Тут ще немає повідомлень"
         : bottom()
@@ -695,6 +859,7 @@ async function openChat(room = "team/0") {
     } catch (e) {
       status.textContent = e.message;
       if (e.denied) {
+        pin.textContent = "";
         log.replaceChildren();
         form.remove();
         clearInterval(timer);
@@ -726,4 +891,51 @@ async function openChat(room = "team/0") {
     3000,
   );
   await poll();
+}
+function groupForm(g = {}) {
+  const dialog = document.createElement("dialog");
+  const self = state.uid;
+  dialog.innerHTML = `<form><h2>${g.id ? "Налаштування" : "Нова група"}</h2>
+ <div class="grid"><label>Назва<input required maxlength="70" name="title" value="${esc(g.name)}"></label><label>Аватар · емодзі<input name="icon" maxlength="12" value="${esc(g.icon || "💬")}"></label></div>
+ <label><input type="checkbox" name="public" ${g.public ? "checked" : ""}> Відкрита для вступу всіх працівників</label>
+ <p>Нові учасники бачитимуть усю історію. Ви адміністратор.</p>
+ ${state.people
+   .filter((x) => x.id !== self)
+   .map(
+     (x) =>
+       `<div class="row"><label><input type="checkbox" name="members" value="${x.id}" ${g.members?.includes(x.id) ? "checked" : ""}> ${esc(x.name)} №${x.id}</label><label><input type="checkbox" name="admins" value="${x.id}" ${g.admins?.includes(x.id) ? "checked" : ""}> Адмін</label></div>`,
+   )
+   .join("")}
+ <p role="alert"></p><button class="primary">Зберегти</button> <button type="button">Скасувати</button></form>`;
+  document.body.append(dialog);
+  dialog.onclose = () => dialog.remove();
+  dialog.querySelector("[type=button]").onclick = () => dialog.close();
+  dialog.onchange = (e) => {
+    let t = e.target;
+    if (t.name === "admins" && t.checked)
+      dialog.querySelector('[name=members][value="' + t.value + '"]').checked =
+        true;
+    if (t.name === "members" && !t.checked)
+      dialog.querySelector('[name=admins][value="' + t.value + '"]').checked =
+        false;
+  };
+  dialog.onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      const r = await api("/groups?gid=" + (g.id || 0), {
+        name: f.get("title"),
+        icon: f.get("icon") || "💬",
+        public: f.has("public"),
+        members: f.getAll("members").map(Number),
+        admins: f.getAll("admins").map(Number),
+        rev: g.rev || 0,
+      });
+      dialog.close();
+      await openChat("group/" + r.id);
+    } catch (err) {
+      dialog.querySelector("p[role]").textContent = err.message;
+    }
+  };
+  dialog.showModal();
 }

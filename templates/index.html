@@ -1101,7 +1101,7 @@
               ${editBlock}
               <div class="actions">
                 <button type="button" data-act="copy" data-i="${idx}">Копіювати для клієнта</button>
-                <button type="button" data-act="card" data-i="${idx}">Картка</button>
+                <button type="button" data-act="chat" data-i="${idx}">У чат</button><button type="button" data-act="card" data-i="${idx}">Картка</button>
               </div>
             </div>
           </div>
@@ -1112,6 +1112,7 @@
           const p = lastResults[Number(btn.getAttribute("data-i"))];
           if (!p) return;
           if (btn.getAttribute("data-act") === "copy") copyText(clientText(p), btn);
+          else if(btn.dataset.act==="chat"){sessionStorage.setItem("chatProduct",[p.name,p.sku,p.site].filter(Boolean).join(" · ")); location.href="/projects?chat"}
           else openProduct(p);
         });
       });

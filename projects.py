@@ -28,6 +28,10 @@ user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS circles(id INTEGER PRIMARY KEY,name TEXT,icon TEXT,public INTEGER,members TEXT,admins TEXT,pin INTEGER,rev INTEGER);
+CREATE TABLE IF NOT EXISTS media(mid INTEGER PRIMARY KEY,mime TEXT,data BLOB);
+CREATE TABLE IF NOT EXISTS reactions(mid INTEGER,uid INTEGER,emoji TEXT,PRIMARY KEY(mid,uid));
+CREATE TABLE IF NOT EXISTS presence(uid INTEGER PRIMARY KEY,t INTEGER);
 CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, room TEXT NOT NULL, author INTEGER NOT NULL, body TEXT NOT NULL, stamp TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_room ON messages(room,id);
 CREATE TABLE IF NOT EXISTS chat_seen(uid INTEGER, room TEXT, upto INTEGER, PRIMARY KEY(uid,room));
@@ -765,6 +769,9 @@ def monitor(u=admin):
 
 
 def channel(c, u, kind, target):
+    if kind == "group":
+        circle(c, target, u)
+        return f"g:{target}"
     if kind == "team" and target == 0:
         return "team"
     if kind == "project":
@@ -786,6 +793,9 @@ def channel(c, u, kind, target):
 def inbox(u=user):
     uid = u["id"]
     rooms = {"team": "team/0"}
+    for r in db.q("SELECT id,members FROM circles"):
+        if uid in json.loads(r["members"]):
+            rooms[f'g:{r["id"]}'] = f'group/{r["id"]}'
     for r in db.q("SELECT id FROM users WHERE active=1 AND id<>?", (uid,)):
         a, b = sorted([uid, r["id"]])
         rooms[f"d:{a}:{b}"] = f'dm/{r["id"]}'
@@ -814,7 +824,7 @@ def messages(kind: str, target: int, after: int = 0, before: int = 0, u=user):
         room = channel(c, u, kind, target)
         order = "ASC" if after else "DESC"
         rows = c.execute(
-            f"""SELECT m.id,m.author,m.body,m.stamp,u.name FROM messages m
+            f"""SELECT m.id,m.author,m.body,m.stamp,u.name,(SELECT mime FROM media WHERE mid=m.id) mime FROM messages m
             LEFT JOIN users u ON u.id=m.author WHERE m.room=? AND m.id>? AND m.id<?
             ORDER BY m.id {order} LIMIT 50""",
             (room, after, before or 9223372036854775807),
@@ -850,3 +860,210 @@ def mark_seen(kind: str, target: int, upto: int, u=user):
             (u["id"], room, upto),
         )
         return {"ok": True}
+
+
+def circle(c, gid, u, public=False):
+    r = c.execute("SELECT * FROM circles WHERE id=?", (gid,)).fetchone()
+    if not r or (
+        u["id"] not in json.loads(r["members"]) and not (public and r["public"])
+    ):
+        raise HTTPException(403, "Група недоступна")
+    return dict(r, members=json.loads(r["members"]), admins=json.loads(r["admins"]))
+
+
+@router.get("/groups")
+def groups(u=user):
+    out = []
+    with db.connect() as c:
+        for r in c.execute("SELECT * FROM circles"):
+            if u["id"] in json.loads(r["members"]):
+                out.append(circle(c, r["id"], u))
+            elif r["public"]:
+                out.append(dict(id=r["id"], name=r["name"], icon=r["icon"], join=True))
+    return out
+
+
+class Group(BaseModel):
+    name: str = Field(min_length=1, max_length=70)
+    icon: str = Field(default="💬", max_length=12)
+    public: bool = False
+    members: set[int]
+    admins: set[int]
+    rev: int = 0
+
+
+@router.post("/groups")
+def edit_group(data: Group, gid: int = 0, u=user):
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if gid:
+            old = circle(c, gid, u)
+            if u["id"] not in old["admins"]:
+                raise HTTPException(403)
+            if old["rev"] != data.rev:
+                raise HTTPException(409, "Оновіть список груп")
+        data.members.add(u["id"])
+        data.admins.add(u["id"])
+        active = {x[0] for x in c.execute("SELECT id FROM users WHERE active=1")}
+        if not data.name.strip() or not data.admins <= data.members <= active:
+            raise HTTPException(422, "Перевірте назву й учасників")
+        args = (
+            data.name.strip(),
+            data.icon,
+            data.public,
+            json.dumps(sorted(data.members)),
+            json.dumps(sorted(data.admins)),
+        )
+        if gid:
+            c.execute(
+                "UPDATE circles SET name=?,icon=?,public=?,members=?,admins=?,rev=rev+1 WHERE id=?",
+                (*args, gid),
+            )
+        else:
+            gid = c.execute(
+                "INSERT INTO circles(name,icon,public,members,admins,rev) VALUES(?,?,?,?,?,1)",
+                args,
+            ).lastrowid
+        return {"id": gid}
+
+
+@router.post("/groups/{gid}")
+def membership(gid: int, join: bool, u=user):
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        g = circle(c, gid, u, join)
+        members, admins = set(g["members"]), set(g["admins"])
+        if join:
+            members.add(u["id"])
+        else:
+            members.discard(u["id"])
+            admins.discard(u["id"])
+            if members and not admins:
+                raise HTTPException(409, "Спершу призначте іншого адміністратора")
+        c.execute(
+            "UPDATE circles SET members=?,admins=?,public=?,rev=rev+1 WHERE id=?",
+            (
+                json.dumps(sorted(members)),
+                json.dumps(sorted(admins)),
+                bool(members and g["public"]),
+                gid,
+            ),
+        )
+    return {"ok": True}
+
+
+def check_message(c, room, mid):
+    if not c.execute(
+        "SELECT 1 FROM messages WHERE room=? AND id=?", (room, mid)
+    ).fetchone():
+        raise HTTPException(404)
+
+
+@router.post("/chat/{kind}/{target}/action")
+def interact(kind: str, target: int, mid: int, op: str, u=user):
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        room = channel(c, u, kind, target)
+        check_message(c, room, mid)
+        if (
+            op == "pin"
+            and kind == "group"
+            and u["id"] in circle(c, target, u)["admins"]
+        ):
+            c.execute(
+                "UPDATE circles SET pin=CASE WHEN pin=? THEN NULL ELSE ? END WHERE id=?",
+                (mid, mid, target),
+            )
+        elif op in ("👍", "❤️", "✅"):
+            if not c.execute(
+                "DELETE FROM reactions WHERE mid=? AND uid=? AND emoji=?",
+                (mid, u["id"], op),
+            ).rowcount:
+                c.execute(
+                    "INSERT OR REPLACE INTO reactions VALUES(?,?,?)", (mid, u["id"], op)
+                )
+        else:
+            raise HTTPException(403)
+    return {"ok": True}
+
+
+@router.get("/chat/{kind}/{target}/info")
+def chat_info(kind: str, target: int, first: int, last: int, u=user):
+    with db.connect() as c:
+        room = channel(c, u, kind, target)
+        now = int(time.time())
+        c.execute(
+            "INSERT INTO presence VALUES(?,?) ON CONFLICT(uid) DO UPDATE SET t=excluded.t WHERE t<excluded.t-12",
+            (u["id"], now),
+        )
+        pin = (
+            c.execute(
+                "SELECT body FROM messages WHERE room=? AND id=(SELECT pin FROM circles WHERE id=?)",
+                (room, target),
+            ).fetchone()
+            if kind == "group"
+            else None
+        )
+        return dict(
+            pin=pin[0] if pin else None,
+            online=[
+                x[0]
+                for x in c.execute("SELECT uid FROM presence WHERE t>?", (now - 40,))
+            ],
+            reactions=[
+                dict(x)
+                for x in c.execute(
+                    "SELECT mid,emoji,count(*) n FROM reactions JOIN messages ON messages.id=mid WHERE room=? AND mid BETWEEN ? AND ? GROUP BY mid,emoji",
+                    (room, first, last),
+                )
+            ],
+        )
+
+
+@router.post("/chat/{kind}/{target}/media")
+def add_media(kind: str, target: int, file: UploadFile, u=user):
+    mime = file.content_type.split(";")[0] if file.content_type else ""
+    if mime not in (
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "audio/mp4",
+        "audio/webm",
+        "audio/ogg",
+    ):
+        raise HTTPException(422, "Оберіть JPG, PNG, WebP або голосове повідомлення")
+    data = file.file.read(10485761)
+    if not data or len(data) > 10485760:
+        raise HTTPException(413, "Ліміт 10 МБ")
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        room = channel(c, u, kind, target)
+        mid = c.execute(
+            "INSERT INTO messages(room,author,body,stamp) VALUES(?,?,?,?)",
+            (
+                room,
+                u["id"],
+                "Фото" if mime.startswith("image") else "Голосове повідомлення",
+                db.now(),
+            ),
+        ).lastrowid
+        c.execute("INSERT INTO media VALUES(?,?,?)", (mid, mime, data))
+        return {"id": mid}
+
+
+@router.get("/chat/{kind}/{target}/media/{mid}")
+def get_media(kind: str, target: int, mid: int, u=user):
+    with db.connect() as c:
+        check_message(c, channel(c, u, kind, target), mid)
+        r = c.execute("SELECT * FROM media WHERE mid=?", (mid,)).fetchone()
+        if not r:
+            raise HTTPException(404)
+        return Response(
+            r["data"],
+            media_type=r["mime"],
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
+        )
