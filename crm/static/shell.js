@@ -164,3 +164,24 @@
   setInterval(updateBadge, 1500);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load); else load();
 })();
+
+// Submit only the active editor. Never pass Ctrl+Enter to chat or search handlers.
+document.addEventListener("keydown", event => {
+  if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey) ||
+      event.altKey || event.shiftKey || event.isComposing || event.defaultPrevented) return;
+  const visible = el => el.getClientRects().length && getComputedStyle(el).visibility === "visible";
+  const modal = [...document.querySelectorAll("dialog[open], #modalRoot .overlay, .modal, .overlay")].filter(visible).pop();
+  const scope = modal || document;
+  const candidates = [...scope.querySelectorAll("button")].filter(b =>
+    visible(b) && (b.matches('#saveNow, [data-fn="save"], #taskForm button.primary[type="submit"]') ||
+      (b.form?.id === "taskForm" && b.type === "submit") ||
+      /^Зберегти( зміни)?$/i.test(b.textContent.trim())));
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (event.repeat || candidates.length !== 1 || event.target.closest("#cmText, #compose")) return;
+  const button = candidates[0];
+  if (button.disabled) return;
+  // Commit any pending change event in the proposal table before saving.
+  if (button.id === "saveNow" && event.target.matches("input, textarea, select")) event.target.blur();
+  button.click();
+}, true);
