@@ -51,7 +51,7 @@ def copy_table(pg, src, table):
 
 
 def migrate(crm_path, partners_path, keep=False):
-    from . import sales_store as sales
+    from . import sales_store as sales, partner_index
 
     if not sales.DSN:
         raise RuntimeError("CRM_POSTGRES_DSN required")
@@ -72,6 +72,7 @@ def migrate(crm_path, partners_path, keep=False):
             or not binding[0].startswith(sales.COMPANY + "/")
         ):
             raise RuntimeError("Deployment mismatch")
+        partner_index.check_source(partners, binding[0])
         if crm.execute("PRAGMA foreign_key_check").fetchone():
             raise ValueError("SQLite foreign key check failed")
         pg.execute("CREATE SCHEMA crm_stage_v2")

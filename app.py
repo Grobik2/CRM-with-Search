@@ -74,11 +74,6 @@ from onec_routes import router as onec_router
 app.include_router(onec_router)
 
 
-@app.on_event("startup")
-def _start_onec_sync():
-    onec.start_auto_sync()
-
-
 # Пошук у кабінетах постачальників без API (Playwright, автологін з .env)
 import supplier_portals
 from crm.auth import admin_user as crm_admin_user
@@ -223,6 +218,7 @@ async def root():
 async def _crm_start():
     await crm_startup()
     projects.init()
+    onec.start_auto_sync()
     app.state.catalog = engine
     app.state.maintenance = asyncio.create_task(projects.maintain())
 

@@ -2,7 +2,7 @@
 
 import asyncio
 import project_views
-from crm import sales_store
+from crm import sales_store, partner_index
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
@@ -84,6 +84,7 @@ def init():
         c.executescript(SCHEMA)
         project_views.migrate(c, financial)
     sales_store.init()
+    partner_index.init()
 
 
 def audit(c, u, action, job=None):

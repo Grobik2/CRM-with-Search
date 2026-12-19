@@ -23,6 +23,7 @@ from datetime import datetime
 from urllib.parse import quote
 
 import httpx
+from crm import partner_index
 
 logger = logging.getLogger(__name__)
 
@@ -324,7 +325,9 @@ def sync(client: httpx.Client | None = None) -> dict:
             conn.execute("UPDATE onec_partners SET deleted = 1 WHERE seen_at < ?", (now,))
             info = {"ok": True, "at": started, "items": len(items), "partners": len(partners), "error": None}
             _meta_set(conn, "last_sync", info)
+            partner_index.mark_changed(conn)
             conn.commit()
+            partner_index.after_import(conn)
         finally:
             conn.close()
         return {**info, "message": f"1С: отримано {len(items)} записів номенклатури, {len(partners)} контрагентів"}
@@ -557,7 +560,11 @@ def import_excel(data: bytes, kind: str) -> dict:
         last.update({"ok": True, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "error": None,
                      "source": "файл"})
         _meta_set(conn, "last_sync", last)
+        if kind == "partners":
+            partner_index.mark_changed(conn)
         conn.commit()
+        if kind == "partners":
+            partner_index.after_import(conn)
     finally:
         conn.close()
     what = "товарів" if kind == "items" else "контрагентів"
@@ -702,16 +709,19 @@ def search_partners(q: str, limit: int = 15) -> list[dict]:
     if not q:
         return []
     digits = norm_code(q)
+    name = norm_name(q)
+    if not name and not digits:
+        return []
     conn = connect()
     try:
-        rows = conn.execute(
+        return partner_index.query(conn,
             """SELECT ref_key, code, name, edrpou, ipn FROM onec_partners
-               WHERE deleted = 0 AND is_folder = 0 AND (
-                   name_norm LIKE ? OR code = ? OR (? <> '' AND (edrpou = ? OR ipn = ?)))
-               ORDER BY (edrpou = ? OR code = ?) DESC, name LIMIT ?""",
-            (f"%{norm_name(q)}%", q, digits, digits, digits, digits, q, limit),
-        ).fetchall()
-        return [dict(r) for r in rows]
+               WHERE deleted=0 AND is_folder=0 AND (
+                   name_norm LIKE ? ESCAPE '!' OR code=? OR (?<>'' AND (edrpou=? OR ipn=?)))
+               ORDER BY CASE WHEN code=? THEN 0
+                             WHEN ?<>'' AND (edrpou=? OR ipn=?) THEN 1
+                             WHEN name_norm=? THEN 2 ELSE 3 END, name,ref_key LIMIT ?""",
+            ("%" + name.replace("_","!_") + "%",q,digits,digits,digits,q,digits,digits,digits,name,limit))
     finally:
         conn.close()
 
@@ -721,12 +731,11 @@ def get_partner(ref_key: str) -> dict | None:
         return None
     conn = connect()
     try:
-        r = conn.execute(
-            "SELECT ref_key, code, name, edrpou, ipn, details FROM onec_partners WHERE ref_key = ?", (ref_key,)
-        ).fetchone()
-        if not r:
+        rows = partner_index.query(conn,
+            "SELECT ref_key, code, name, edrpou, ipn, details FROM onec_partners WHERE ref_key = ?", (ref_key,))
+        if not rows:
             return None
-        d = dict(r)
+        d = rows[0]
         try:
             d["details"] = json.loads(d.get("details") or "{}")
         except ValueError:

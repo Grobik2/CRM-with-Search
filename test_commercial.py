@@ -59,7 +59,9 @@ class MigrationTest(unittest.TestCase):
             try:
                 with patch.object(
                     db.settings, "DB_PATH", str(Path(data) / "crm.db")
-                ), patch.object(store, "DSN", ""):
+                ), patch.object(store, "DSN", ""), patch.dict(
+                    "os.environ", ONEC_DB_PATH=str(Path(data) / "directory.db")
+                ):
                     db.init()
                     projects.init()
                     store.add(("a", "2026-01-01", "A", "Тест", 10**12, 1))
@@ -86,6 +88,7 @@ class MigrationTest(unittest.TestCase):
                             ],
                             2,
                         )
+                    self.check_directory()
                     self.check_core(Path(data))
                     with patch.object(
                         store, "COMPANY", "other-company-2"
@@ -107,12 +110,17 @@ class MigrationTest(unittest.TestCase):
     def check_core(self, root):
         import onec
         from crm.migrate_core import migrate
+        from crm import partner_index
         from psycopg.errors import DuplicateSchema
 
         partner_file = root / "onec.db"
         with patch.dict("os.environ", ONEC_DB_PATH=str(partner_file)):
             c = onec.connect()
             with c:
+                c.execute(
+                    "INSERT INTO onec_meta VALUES(?,?)",
+                    (partner_index.BINDING, db.kv_get(store.KEY)),
+                )
                 c.execute(
                     "INSERT INTO onec_partners(ref_key,name,details) VALUES('C1','Камелія','{}')"
                 )
@@ -140,3 +148,87 @@ class MigrationTest(unittest.TestCase):
                 "INSERT INTO crm_stage_v2.users(login,name,password_hash,created_at) VALUES('test','test','','') RETURNING id"
             ).fetchone()
             self.assertEqual(row["id"], 9)
+
+    def check_directory(self):
+        import io
+        import onec
+        import openpyxl
+        from crm import partner_index
+
+        wb = openpyxl.Workbook()
+        wb.active.append(["Код", "Найменування", "ЄДРПОУ", "Телефон"])
+        wb.active.append(["A1", "Камелія", "12345678", "101"])
+        wb.active.append(["A2", "Камелія сервіс", "98765432", "102"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        self.assertTrue(onec.import_excel(buf.getvalue(), "partners")["ok"])
+        self.assertEqual(onec.search_partners("КАМЕЛІЯ")[0]["code"], "A1")
+        self.assertEqual(onec.search_partners("12345678")[0]["ref_key"], "code:A1")
+        self.assertEqual(onec.get_partner("code:A1")["details"]["Телефон"], "101")
+        self.assertFalse(onec.search_partners("!!!"))
+        with store.connect() as pg:
+            self.assertEqual(
+                pg.execute("SELECT count(*) AS n FROM partner_directory").fetchone()[
+                    "n"
+                ],
+                2,
+            )
+        partners = [
+            dict(Ref_Key="new", Code="N1", Description="Тестовий клієнт"),
+            dict(
+                Ref_Key="deleted",
+                Code="D1",
+                Description="Тестовий архів",
+                DeletionMark=True,
+            ),
+            dict(
+                Ref_Key="folder", Code="F1", Description="Тестова група", IsFolder=True
+            ),
+        ]
+        with patch.object(onec, "fetch_all", side_effect=[[], partners]), patch.object(
+            store, "connect", side_effect=OSError("offline")
+        ):
+            self.assertTrue(onec.sync()["ok"])
+            with self.assertRaises(OSError):
+                onec.search_partners("Камелія")
+        self.assertFalse(onec.search_partners("Камелія"))
+        self.assertEqual([r["code"] for r in onec.search_partners("ТЕСТ")], ["N1"])
+        self.assertEqual(onec.get_partner("new")["details"]["Code"], "N1")
+        projects.init()
+        self.assertEqual(onec.search_partners("N1")[0]["ref_key"], "new")
+        c = onec.connect()
+        with c:
+            c.execute(
+                "UPDATE onec_meta SET value='wrong' WHERE key=?",
+                (partner_index.BINDING,),
+            )
+        c.close()
+        with self.assertRaisesRegex(RuntimeError, "different CRM"):
+            partner_index.init()
+
+
+class LocalPartnerTest(unittest.TestCase):
+    def test_local_search(self):
+        import onec
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(
+            "os.environ", ONEC_DB_PATH=str(Path(folder) / "onec.db")
+        ), patch.object(store, "DSN", ""):
+            c = onec.connect()
+            with c:
+                c.executemany(
+                    "INSERT INTO onec_partners(ref_key,name,name_norm,code,ipn) VALUES(?,?,?,?,?)",
+                    [
+                        ("1", "Аква", "аква", "123", ""),
+                        ("2", "123", "123", "X", "123"),
+                        ("3", "А_Б", "а_б", "Y", ""),
+                        ("4", "АББ", "абб", "Z", ""),
+                    ],
+                )
+            c.close()
+            self.assertEqual(
+                [r["ref_key"] for r in onec.search_partners("123")], ["1", "2"]
+            )
+            self.assertEqual([r["ref_key"] for r in onec.search_partners("А_Б")], ["3"])
+            self.assertEqual(onec.get_partner("1")["details"], {})
+            self.assertEqual(onec.search_partners("%"), [])
