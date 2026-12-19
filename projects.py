@@ -32,7 +32,7 @@ from fastapi import (
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from crm import db, auth
+from crm import db as local_db, auth, project_store as db
 from crm.config import settings
 import kp_export
 import kp_templates
@@ -80,16 +80,18 @@ CREATE TABLE IF NOT EXISTS dispatch(user_id INTEGER PRIMARY KEY, enabled INTEGER
 
 
 def init():
-    with db.connect() as c:
+    with local_db.connect() as c:
         c.executescript(SCHEMA)
         project_views.migrate(c, financial)
     sales_store.init()
     partner_index.init()
     identity.init()
+    db.init()
 
 
 def audit(c, u, action, job=None):
-    c.execute("INSERT INTO admin_history(actor,action,stamp) VALUES(?,?,?)",
+    if not sales_store.DSN:
+        c.execute("INSERT INTO admin_history(actor,action,stamp) VALUES(?,?,?)",
               (u["id"],(f"Проєкт №{job} · " if job else "")+action,db.now()))
     c.execute(
         "INSERT INTO events(actor,action,job,stamp) VALUES(?,?,?,?)",
@@ -99,7 +101,7 @@ def audit(c, u, action, job=None):
 
 def alert(c, uid, msg, key):
     c.execute(
-        "INSERT OR IGNORE INTO alerts(recipient,stamp,msg,token) VALUES(?,?,?,?)",
+        "INSERT INTO alerts(recipient,stamp,msg,token) VALUES(?,?,?,?) ON CONFLICT(recipient,token) DO NOTHING",
         (uid, db.now(), msg, key),
     )
 
@@ -420,7 +422,7 @@ def archive(jid: int, value: bool, rev: int, u=user):
             raise HTTPException(403)
         if row["rev"] != rev:
             raise HTTPException(409, "Оновіть список проєктів")
-        c.execute("UPDATE jobs SET archived=? WHERE id=?", (value, jid))
+        c.execute("UPDATE jobs SET archived=? WHERE id=?", (int(value), jid))
         audit(c, u, "В кошик" if value else "Відновлення", jid)
     return {"ok": True}
 
@@ -479,7 +481,7 @@ def preferences(telegram: bool, seen: bool = False, u=user):
             c.execute("UPDATE alerts SET seen=1 WHERE recipient=?", (u["id"],))
         c.execute(
             "INSERT INTO dispatch VALUES(?,?,(SELECT coalesce(max(id),0) FROM alerts)) ON CONFLICT(user_id) DO UPDATE SET enabled=excluded.enabled,last_id=excluded.last_id",
-            (u["id"], telegram),
+            (u["id"], int(telegram)),
         )
     return {"ok": True}
 
@@ -543,7 +545,7 @@ def observe(engine):
     day = date.today().isoformat()
     with db.connect() as c:
         c.executemany(
-            "INSERT OR REPLACE INTO observations VALUES(?,?,?,?,?)",
+            "INSERT INTO observations VALUES(?,?,?,?,?) ON CONFLICT(site,sku,day) DO UPDATE SET price=excluded.price,stock=excluded.stock",
             ((day, *r) for r in prices),
         )
         c.execute(
@@ -667,7 +669,7 @@ def engineer(data: Brief, request: Request, u=user):
 def poll_deadlines():
     today = date.today()
     with db.connect() as c:
-        for row in c.execute(
+        for row in local_db.q(
             "SELECT id,assignee_id,title FROM tasks WHERE assignee_id IS NOT NULL AND status!='done' AND due_date<>'' AND due_date<?",
             (today.isoformat(),),
         ):
@@ -705,13 +707,21 @@ started = time.time()
 health = {"backup": None, "error": None}
 
 
+backup_lock = threading.Lock()
+
 def backup():
+    with backup_lock:
+        _daily_backup()
+
+
+def _daily_backup():
     day = date.today().isoformat()
     dest = BACKUPS / day
     if (dest / "complete").exists():
         health.update(backup=day, error=None)
         return
     dest.mkdir(parents=True, exist_ok=True)
+    files = []
     for name, path in [
         ("crm", settings.DB_PATH),
         ("catalog", sync_engine.DB_PATH),
@@ -725,9 +735,14 @@ def backup():
         ) as dst:
             src.backup(dst)
             if name == "crm":
-                sales_store.snapshot(dst)
+                db.snapshot(dst)
             if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise RuntimeError("Помилка перевірки копії")
+        files.append(name)
+    from crm.company import COMPANY
+    if "crm" not in files:
+        raise RuntimeError("Missing CRM database")
+    (dest / "work-v1").write_text(json.dumps(dict(company=COMPANY,files=files)),encoding="utf8")
     (dest / "complete").write_text("CVIT daily backup", encoding="utf8")
     health.update(backup=day, error=None)
     for old in BACKUPS.glob("????-??-??"):
@@ -852,7 +867,7 @@ def mark_seen(kind: str, target: int, upto: int, u=user):
         room = channel(c, u, kind, target)
         c.execute(
             """INSERT INTO chat_seen SELECT ?,room,id FROM messages WHERE room=? AND id=?
-            ON CONFLICT(uid,room) DO UPDATE SET upto=max(upto,excluded.upto)""",
+            ON CONFLICT(uid,room) DO UPDATE SET upto=excluded.upto WHERE chat_seen.upto<excluded.upto""",
             (u["id"], room, upto),
         )
         return {"ok": True}
@@ -906,7 +921,7 @@ def edit_group(data: Group, gid: int = 0, u=user):
         args = (
             data.name.strip(),
             data.icon,
-            data.public,
+            int(data.public),
             json.dumps(sorted(data.members)),
             json.dumps(sorted(data.admins)),
         )
@@ -941,7 +956,7 @@ def membership(gid: int, join: bool, u=user):
             (
                 json.dumps(sorted(members)),
                 json.dumps(sorted(admins)),
-                bool(members and g["public"]),
+                int(bool(members and g["public"])),
                 gid,
             ),
         )
@@ -976,7 +991,7 @@ def interact(kind: str, target: int, mid: int, op: str, u=user):
                 (mid, u["id"], op),
             ).rowcount:
                 c.execute(
-                    "INSERT OR REPLACE INTO reactions VALUES(?,?,?)", (mid, u["id"], op)
+                    "INSERT INTO reactions VALUES(?,?,?) ON CONFLICT(mid,uid) DO UPDATE SET emoji=excluded.emoji", (mid, u["id"], op)
                 )
         else:
             raise HTTPException(403)
@@ -990,7 +1005,7 @@ def chat_info(kind: str, target: int, first: int, last: int, u=user):
         room = channel(c, u, kind, target)
         now = int(time.time())
         c.execute(
-            "INSERT INTO presence VALUES(?,?) ON CONFLICT(uid) DO UPDATE SET t=excluded.t WHERE t<excluded.t-12",
+            "INSERT INTO presence VALUES(?,?) ON CONFLICT(uid) DO UPDATE SET t=excluded.t WHERE presence.t<excluded.t-12",
             (u["id"], now),
         )
         pin = (
@@ -1143,7 +1158,7 @@ def workspace(q: str = "", u=user):
     term = q.strip().casefold()
     uid = u["id"]
     tech = u["role"] == "installer"
-    tasks = db.q(
+    tasks = local_db.q(
         """SELECT t.id,t.title,t.due_date,t.status,u.name assignee FROM tasks t
       LEFT JOIN users u ON u.id=t.assignee_id
       WHERE (? OR t.assignee_id=? OR t.author_id=?) ORDER BY t.id DESC""",
@@ -1232,7 +1247,7 @@ def procurement(job: int = 0, u=user):
     manager(u)
     result = []
     available = []
-    with db.connect() as c:
+    with db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         if job:
             row, p = read(c, job, u)
@@ -1352,7 +1367,7 @@ def delivery(oid: int, data: Delivery, u=user):
             if not re.fullmatch(r"[0-9]{14}", number):
                 raise HTTPException(422, "Вкажіть 14 цифр ТТН Нової пошти")
             c.execute(
-                "INSERT INTO np_watch(oid,number) VALUES(?,?) ON CONFLICT(oid) DO UPDATE SET number=excluded.number,status=NULL,checked=NULL WHERE number<>excluded.number",
+                "INSERT INTO np_watch(oid,number) VALUES(?,?) ON CONFLICT(oid) DO UPDATE SET number=excluded.number,status=NULL,checked=NULL WHERE np_watch.number<>excluded.number",
                 (oid, number),
             )
         else:
@@ -1369,7 +1384,7 @@ def dashboard(u=admin):
     if u["role"] != "admin":
         raise HTTPException(403)
     today = date.today().isoformat()
-    staff = db.q(
+    staff = local_db.q(
         """SELECT u.id,u.name,count(t.id) tasks,
         coalesce(sum(CASE WHEN t.due_date<>'' AND t.due_date<? THEN 1 ELSE 0 END),0) late
         FROM users u LEFT JOIN tasks t ON t.assignee_id=u.id AND t.status!='done'
@@ -1565,7 +1580,7 @@ def save_count(oid: int, version: int, data: Receipt, u=user):
         check_counts(o, data, left)
         if any(data.counts):
             c.execute(
-                "INSERT OR REPLACE INTO receiving_drafts VALUES(?,?,?,?)",
+                "INSERT INTO receiving_drafts VALUES(?,?,?,?) ON CONFLICT(oid) DO UPDATE SET counts=excluded.counts,author=excluded.author,stamp=excluded.stamp",
                 (oid, json.dumps([float(v) for v in data.counts]), u["id"], db.now()),
             )
         else:
@@ -1622,7 +1637,7 @@ def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
 
 @router.get("/warehouse")
 def warehouse(u=user):
-    with db.connect() as c:
+    with db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         rows = list(project_views.inventory(c, u))
     today = date.today()
@@ -1756,7 +1771,7 @@ def scan_tracking(oid: int, data: TrackingScan, u=user):
         c.execute(
             """INSERT INTO np_watch(oid,number) VALUES(?,?)
           ON CONFLICT(oid) DO UPDATE SET number=excluded.number,status=NULL,checked=NULL
-          WHERE number<>excluded.number""",
+          WHERE np_watch.number<>excluded.number""",
             (oid, number),
         )
         audit(c, u, f"Збережено ТТН сканером · закупівля №{oid}", order["job"])

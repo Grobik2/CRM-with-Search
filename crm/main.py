@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
-from . import administration
+from . import administration, recovery
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -75,6 +75,7 @@ app = FastAPI(title="CVIT CRM", lifespan=lifespan, docs_url=None, redoc_url=None
 
 
 app.include_router(administration.router)
+app.include_router(recovery.router)
 
 
 def fire(coro):

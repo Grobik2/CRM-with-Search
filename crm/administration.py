@@ -164,8 +164,20 @@ def assign(uid: int, data: Assignment, u=admin):
 
 @router.get("/api/manage/history")
 def history(u=admin):
-    return db.q("""SELECT h.stamp,h.action,u.name FROM admin_history h
+    rows = db.q("""SELECT h.stamp,h.action,u.name FROM admin_history h
         LEFT JOIN users u ON u.id=h.actor ORDER BY h.id DESC LIMIT 150""")
+    if sales_store.DSN:
+        from . import project_store
+        events=project_store.q("""SELECT e.stamp,e.action,e.job,u.name FROM events e
+            LEFT JOIN users u ON u.id=e.actor ORDER BY e.id DESC LIMIT 150""")
+        for event in events:
+            job=event.pop("job")
+            if job:
+                event["action"]=f"Проєкт №{job} · "+event["action"]
+            if event not in rows:
+                rows.append(event)
+        rows.sort(key=lambda r:r["stamp"],reverse=True)
+    return rows[:150]
 
 
 def session_key(raw):

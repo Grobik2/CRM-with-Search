@@ -6,7 +6,14 @@
     timer,
     active = 0,
     version = 0;
-  const titles = ["Компанія", "Ролі", "Працівники", "Сеанси", "Журнал"];
+  const titles = [
+    "Компанія",
+    "Ролі",
+    "Працівники",
+    "Сеанси",
+    "Журнал",
+    "Копії",
+  ];
   const escape = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
   function notify(msg) {
@@ -224,6 +231,63 @@
       .forEach((b, i) => b.classList.toggle("on", i === index));
     panel.textContent = "Завантаження…";
     try {
+      if (index === 5) {
+        const copies = await api("/backups");
+        if (seq !== version) return;
+        panel.innerHTML =
+          '<h2>Резервні копії</h2><p>Автоматична копія створюється щодня. Зберігаємо останні 14 днів. Відновлення створює окрему папку на сервері й залишає робочу CRM без змін.</p><div id="report" role="status"></div>' +
+          (copies.length
+            ? copies
+                .map(
+                  (c) =>
+                    '<div class="line"><div><strong>' +
+                    escape(c.day) +
+                    "</strong><small>" +
+                    (c.size / 1048576).toFixed(1) +
+                    " МБ</small></div>" +
+                    (c.restorable
+                      ? '<button data-day="' +
+                        escape(c.day) +
+                        '">Відновити окремо</button>'
+                      : "<small>Попередня версія</small>") +
+                    "</div>",
+                )
+                .join("")
+            : "<p>Завершених копій поки немає.</p>");
+        panel.querySelectorAll("[data-day]").forEach(
+          (b) =>
+            (b.onclick = handle(async () => {
+              if (
+                !confirm(
+                  "Відновити бази за " + b.dataset.day + " в окрему папку?",
+                )
+              )
+                return;
+              const report = $("#report");
+              report.textContent = "Перевіряємо бази…";
+              try {
+                const r = await api(
+                  "/backups/" + b.dataset.day + "/restore",
+                  "POST",
+                );
+                report.className = "muted";
+                report.textContent =
+                  "Готово. У каталозі копій створено " +
+                  r.folder +
+                  ". Проєктів — " +
+                  r.counts.jobs +
+                  ", версій — " +
+                  r.counts.revisions +
+                  ", повідомлень — " +
+                  r.counts.messages +
+                  ". Для запуску копії на іншому порту скористайтеся deploy.py --restore.";
+              } catch (e) {
+                report.textContent = e.message;
+              }
+            })),
+        );
+        return;
+      }
       const result = await api(
         index === 3 ? "/sessions" : index === 4 ? "/history" : "",
       );

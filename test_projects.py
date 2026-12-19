@@ -102,8 +102,55 @@ class ProjectTests(unittest.TestCase):
                 saved.execute("SELECT count(*) FROM jobs").fetchone()[0], 1
             )
 
+    def test_recovery(self):
+        from crm import recovery
+
+        self.data.rev = 1
+        self.data.name = "Збережена версія"
+        p.update(self.j, self.data, self.u)
+        p.send_message("team", 0, p.Message(body="Повідомлення"), self.u)
+        p.sales_store.add(("ref", "2026-01-01", "Doc", "Sale", 1200, 1))
+        with patch.dict(os.environ, ONEC_DB_PATH=str(self.root / "onec.db")):
+            p.backup()
+        folder = next(p.BACKUPS.glob("????-??-??"))
+        report = recovery.build(folder)
+        self.assertEqual(
+            report["counts"],
+            dict(jobs=1, revisions=2, assets=0, messages=1, client_sales=1),
+        )
+        restored = p.BACKUPS / report["folder"]
+        with sqlite3.connect(restored / "crm.db") as c:
+            self.assertEqual(c.execute("SELECT rev FROM jobs").fetchone()[0], 2)
+            self.assertFalse(c.execute("SELECT * FROM sessions").fetchall())
+            self.assertFalse(
+                c.execute("SELECT * FROM kv WHERE key LIKE 'commercial.%'").fetchall()
+            )
+        if p.sales_store.DSN:
+            import psycopg
+
+            with psycopg.connect(p.sales_store.DSN, autocommit=True) as pg:
+                pg.execute("CREATE DATABASE recovered")
+            with patch.object(
+                p.sales_store, "DSN", p.sales_store.DSN.rsplit("/", 1)[0] + "/recovered"
+            ), patch.object(
+                db.settings, "DB_PATH", str(restored / "crm.db")
+            ), patch.dict(
+                os.environ, ONEC_DB_PATH=str(restored / "onec.db")
+            ):
+                db.init()
+                p.init()
+                self.assertEqual(p.detail(self.j, self.u)["rev"], 2)
+                self.assertEqual(len(p.messages("team", 0, u=self.u)), 1)
+                self.assertEqual(
+                    p.sales_store.list_sales("ref", True, 1)[0]["cents"], 1200
+                )
+        (folder / "crm.db").write_bytes(b"invalid backup")
+        with self.assertRaises(sqlite3.DatabaseError):
+            recovery.build(folder)
+        self.assertEqual(p.detail(self.j, self.u)["rev"], 2)
+
     def test_copy(self):
-        db.ex(
+        p.db.ex(
             "INSERT INTO docs(job,author,stamp,name,data) VALUES(?,?,?,?,?)",
             (self.j, 1, db.now(), "file.jpg", b"test"),
         )

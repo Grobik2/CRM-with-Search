@@ -11,3 +11,6 @@ static/kp_logos/
 
 # сесії кабінетів постачальників — це як паролі, не комітити
 data/portals/
+
+.env.cvit-*
+recovered-*/

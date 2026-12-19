@@ -18,13 +18,13 @@ def readonly(path):
     return source
 
 
-def copy_table(pg, src, table):
+def copy_table(pg, src, table, schema="crm_stage_v2"):
     from psycopg.rows import tuple_row
 
     columns = pg.execute(
         """SELECT column_name, is_identity FROM information_schema.columns
-        WHERE table_schema='crm_stage_v2' AND table_name=%s ORDER BY ordinal_position""",
-        (table,),
+        WHERE table_schema=%s AND table_name=%s ORDER BY ordinal_position""",
+        (schema, table),
     ).fetchall()
     # Only identifiers defined in the application schema are interpolated.
     names = [col["column_name"] for col in columns]
@@ -41,7 +41,7 @@ def copy_table(pg, src, table):
     with pg.cursor(name="verify_rows", row_factory=tuple_row) as cursor:
         cursor.execute(query)
         for original, copied in zip_longest(src.execute(query), cursor):
-            if original != copied:
+            if original is None or tuple(original) != copied:
                 raise ValueError(f"Row verification failed: {table}")
             count += 1
     if any(col["is_identity"] == "YES" for col in columns):

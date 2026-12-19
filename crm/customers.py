@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 import onec
 
-from . import auth, db, sales_store
+from . import auth, project_store as db, sales_store
 from .access import manager
 
 router = APIRouter()

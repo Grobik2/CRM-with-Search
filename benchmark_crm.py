@@ -40,6 +40,7 @@ def isolated():
             )
         }
         env.update(
+            BENCH_TEMP_POSTGRES="1" if "--postgres" in sys.argv else "0",
             SYNC_INTERVAL_HOURS="0",
             CRM_DB_PATH=str(tmp / "crm.db"),
             ONEC_DB_PATH=str(tmp / "onec.db"),
@@ -55,7 +56,7 @@ def isolated():
         )
 
 
-async def run():
+async def run(dsn=None):
     import uvicorn
     import httpx
     from app import app, engine
@@ -103,6 +104,10 @@ async def run():
                 for i in range(10000)
             ),
         )
+    if dsn:
+        from crm import sales_store
+        sales_store.DSN=dsn
+        p.init()
     for j in range(1, 101):
         user = dict(id=1 + (j - 1) % 20, role="member")
         oid = p.purchase(
@@ -193,7 +198,7 @@ async def run():
                 for key in keys:
                     await asyncio.gather(*(req(i, key) for i in range(20)))
             print("Elapsed", round(time.perf_counter() - start, 2))
-            assert db.q1("SELECT COUNT(*) n FROM messages")["n"] == 10061
+            assert p.db.q1("SELECT COUNT(*) n FROM messages")["n"] == 10061
             for key, t in times.items():
                 print(
                     key,
@@ -229,7 +234,7 @@ async def run():
 
 
 if __name__ == "__main__":
-    if len(sys.argv) == 1:
+    if len(sys.argv) == 1 or sys.argv[1:]==["--postgres"]:
         isolated()
     elif (
         len(sys.argv) == 3
@@ -238,6 +243,11 @@ if __name__ == "__main__":
         and not list(Path.cwd().glob("*.db"))
         and os.environ.get("CRM_DB_PATH") == str(Path.cwd() / "crm.db")
     ):
-        asyncio.run(run())
+        if os.getenv("BENCH_TEMP_POSTGRES") == "1":
+            from test_commercial import postgres_server
+            with postgres_server() as dsn:
+                asyncio.run(run(dsn))
+        else:
+            asyncio.run(run())
     else:
         raise SystemExit("Run without arguments")

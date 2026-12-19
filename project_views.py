@@ -21,7 +21,9 @@ CREATE INDEX IF NOT EXISTS jobs_modified ON jobs(modified,id);
 
 def save(c, jid, rev, p, total):
     c.execute(
-        "INSERT OR REPLACE INTO job_summary VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO job_summary VALUES(?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(job) DO UPDATE SET rev=excluded.rev,name=excluded.name,stage=excluded.stage,"
+        "lead=excluded.lead,team=excluded.team,expires=excluded.expires,total=excluded.total",
         (
             jid,
             rev,

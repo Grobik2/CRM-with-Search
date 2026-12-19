@@ -8,107 +8,163 @@ from crm import db, sales_store as store
 import projects
 
 
+from contextlib import contextmanager
+
+
+@contextmanager
+def postgres_server():
+    try:
+        import pgserver
+    except ImportError:
+        raise unittest.SkipTest(
+            "Install pgserver and psycopg[binary] for PostgreSQL integration"
+        )
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as data:
+        import socket, subprocess, secrets
+
+        binaries = Path(pgserver.__file__).parent / "pginstall/bin"
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        password = secrets.token_hex(20)
+        pw = Path(data) / "pw"
+        pw.write_text(password)
+        subprocess.run(
+            [
+                binaries / "initdb",
+                "-D",
+                folder,
+                "-U",
+                "postgres",
+                "-A",
+                "scram-sha-256",
+                "--pwfile",
+                str(pw),
+                "-E",
+                "UTF8",
+                "--no-locale",
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        ctl = [binaries / "pg_ctl", "-D", folder, "-w"]
+        subprocess.run(
+            ctl
+            + [
+                "-l",
+                str(Path(data) / "pg.log"),
+                "-o",
+                f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''",
+                "start",
+            ],
+            check=True,
+        )
+        try:
+            yield f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres"
+        finally:
+            subprocess.run(ctl + ["stop"], check=True)
+
+
 class MigrationTest(unittest.TestCase):
     def test_postgres(self):
-        try:
-            import pgserver
-        except ImportError:
-            self.skipTest(
-                "Install pgserver and psycopg[binary] for PostgreSQL integration"
-            )
-        with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as data:
-            import socket, subprocess, secrets
+        with postgres_server() as server, tempfile.TemporaryDirectory() as data:
+            with patch.object(
+                db.settings, "DB_PATH", str(Path(data) / "crm.db")
+            ), patch.object(store, "DSN", ""), patch.dict(
+                "os.environ", ONEC_DB_PATH=str(Path(data) / "directory.db")
+            ):
+                db.init()
+                projects.init()
+                store.add(("a", "2026-01-01", "A", "Тест", 10**12, 1))
+                store.DSN = server
+                projects.init()
+                store.add(("a", "2026-01-02", "B", "Other", 1, 2))
+                projects.init()
+                self.assertEqual(
+                    [x["id"] for x in store.list_sales("a", True, 1)], [2, 1]
+                )
+                self.assertEqual(
+                    [x["cents"] for x in store.list_sales("a", False, 1)], [10**12]
+                )
+                with self.assertRaises(store.Duplicate):
+                    store.add(("a", "2026-01-02", "B", "Other", 1, 1))
+                with sqlite3.connect(":memory:") as dst:
+                    dst.executescript(projects.SCHEMA)
+                    store.snapshot(dst)
+                    self.assertEqual(
+                        dst.execute("SELECT count(*) FROM client_sales").fetchone()[0],
+                        2,
+                    )
+                from test_identity import exercise_accounts
 
-            binaries = Path(pgserver.__file__).parent / "pginstall/bin"
-            with socket.socket() as sock:
-                sock.bind(("127.0.0.1", 0))
-                port = sock.getsockname()[1]
-            password = secrets.token_hex(20)
-            pw = Path(data) / "pw"
-            pw.write_text(password)
-            subprocess.run(
-                [
-                    binaries / "initdb",
-                    "-D",
-                    folder,
-                    "-U",
-                    "postgres",
-                    "-A",
-                    "scram-sha-256",
-                    "--pwfile",
-                    str(pw),
-                    "-E",
-                    "UTF8",
-                    "--no-locale",
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
-            ctl = [binaries / "pg_ctl", "-D", folder, "-w"]
-            subprocess.run(
-                ctl
-                + [
-                    "-l",
-                    str(Path(data) / "pg.log"),
-                    "-o",
-                    f"-h 127.0.0.1 -p {port} -c unix_socket_directories=''",
-                    "start",
-                ],
-                check=True,
-            )
-            try:
+                exercise_accounts(self)
+                self.check_directory()
+                self.check_core(Path(data))
+                self.project_cases(store.DSN)
                 with patch.object(
-                    db.settings, "DB_PATH", str(Path(data) / "crm.db")
-                ), patch.object(store, "DSN", ""), patch.dict(
-                    "os.environ", ONEC_DB_PATH=str(Path(data) / "directory.db")
+                    store, "COMPANY", "other-company-2"
+                ), self.assertRaises(RuntimeError):
+                    projects.init()
+                with patch.object(store, "DSN", ""), self.assertRaises(RuntimeError):
+                    projects.init()
+                with patch.object(
+                    db.settings, "DB_PATH", str(Path(data) / "another.db")
                 ):
                     db.init()
-                    projects.init()
-                    store.add(("a", "2026-01-01", "A", "Тест", 10**12, 1))
-                    store.DSN = (
-                        f"postgresql://postgres:{password}@127.0.0.1:{port}/postgres"
-                    )
-                    projects.init()
-                    store.add(("a", "2026-01-02", "B", "Other", 1, 2))
-                    projects.init()
-                    self.assertEqual(
-                        [x["id"] for x in store.list_sales("a", True, 1)], [2, 1]
-                    )
-                    self.assertEqual(
-                        [x["cents"] for x in store.list_sales("a", False, 1)], [10**12]
-                    )
-                    with self.assertRaises(store.Duplicate):
-                        store.add(("a", "2026-01-02", "B", "Other", 1, 1))
-                    with sqlite3.connect(":memory:") as dst:
-                        dst.executescript(projects.SCHEMA)
-                        store.snapshot(dst)
-                        self.assertEqual(
-                            dst.execute("SELECT count(*) FROM client_sales").fetchone()[
-                                0
-                            ],
-                            2,
-                        )
-                    from test_identity import exercise_accounts
+                    with self.assertRaises(RuntimeError):
+                        projects.init()
 
-                    exercise_accounts(self)
-                    self.check_directory()
-                    self.check_core(Path(data))
-                    with patch.object(
-                        store, "COMPANY", "other-company-2"
-                    ), self.assertRaises(RuntimeError):
-                        projects.init()
-                    with patch.object(store, "DSN", ""), self.assertRaises(
-                        RuntimeError
-                    ):
-                        projects.init()
-                    with patch.object(
-                        db.settings, "DB_PATH", str(Path(data) / "another.db")
-                    ):
-                        db.init()
-                        with self.assertRaises(RuntimeError):
-                            projects.init()
-            finally:
-                subprocess.run(ctl + ["stop"], check=True)
+    def project_cases(self, server):
+        import psycopg
+        import test_projects
+
+        class PgCases(test_projects.ProjectTests):
+            def setUp(self):
+                super().setUp()
+                database = "work_" + self._testMethodName
+                with psycopg.connect(server, autocommit=True) as pg:
+                    pg.execute(
+                        psycopg.sql.SQL("CREATE DATABASE {}").format(
+                            psycopg.sql.Identifier(database)
+                        )
+                    )
+                store.DSN = server.rsplit("/", 1)[0] + "/" + database
+                directory = patch.dict(
+                    "os.environ", ONEC_DB_PATH=str(self.root / "onec.db")
+                )
+                directory.start()
+                self.addCleanup(directory.stop)
+                projects.init()
+
+            def test_concurrent_edit(self):
+                from concurrent.futures import ThreadPoolExecutor
+                from fastapi import HTTPException
+
+                def change(i):
+                    try:
+                        data = self.data.model_copy(
+                            update={"rev": 1, "name": f"Edit {i}"}
+                        )
+                        projects.update(self.j, data, self.u)
+                        return 200
+                    except HTTPException as error:
+                        return error.status_code
+
+                with ThreadPoolExecutor(max_workers=6) as pool:
+                    codes = list(pool.map(change, range(6)))
+                self.assertEqual(sorted(codes), [200, 409, 409, 409, 409, 409])
+                projects.init()
+                self.assertEqual(projects.detail(self.j, self.u)["rev"], 2)
+
+        result = unittest.TestResult()
+        unittest.defaultTestLoader.loadTestsFromTestCase(PgCases).run(result)
+        self.assertTrue(
+            result.wasSuccessful(),
+            "\n".join(
+                str(case) + "\n" + reason
+                for case, reason in result.errors + result.failures
+            ),
+        )
 
     def check_core(self, root):
         import onec
