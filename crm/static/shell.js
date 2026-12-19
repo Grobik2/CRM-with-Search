@@ -23,11 +23,11 @@
   }
   const PICK_KEY = "cvit_picked_v2";
   const MAIN = [
-    { href: "/crm/", label: "Огляд", short: "Огляд", home: true },
+    { href: "/crm/", label: "Головна", short: "Огляд", home: true },
     { href: "/crm/?view=board", match: /^\/crm\/?$/, ic: "📋", label: "Задачі", short: "Задачі" },
     { href: "/search", match: /^\/search\/?$/, ic: "🔍", label: "Пошук товарів", short: "Пошук" },
     { href: "/excel", match: /^\/excel\/?$/, ic: "📊", label: "Проєкт з Excel", short: "Excel" },
-    { href: "/proposal", match: /^\/proposal\/?$/, ic: "🧾", label: "Пропозиція", short: "КП", badge: true },
+    { href: "/proposal", match: /^\/proposal\/?$/, ic: "🧾", label: "Комерційні пропозиції", short: "КП", badge: true },
   ];
   MAIN.push({href:"/projects",match:/^\/projects\/?$/, label:"Проєкти",short:"Проєкти"});
   paths.splice(5,0,"M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6");
@@ -44,7 +44,7 @@
   const path = location.pathname;
   const board = new URLSearchParams(location.search).get("view") === "board";
   function current(item) {
-    if(item.href.startsWith("/projects"))return /^\/projects\/?$/.test(path)&&new URLSearchParams(location.search).has("chat")===item.href.includes("?");
+    if(item.href.startsWith("/projects"))return /^\/projects\/?$/.test(path)&&!new URLSearchParams(location.search).has("section")&&new URLSearchParams(location.search).has("chat")===item.href.includes("?");
     if (item.home) return /^\/crm\/?$/.test(path) && !board;
     return item.match.test(path) && (item !== MAIN[1] || board);
   }
@@ -156,6 +156,7 @@
     const n = tech ? 0 : pickCount();
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
+    const section=(key,label,d)=>`<a class="sb-item ${path==="/projects"&&new URLSearchParams(location.search).get("section")===key?"active":""}" href="/projects?section=${key}"><span class="ic"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></span><span>${label}</span></a>`;
     const av = me.avatar_url
       ? `<img class="sb-av" src="/crm/${esc(me.avatar_url)}" alt="">`
       : `<span class="sb-av">${esc(initials(me.name))}</span>`;
@@ -165,10 +166,16 @@
       <a class="sb-brand" href="/crm/"><div class="sb-logo">C</div><div><div class="sb-name">CVIT <span>CRM</span></div><div class="sb-sub">Робочий простір</div></div></a>
       <nav class="sb-nav">
         <button class="sb-item cv-tool" data-cvwork="search">Пошук у CRM <kbd>Ctrl K</kbd></button>
-        ${nav.map(x => item(x)).join("")}
+        ${item(MAIN[0])}${item(MAIN[1])}
         <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span>Календар</button>
+        ${item(MAIN[2])}
+        <div class="sb-sec">Робота</div>
         ${tech?"":'<button class="sb-item cv-tool" data-cvwork="clients"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5"/></svg></span>Клієнти</button>'}
-        ${tech ? "" : '<div class="sb-sec">Інструменти</div>'}
+        ${item(MAIN[6])}
+        ${tech?"":item(MAIN[3])+item(MAIN[5])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
+        ${section("warehouse","Склад","M3 21V8l9-5 9 5v13H3z M7 21V11h10v10 M7 15h10")}
+        ${me.role==="admin"?'<div class="sb-sec">Керівнику</div>'+section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
+        ${tech?"":'<div class="sb-sec">Інструменти</div>'+item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
       </nav>
       <button type="button" class="sb-theme" title="Перемкнути світлу / темну тему"></button>

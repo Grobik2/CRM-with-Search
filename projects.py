@@ -1695,3 +1695,42 @@ def move(aid: int, data: Move, u=user):
         movement(c, aid, label, data.qty, u, holder or a["holder"])
         audit(c, u, f"{label} · партія №{aid}", a["job"])
     return {"ok": True}
+
+
+class TrackingScan(BaseModel):
+    number: str = Field(max_length=48)
+    version: int
+    replace: bool = False
+
+
+@router.post("/orders/{oid:int}/scan")
+def scan_tracking(oid: int, data: TrackingScan, u=user):
+    manager(u)
+    number = re.sub(r"\s", "", data.number)
+    if not re.fullmatch(r"[0-9]{14}", number):
+        raise HTTPException(422, "Потрібен штрихкод ТТН із 14 цифр")
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        order = c.execute("SELECT * FROM supplier_orders WHERE id=?", (oid,)).fetchone()
+        if not order:
+            raise HTTPException(404)
+        read(c, order["job"], u)
+        if order["version"] != data.version or order["status"] == 4:
+            raise HTTPException(
+                409, "Замовлення змінилось або скасоване. Оновіть сторінку."
+            )
+        old = re.sub(r"\s", "", order["tracking"] or "")
+        if old and old != number and not data.replace:
+            raise HTTPException(409, "У замовленні вже є ТТН")
+        c.execute(
+            "UPDATE supplier_orders SET tracking=?,version=version+1,updated=?,actor=? WHERE id=?",
+            (number, db.now(), u["id"], oid),
+        )
+        c.execute(
+            """INSERT INTO np_watch(oid,number) VALUES(?,?)
+          ON CONFLICT(oid) DO UPDATE SET number=excluded.number,status=NULL,checked=NULL
+          WHERE number<>excluded.number""",
+            (oid, number),
+        )
+        audit(c, u, f"Збережено ТТН сканером · закупівля №{oid}", order["job"])
+    return {"number": number, "version": data.version + 1}

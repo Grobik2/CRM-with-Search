@@ -76,8 +76,8 @@ async function reload() {
   if (!tech) tabs.push(["assistant", "ШІ-інженер"], ["bin", "Кошик"]);
   tabs.push(["warehouse", "Склад"]);
   if (!tech) tabs.push(["orders", "Закупівлі"]);
-  if (admin) tabs.push(["dashboard", "Дашборд"]);
-  if (admin) tabs.push(["manage", "Керування"]);
+  if (admin) tabs.push(["finance", "Фінанси"], ["dashboard", "Аналітика"]);
+  if (admin) tabs.push(["manage", "Налаштування"]);
   setTimeout(() => refreshCounts().catch(() => {}), 0);
   $("#tabs").innerHTML = tabs
     .map(([k, v]) => btn(v, "tab:" + k, tab === k ? "active" : ""))
@@ -303,7 +303,25 @@ async function show(which) {
   await reload();
   if (tab === "list" || tab === "bin") list();
   if (tab === "stock") stock();
-  if (tab === "dashboard") return dashboard();
+  const sections = {
+    warehouse: "Склад",
+    orders: "Закупівлі",
+    finance: "Фінанси",
+    dashboard: "Аналітика",
+    manage: "Налаштування",
+  };
+  const section = sections[tab];
+  $("main > .row h1").textContent = section || "Проєкти";
+  if (section) {
+    $("#create").hidden = true;
+    $("#tabs").innerHTML =
+      btn("← Проєкти", "tab:list") +
+      (tab === "warehouse" && !tech ? btn("Закупівлі", "tab:orders") : "") +
+      (tab === "orders" ? btn("Склад", "tab:warehouse") : "") +
+      (tab === "dashboard" ? btn("Фінанси", "tab:finance") : "") +
+      (tab === "finance" ? btn("Аналітика", "tab:dashboard") : "");
+  }
+  if (tab === "dashboard" || tab === "finance") return dashboard();
   if (tab === "warehouse") return warehouse();
   if (tab === "orders") return purchases(0);
   if (tab === "alerts")
@@ -372,11 +390,17 @@ async function action(code) {
       )
     ) {
       await api("/receive/" + id + "?version=" + b, {});
-      return show("warehouse");
+      return location.assign("/projects?section=warehouse");
     }
     return;
   }
-  if (op === "tab") return show(a);
+  if (op === "tab") {
+    if (["orders", "warehouse", "finance", "dashboard", "manage"].includes(a))
+      return location.assign("/projects?section=" + a);
+    if (new URLSearchParams(location.search).has("section") && a === "list")
+      return location.assign("/projects");
+    return show(a);
+  }
   if (op === "open") return detail(id);
   if (op === "buy") return purchases(id);
   if (op === "copy") {
@@ -589,6 +613,17 @@ document.addEventListener("click", async (e) => {
 });
 async function start() {
   const query = new URLSearchParams(location.search);
+  const section = query.get("section");
+  if (section) {
+    await reload();
+    if (
+      section === "warehouse" ||
+      (section === "orders" && !tech) ||
+      (admin && ["finance", "dashboard", "manage"].includes(section))
+    )
+      return show(section);
+    return location.replace("/projects");
+  }
   if (query.has("job")) {
     await show("list");
     return detail(Number(query.get("job")));
@@ -1133,6 +1168,10 @@ async function dashboard() {
         '<p class="muted">Довжина смуги показує кількість задач відносно найбільшої кількості в команді.</p>',
     ) +
     '<div id="balances"></div>';
+  if (tab === "finance") {
+    $("#screen h2").textContent = "Планові показники";
+    screenEl.querySelectorAll(".panel").forEach((x) => x.remove());
+  }
   const filter = $("#period");
   function draw() {
     const rows = jobs.filter(
@@ -1144,6 +1183,14 @@ async function dashboard() {
     const sum = (a, k) => a.reduce((s, j) => s + j[k], 0);
     const profit = sum(known, "profit");
     $("#planTotals").innerHTML =
+      (tab === "finance"
+        ? tiles([
+            ["Закупівля за КП", money(sum(rows, "purchases"))],
+            ["Собівартість робіт", money(sum(rows, "wages"))],
+            ["Продаж товарів", money(sum(rows, "goods"))],
+            ["Продаж робіт", money(sum(rows, "work"))],
+          ])
+        : "") +
       tiles([
         ["Проєкти", rows.length],
         ["Сума КП", money(sum(rows, "total"))],
@@ -1221,13 +1268,16 @@ async function purchases(job) {
  ${x.changed ? "<p>Кошторис змінився. Перевірте позиції перед замовленням.</p>" : ""}
  <details><summary>Товари · ${x.lines.length}</summary>${x.lines.map((y) => "<p>" + line(y) + "</p>").join("")}</details>
  ${x.status === 3 ? (x.posted ? "<p>✓ Оприбутковано</p>" : btn("Прийняти на склад", "receive:" + x.id + ":" + x.version)) : ""}
- ${x.watch ? `<p>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
+ ${x.watch ? `<p data-np>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
  <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
    d.states.map((name, id) => ({ name, id })),
    x.status,
  )}</select></label>
  <label>Очікуємо до<input type="date" name="eta" value="${esc(x.eta)}"></label>
- <label>ТТН<input name="tracking" maxlength="120" value="${esc(x.tracking)}"></label>
+ <div><label>ТТН · Enter для запису з USB-сканера<input name="tracking" maxlength="120" value="${esc(x.tracking)}"></label>
+ <button type="button" data-ttn>Сканувати ТТН</button>
+ <label class="action">З фото<input hidden type="file" name="picture" accept="image/*"></label>
+ <small>Сканування та Enter одразу зберігають ТТН і вмикають Нову пошту.</small><output style="display:block" aria-live="polite"></output></div>
  <label><input type="checkbox" name="nova" ${x.watch ? "checked" : ""}> Нова пошта · відстежувати ТТН</label><small>${d.nova_ready ? "Перевірка кожні 5 хв для замовлених та відправлених" : "Потрібен NOVA_POSHTA_API_KEY у .env"}</small>
  <label>Примітка<input name="note" maxlength="500" value="${esc(x.note)}"></label></div>
  <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`),
@@ -1239,16 +1289,108 @@ async function purchases(job) {
   screenEl
     .querySelectorAll("form[data-buy]")
     .forEach((f) => (f.onsubmit = submit));
+  const box = $("#shipments");
+  async function capture(f, read) {
+    if (f.dataset.busy) return;
+    const x = d.orders.find((x) => x.id === +f.dataset.order),
+      out = f.querySelector("output");
+    const input = f.elements.tracking;
+    f.dataset.busy = "1";
+    out.textContent = "Зчитую…";
+    const fieldset = f.querySelector("fieldset");
+    fieldset.disabled = true;
+    try {
+      const raw = await read();
+      if (!raw) {
+        out.textContent = "Сканування скасовано";
+        return;
+      }
+      const number = raw.replace(/\s/g, "");
+      if (!/^[0-9]{14}$/.test(number))
+        throw Error("Не розпізнано ТТН із 14 цифр. Спробуйте ще раз.");
+      const old = (x.tracking || "").replace(/\s/g, "");
+      const replace = Boolean(old && old !== number);
+      if (
+        replace &&
+        !confirm(
+          "Замінити ТТН " +
+            old +
+            " на " +
+            number +
+            " у закупівлі №" +
+            x.id +
+            "?",
+        )
+      ) {
+        input.value = x.tracking;
+        out.textContent = "Номер залишено без змін";
+        return;
+      }
+      if (!f.isConnected) return;
+      const saved = await api("/orders/" + x.id + "/scan", {
+        version: x.version,
+        number,
+        replace,
+      });
+      input.value = x.tracking = saved.number;
+      x.version = saved.version;
+      f.elements.nova.checked = true;
+      if (old !== number) {
+        x.watch = { number };
+        f.closest(".panel").querySelector("[data-np]")?.remove();
+      }
+      out.textContent =
+        "✓ ТТН " +
+        number +
+        " збережено · " +
+        (!d.nova_ready
+          ? "для відстеження додайте API-ключ"
+          : x.status === 1 || x.status === 2
+            ? "відстеження ввімкнено"
+            : "відстеження діє у статусах «Замовлено» та «В дорозі»");
+    } catch (e) {
+      out.textContent = e.message || "Помилка сканування";
+    } finally {
+      fieldset.disabled = false;
+      delete f.dataset.busy;
+    }
+  }
+  box.addEventListener("click", (e) => {
+    if (!e.target.matches("[data-ttn]")) return;
+    const f = e.target.form;
+    if (!window.BarcodeDetector || !navigator.mediaDevices) {
+      f.elements.picture.click();
+      return;
+    }
+    capture(f, async () => {
+      const temp = document.createElement("input");
+      await scan(temp);
+      return temp.value;
+    });
+  });
+  box.addEventListener("change", (e) => {
+    if (e.target.name !== "picture") return;
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) capture(e.target.form, () => decodeTTN(file));
+  });
+  box.addEventListener("keydown", (e) => {
+    if (e.target.name === "tracking" && e.key === "Enter") {
+      e.preventDefault();
+      capture(e.target.form, () => e.target.value);
+    }
+  });
   $("#shipments").onsubmit = submit;
   async function submit(e) {
     e.preventDefault();
     const f = e.target,
       form = new FormData(f),
-      b = f.querySelector("button");
+      b = f.querySelector("button.primary");
     const oid = +f.dataset.order;
     b.disabled = true;
     try {
       if (oid) {
+        form.delete("picture");
         const x = d.orders.find((x) => x.id === oid);
         if (
           form.get("status") === "4" &&
@@ -1388,4 +1530,62 @@ async function warehouse() {
       b.disabled = false;
     }
   };
+}
+
+// Quagga2 1.14.1, MIT. Decode locally so shipping labels never leave the device.
+async function decodeTTN(file) {
+  if (!window.Quagga)
+    await new Promise((ok, fail) => {
+      const s = document.createElement("script");
+      s.src = "/static/quagga.min.js";
+      s.onload = ok;
+      s.onerror = () => fail(Error("Не завантажено сканер"));
+      document.head.append(s);
+    });
+  const img = new Image(),
+    url = URL.createObjectURL(file);
+  try {
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    const ratio = Math.min(1, 1800 / Math.max(img.width, img.height));
+    const pad = Math.ceil(img.width * ratio * 0.14);
+    canvas.width = img.width * ratio + pad * 2;
+    canvas.height = img.height * ratio;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    canvas
+      .getContext("2d")
+      .drawImage(img, pad, 0, canvas.width - pad * 2, canvas.height);
+    const src = canvas.toDataURL("image/jpeg", 0.97);
+    for (const locate of [false, true]) {
+      const code = await new Promise((resolve, reject) => {
+        const t = setTimeout(
+          () => reject(Error("Спробуйте чіткіше фото штрихкоду")),
+          9000,
+        );
+        Quagga.decodeSingle(
+          {
+            src,
+            locate,
+            numOfWorkers: 0,
+            locator: { halfSample: false },
+            inputStream: { size: Math.max(canvas.width, canvas.height) },
+            decoder: { readers: ["code_128_reader", "i2of5_reader"] },
+          },
+          (r) => {
+            clearTimeout(t);
+            resolve(r?.codeResult?.code);
+          },
+        );
+      });
+      if (code && /^[0-9]{14}$/.test(code)) return code;
+    }
+    throw Error(
+      "Зробіть фото зблизька, розмістіть штрихкод горизонтально в центрі.",
+    );
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }

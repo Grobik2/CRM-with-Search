@@ -329,3 +329,29 @@ class ProjectTests(unittest.TestCase):
         change(aid, 5, "install")
         self.assertEqual(p.warehouse(self.tech)[0]["state"], 3)
         self.assertEqual(sum(float(x["qty"]) for x in p.warehouse(self.u)), 2)
+
+    def test_scan_tracking(self):
+        oid = p.purchase(self.j, p.Purchase(vendor="Brain", keys=["a"], rev=1), self.u)[
+            "id"
+        ]
+
+        def scan(n, v=1, user=self.u, replace=False):
+            return p.scan_tracking(
+                oid, p.TrackingScan(number=n, version=v, replace=replace), user
+            )
+
+        n = "20450000000001"
+        for user in (self.other, self.tech):
+            with self.assertRaises(HTTPException):
+                scan(n, user=user)
+        with self.assertRaises(HTTPException):
+            scan("bad")
+        scan(n)
+        with self.assertRaises(HTTPException):
+            scan(n)
+        with self.assertRaises(HTTPException):
+            scan("20450000000002", 2)
+        scan("20450000000002", 2, replace=True)
+        order = p.procurement(0, self.u)["orders"][0]
+        self.assertEqual(order["watch"]["number"], order["tracking"])
+        self.assertEqual(order["status"], 0)
