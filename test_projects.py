@@ -26,6 +26,9 @@ class ProjectTests(unittest.TestCase):
             override = patch.object(obj, k, v)
             override.start()
             self.addCleanup(override.stop)
+        isolate = patch.object(p.sales_store, "DSN", "")
+        isolate.start()
+        self.addCleanup(isolate.stop)
         db.init()
         p.init()
         self.u = {"id": 1, "role": "member"}

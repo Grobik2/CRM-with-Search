@@ -240,11 +240,30 @@
     } catch {}
   }
   setInterval(refreshUnread,20000);
+  const company = fetch("/crm/api/company")
+    .then(r => r.ok ? r.json() : null).then(data => {
+      const name = data?.name || "CVIT";
+      if (document.title === "CVIT CRM") document.title = name + " CRM";
+      return name;
+    }).catch(() => "CVIT");
+  function brand(name) {
+    document.querySelectorAll(".cvit-sb .sb-name,.brand .brand-text").forEach(el => {
+      const label = document.createElement("span");
+      label.textContent = "CRM";
+      el.replaceChildren(name + " ", label);
+      el.title = name;
+    });
+    document.querySelectorAll(".cvit-sb .sb-logo,.brand .logo-mark").forEach(el => {
+      el.textContent = Array.from(name)[0];
+    });
+  }
+  company.then(brand);
   async function load() {
     try {
       const r = await fetch("/crm/api/me", { credentials: "same-origin" });
       if (!r.ok) { hide(); return; }
       render(await r.json());
+      company.then(brand);
     } catch (e) { hide(); }
   }
   function hide() {

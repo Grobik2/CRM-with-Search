@@ -2,6 +2,7 @@
 
 import asyncio
 import project_views
+from crm import sales_store
 import httpx
 import re
 from decimal import Decimal
@@ -81,6 +82,7 @@ def init():
     with db.connect() as c:
         c.executescript(SCHEMA)
         project_views.migrate(c, financial)
+    sales_store.init()
 
 
 def audit(c, u, action, job=None):
@@ -730,6 +732,8 @@ def backup():
             sqlite3.connect(dest / (name + ".db"))
         ) as dst:
             src.backup(dst)
+            if name == "crm":
+                sales_store.snapshot(dst)
             if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise RuntimeError("Помилка перевірки копії")
     (dest / "complete").write_text("CVIT daily backup", encoding="utf8")
@@ -1203,10 +1207,7 @@ def client(ref: str, u=user):
                     day=r["modified"][:10],
                 )
             )
-    sales = db.q(
-        "SELECT * FROM client_sales WHERE ref=? AND (? OR author=?) ORDER BY day DESC,id DESC",
-        (ref, u["role"] == "admin", u["id"]),
-    )
+    sales = sales_store.list_sales(ref, u["role"] == "admin", u["id"])
     return dict(partner=partner, jobs=jobs, sales=sales)
 
 
@@ -1228,8 +1229,7 @@ def sale(data: Sale, u=user):
     ):
         raise HTTPException(422, "Перевірте дані документа")
     try:
-        db.ex(
-            "INSERT INTO client_sales(ref,day,document,description,cents,author) VALUES(?,?,?,?,?,?)",
+        sales_store.add(
             (
                 data.ref,
                 data.day.isoformat(),
@@ -1239,7 +1239,7 @@ def sale(data: Sale, u=user):
                 u["id"],
             ),
         )
-    except sqlite3.IntegrityError:
+    except sales_store.Duplicate:
         raise HTTPException(409, "Такий документ за цю дату вже є")
     return {"ok": True}
 

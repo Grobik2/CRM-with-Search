@@ -39,7 +39,7 @@ async def crm_startup():
         return
     db.init()
     pw = auth.ensure_admin()
-    if pw:
+    if pw and not settings.ADMIN_PASSWORD:
         log.warning("CRM: створено адміністратора: логін '%s', пароль '%s'. Змініть пароль після входу",
                     settings.ADMIN_LOGIN, pw)
     if settings.BOT_TOKEN:
@@ -102,6 +102,12 @@ async def logout(request: Request, response: Response):
         db.ex("DELETE FROM sessions WHERE token=?", (token,))
     response.delete_cookie(auth.COOKIE)
     return {"ok": True}
+
+
+@app.get("/api/company")
+def company():
+    from .company import NAME
+    return {"name": NAME}
 
 
 @app.get("/api/me")

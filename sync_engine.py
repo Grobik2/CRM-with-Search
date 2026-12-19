@@ -23,7 +23,7 @@ from dotenv import load_dotenv
 load_dotenv()
 logger = logging.getLogger(__name__)
 
-DB_PATH = "partner_prices.db"
+DB_PATH = os.getenv("CATALOG_DB_PATH", "partner_prices.db")
 PRICES_DIR = "prices"
 
 AI_MODEL = "openai/gpt-oss-120b"
