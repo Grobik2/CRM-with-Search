@@ -64,6 +64,25 @@
     .addsec{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
     .addsec select{width:auto;min-width:170px}
   </style>
+<style>
+    #labor {width:min(570px,94vw);max-height:88dvh;overflow:auto;background:var(--surface,var(--panel));color:var(--text);border:1px solid var(--line);padding:22px;border-radius:16px}
+    #labor::backdrop {background:#07142ca8}
+    #laborForm {display:grid;gap:14px;min-width:0}
+    #laborForm>* {min-width:0}
+    #laborForm h2 {margin:0;font-size:19px}
+    #labor label {display:grid;gap:5px;font-size:13px;align-content:end;min-width:0}
+    #laborFields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border:0;padding:0}
+    #laborFields:disabled,#laborList:empty {display:none}
+    #laborName {padding:0 0 14px;font-weight:600;overflow-wrap:anywhere}
+    #laborList {max-height:36dvh;overflow:auto}
+    #laborList button {display:block;width:100%;padding:12px 6px;background:none;color:var(--text);text-align:left;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+    #laborList button:hover,#laborList button:focus-visible {background:var(--selection)}
+    #laborTotal,.labor-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    #laborTotal {margin:14px 0}
+    #laborTotal b,#laborSum {color:var(--link);font-variant-numeric:tabular-nums}
+    #laborTotal.hidden {display:none}
+    @media(max-width:500px){ #labor{padding:14px}#laborFields{grid-template-columns:1fr}#labor input{font-size:16px}}
+  </style>
 </head>
 <body class="work-page proposal">
 <div class="wrap">
@@ -112,8 +131,9 @@
         <input id="q" placeholder="Додати товар з номенклатури: назва, артикул або код 1С…" autocomplete="off" />
         <div class="dd hidden" id="dd"></div>
       </div>
+      <button class="btn" id="addLabor" type="button">＋ Робота з 1С</button>
       <button class="btn" id="addManual" type="button">＋ Власна позиція</button>
-      <div class="gm">Націнка на всі
+      <div class="gm">Націнка на товари
         <input type="number" id="gmarkup" class="in" style="width:72px" value="0" step="1" /> %
         <button class="btn small" id="applyMarkup" type="button">Застосувати</button>
       </div>
@@ -144,6 +164,27 @@
     <div>Знайдіть товар у полі вище, виберіть шаблон замовника або завантажте специфікацію в <a href="/excel">Проєкт з Excel</a>.</div>
   </div>
 
+  <dialog id="labor" aria-labelledby="laborTitle">
+    <form id="laborForm">
+      <div class="labor-head"><h2 id="laborTitle">Робота з 1С</h2>
+        <button type="button" class="btn small" id="laborClose" aria-label="Закрити">×</button></div>
+      <label>Назва або код роботи
+        <input id="laborQuery" autocomplete="off" placeholder="Наприклад, монтаж камери" autofocus>
+      </label>
+      <div id="laborList"></div>
+      <div id="laborHint" class="hint" role="status"></div>
+      <fieldset id="laborFields" disabled>
+        <legend id="laborName"></legend>
+        <label>Обсяг<input id="laborQty" type="number" min="0.01" step="0.01" required value="1"></label>
+        <label>Одиниця<input id="laborUnit" required maxlength="32" placeholder="год, м, шт"></label>
+        <label>Тариф за одиницю, грн<input id="laborRate" type="number" min="0.01" step="0.01" required></label>
+        <label>Собівартість за одиницю, грн<input id="laborCost" type="number" min="0" step="0.01" placeholder="Необов’язково"></label>
+      </fieldset>
+      <div class="labor-head"><span>До сплати <strong id="laborSum">—</strong></span>
+        <button type="submit" class="btn primary" id="laborAdd" disabled>Додати роботу</button></div>
+    </form>
+  </dialog>
+  <div id="laborTotal" class="box hidden" aria-live="polite"></div>
   <div id="totals" class="tot hidden"></div>
 
   <div class="bar" id="bar">
@@ -249,12 +290,13 @@ function render(){
       ? `<input class="in w" data-f="name" data-k="${esc(k)}" value="${esc(p.name)}" placeholder="Назва позиції">`
       : `<div class="nm">${esc(p.name)}</div>`;
     const tags = [];
+    tags.push(`<label class="s"><input type="checkbox" data-work="${esc(k)}" ${p.is_work ? "checked" : ""}> Робота</label>`);
     if (manual) tags.push(`<span class="pill vi">власна позиція</span>`);
     if (p.code) tags.push(`<span class="s">код 1С ${esc(p.code)}</span>`);
     if (p.sku) tags.push(`<span class="s">арт. ${esc(p.sku)}</span>`);
     if (p.approx) tags.push(`<span class="pill no" title="Знайдено схожий товар, не точну модель">≈ схожий</span>`);
     if (p.site && !manual) tags.push(`<span class="pill cy" title="${esc(p.stock || "")}">${esc(p.site)}</span>${p.stock ? ` <span class="s">${esc(p.stock)}</span>` : ""}`);
-    else if (!manual && !(num(p.price) > 0)) tags.push(`<span class="s" style="color:var(--amber)">закупка не вказана</span>`);
+    else if (!manual && !p.is_work && !(num(p.price) > 0)) tags.push(`<span class="s" style="color:var(--amber)">закупка не вказана</span>`);
     const inp = (f, v, cls = "in", ph = "") => `<input type="number" class="${cls}" step="0.01" data-f="${f}" data-k="${esc(k)}" value="${v ?? ""}" placeholder="${ph}">`;
     return `<tr>
       <td class="s">${i+1}</td>
@@ -263,7 +305,7 @@ function render(){
       <td class="num">${inp("retail", num(p.retail) || "", "in", "—")}</td>
       <td class="num">${inp("discount_pct", num(p.discount_pct) === null ? "" : +num(p.discount_pct).toFixed(2), "in sm", num(meta.tpl_discount) ? String(meta.tpl_discount) : "")}</td>
       <td class="num">${inp("markup", num(p.markup) ?? "", "in sm", num(meta.tpl_markup) ? String(meta.tpl_markup) : "0")}</td>
-      <td class="num"><input type="number" class="in sm" min="0.01" step="1" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
+      <td class="num"><input type="number" class="in sm" min="0.01" step="0.01" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
       <td class="num"><input class="in u" data-f="unit" data-k="${esc(k)}" value="${esc(p.unit || "шт")}"></td>
       <td class="num">${inp("client_price", num(p.client_price) ?? "", "in", fmt(sp))}</td>
       <td class="num money"><b>${fmt(ls)}</b></td>
@@ -272,6 +314,18 @@ function render(){
     }).join("");
   });
   $("#rows").innerHTML = html;
+  const work = keys.filter(k => map[k].is_work);
+  const laborSell = work.reduce((sum,k) => sum + lineSum(map[k]), 0);
+  $("#laborTotal").classList.toggle("hidden", !work.length);
+  $("#laborTotal").innerHTML = `<span>Роботи (${work.length}) <b>${money(laborSell)}</b></span>
+    <span>Інші позиції <b>${money(sell-laborSell)}</b></span>
+    <span class="hint">Уже враховано в сумі КП</span>`;
+  $("#chk").disabled = work.length === keys.length;
+  document.querySelectorAll("[data-work]").forEach(el => el.onchange = () => {
+    const m = load();
+    m[el.dataset.work].is_work = el.checked;
+    save(m); render();
+  });
   // маржа — лише по позиціях з відомою закупкою
   const margin = sellKnown - buy, pct = sellKnown ? margin / sellKnown * 100 : 0, vat = sell * 0.2 / 1.2;
   $("#totals").innerHTML =
@@ -483,6 +537,82 @@ $("#q").onkeydown = e => {
   } else if (e.key === "Enter" && kIdx >= 0) { e.preventDefault(); addFound(kIdx); }
   else if (e.key === "Escape") $("#dd").classList.add("hidden");
 };
+// Робота з довідника 1С. Тариф — фіксована ціна за одиницю для клієнта.
+const labor = $("#labor");
+let laborChoice = null, laborTimer, laborVersion = 0;
+function resetLabor(){
+  clearTimeout(laborTimer);
+  laborVersion++;
+  laborChoice = null;
+  $("#laborList").replaceChildren();
+  $("#laborFields").disabled = $("#laborAdd").disabled = true;
+  $("#laborName").textContent = "";
+  $("#laborSum").textContent = "—";
+  $("#laborRate").value = $("#laborCost").value = $("#laborUnit").value = "";
+  $("#laborQty").value = "1";
+  $("#laborHint").textContent = "Введіть щонайменше два символи та виберіть роботу з номенклатури 1С.";
+}
+$("#addLabor").onclick = () => {
+  $("#laborQuery").value = "";
+  resetLabor();
+  labor.showModal();
+};
+$("#laborClose").onclick = () => labor.close();
+labor.onclose = resetLabor;
+function updateLabor(){
+  const qty = Number($("#laborQty").value), rate = Number($("#laborRate").value);
+  $("#laborSum").textContent = qty > 0 && rate > 0 ? money(lineSum({qty, client_price: rate})) : "—";
+}
+$("#laborFields").oninput = updateLabor;
+$("#laborQuery").oninput = () => {
+  resetLabor();
+  const q = $("#laborQuery").value.trim(), version = laborVersion;
+  if (q.length < 2) return;
+  $("#laborHint").textContent = "Шукаю в 1С…";
+  laborTimer = setTimeout(async () => {
+    try {
+      const data = await api("/api/1c/items?q=" + encodeURIComponent(q));
+      if (version !== laborVersion) return;
+      if (!data._ok) throw Error();
+      const list = data.results || [];
+      $("#laborHint").textContent = list.length ? "Виберіть роботу зі списку." : "Збігів немає. Перевірте назву, код або завантаження номенклатури 1С.";
+      for (const x of list) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = [x.name, x.code && "№ " + x.code, x.rate > 0 && money(x.rate)].filter(Boolean).join(" · ");
+        button.onclick = () => {
+          laborChoice = x;
+          $("#laborList").replaceChildren();
+          $("#laborFields").disabled = $("#laborAdd").disabled = false;
+          $("#laborName").textContent = button.textContent;
+          $("#laborUnit").value = x.unit || "шт";
+          $("#laborRate").value = x.rate > 0 ? Math.round(x.rate*100)/100 : "";
+          $("#laborHint").textContent = x.rate > 0 ? "Перевірте тариф із 1С та одиницю виміру." : "Тарифу в довіднику немає. Вкажіть ціну за одиницю для клієнта.";
+          updateLabor();
+          $("#laborQty").focus();
+        };
+        $("#laborList").append(button);
+      }
+    } catch {
+      if (version === laborVersion) $("#laborHint").textContent = "Не вдалося прочитати довідник 1С. Повторіть пошук.";
+    }
+  }, 250);
+};
+$("#laborForm").onsubmit = e => {
+  e.preventDefault();
+  const x = laborChoice, unit = $("#laborUnit").value.trim();
+  if (!x || !unit) { $("#laborUnit").focus(); return; }
+  const m = load();
+  const id = "labor||" + x.ref_key + "||" + Date.now();
+  m[id] = {is_work:true, section:"Роботи", onec_ref:x.ref_key, name:x.name, code:x.code || "",
+    sku:x.sku || "", site:"", unit, qty:Number($("#laborQty").value), price:Number($("#laborCost").value),
+    client_price:Number($("#laborRate").value), retail:null, discount_pct:null, markup:null};
+  save(m);
+  labor.close();
+  render();
+  toast("Роботу додано до пропозиції");
+};
+
 function addFound(i){
   const p = found[i]; if (!p) return;
   const it = p._src === "1c"
@@ -501,7 +631,7 @@ $("#addManual").onclick = () => {
 };
 $("#applyMarkup").onclick = () => {
   const m = load(), v = Number($("#gmarkup").value) || 0;
-  Object.values(m).forEach(it => { it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх (крім позицій з роздрібною ціною)`);
+  Object.values(m).forEach(it => { if (it.is_work) return; it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх (крім робіт та позицій з роздрібною ціною)`);
 };
 $("#clear").onclick = () => {
   if (!confirm("Прибрати всі позиції з пропозиції?")) return;
@@ -563,7 +693,7 @@ $("#tplSave").onclick = async () => {
 
 // --- перевірка у постачальників
 $("#chk").onclick = async () => {
-  const m = load(), keys = Object.keys(m); if (!keys.length) return;
+  const m = load(), keys = Object.keys(m).filter(k => !m[k].is_work); if (!keys.length) return;
   $("#chk").disabled = true; toast("Шукаю у постачальників…");
   const j = await post("/api/supplier-check", { items: keys.map(k => ({ sku: m[k].sku, name: m[k].name })) });
   $("#chk").disabled = false;

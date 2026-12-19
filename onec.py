@@ -110,6 +110,12 @@ CREATE INDEX IF NOT EXISTS idx_onec_items_sku  ON onec_items(sku_norm);
 CREATE INDEX IF NOT EXISTS idx_onec_items_name ON onec_items(name_norm);
 CREATE INDEX IF NOT EXISTS idx_onec_items_code ON onec_items(code);
 
+CREATE TABLE IF NOT EXISTS onec_item_rates (
+    ref_key TEXT PRIMARY KEY,
+    unit TEXT,
+    rate REAL
+);
+
 CREATE TABLE IF NOT EXISTS onec_partners (
     ref_key   TEXT PRIMARY KEY,
     code      TEXT,
@@ -235,6 +241,23 @@ def fetch_all(entity: str, client: httpx.Client | None = None) -> list[dict]:
             client.close()
 
 
+def _save_item_rates(conn, records):
+    """Optional unit and client tariff from the same catalog snapshot."""
+    def normalize(v):
+        return re.sub(r"[ ._]", "", str(v).casefold())
+
+    def unpack(record):
+        fields = {normalize(k): v for k, v in record.items() if v is not None}
+        unit = next((fields[k] for k in ("одиницявиміру", "одиниця", "одвим", "од", "единицаизмерения", "единица", "едизм", "unit") if k in fields), "")
+        rate = next((fields[k] for k in ("тариф", "розцінка", "цінапослуги", "цінапродажу", "роздрібнаціна", "розничнаяцена", "цінагрн", "ціна", "цена", "price") if k in fields), "")
+        raw = re.sub(r"\s+|грн\.?$|₴$", "", str(rate).strip(), flags=re.I).replace(",", ".")
+        price = float(raw) if re.fullmatch(r"\d{1,10}(?:\.\d+)?", raw) else None
+        return record["Ref_Key"], unit.strip()[:32] if isinstance(unit, str) else "", price
+
+    conn.executemany("INSERT OR REPLACE INTO onec_item_rates(ref_key,unit,rate) VALUES(?,?,?)",
+                     (unpack(r) for r in records if r.get("Ref_Key")))
+
+
 def _item_row(r: dict, s: dict, now: str) -> tuple:
     sku = _pick(r, s["field_sku"], SKU_PATTERNS) or ""
     name = r.get("Description") or ""
@@ -276,6 +299,7 @@ def sync(client: httpx.Client | None = None) -> dict:
                      deleted=excluded.deleted, seen_at=excluded.seen_at""",
                 [_item_row(r, s, now) for r in items if r.get("Ref_Key")],
             )
+            _save_item_rates(conn, items)
             conn.executemany(
                 """INSERT INTO onec_partners(ref_key, code, name, name_norm, edrpou, ipn, is_folder, deleted, seen_at)
                    VALUES(?,?,?,?,?,?,?,?,?)
@@ -486,6 +510,7 @@ def import_excel(data: bytes, kind: str) -> dict:
                "DeletionMark": _truthy(r[c_del]) if c_del is not None else False,
                "IsFolder": _truthy(r[c_fold]) if c_fold is not None else False}
         if kind == "items":
+            rec["_rate_fields"] = dict(zip(hdr, r))
             rec["Артикул"] = r[c_sku] if c_sku is not None else ""
         else:
             rec["ЄДРПОУ"] = _edr_of(r)
@@ -516,6 +541,7 @@ def import_excel(data: bytes, kind: str) -> dict:
                      sku_norm=excluded.sku_norm, name_norm=excluded.name_norm, is_folder=excluded.is_folder,
                      deleted=excluded.deleted, seen_at=excluded.seen_at""",
                 [_item_row(x, s, now) for x in out])
+            _save_item_rates(conn, (dict(x.pop("_rate_fields"), Ref_Key=x["Ref_Key"]) for x in out))
             conn.execute("UPDATE onec_items SET deleted = 1 WHERE seen_at < ?", (now,))
         else:
             conn.executemany(
@@ -636,7 +662,17 @@ def search_items(q: str, limit: int = 20) -> list[dict]:
                 LIMIT ?""",
             (*params, q, sku_n, norm_name(q) + "%", limit),
         ).fetchall()
-        return [_item(r) for r in rows]
+        result = [_item(r) for r in rows]
+        if result:
+            marks = ",".join("?" for _ in result)
+            rates = {r["ref_key"]: r for r in conn.execute(
+                f"SELECT ref_key,unit,rate FROM onec_item_rates WHERE ref_key IN ({marks})",
+                [item["ref_key"] for item in result])}
+            for item in result:
+                rate = rates.get(item["ref_key"])
+                if rate:
+                    item.update(unit=rate["unit"], rate=rate["rate"])
+        return result
     finally:
         conn.close()
 
