@@ -1,8 +1,8 @@
-/* Тема CVIT: темна (за замовчуванням) або світла. Підключається в <head> БЕЗ defer, щоб не було спалаху. */
+/* Тема CVIT: світла (за замовчуванням) або темна. Підключається в <head> БЕЗ defer, щоб не було спалаху. */
 (function () {
   var KEY = "cvit_theme";
   function get() {
-    try { return localStorage.getItem(KEY) || "dark"; } catch (e) { return "dark"; }
+    try { return localStorage.getItem(KEY) || "light"; } catch (e) { return "light"; }
   }
   function apply(t) {
     document.documentElement.setAttribute("data-theme", t === "light" ? "light" : "dark");

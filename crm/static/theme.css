@@ -131,3 +131,89 @@ html[data-theme=light] .cvit-tabbar .on { color: #1e293b; background: linear-gra
 
 /* ---------- адмінка прайсів (свої змінні) ---------- */
 html[data-theme=light] .wrap .card, html[data-theme=light] .panel { background: #fff; }
+
+/* CVIT • shared palette and surfaces */
+:root[data-theme=light] {
+  --canvas:#f2f5ff;--surface:#fff;--well:#edf0fb;--ink:#222941;--secondary:#59617d;
+  --edge:#dfe4f2;--link:#5650af;--selection:#ebeaff;--positive:#126756;--danger:#ae334b;
+  --text:var(--ink);--line:var(--edge);--border:var(--edge);--muted:var(--secondary);
+  --shadow-card:0 8px 30px #4659890c,0 2px 5px #46598906;
+  --grad-btn:linear-gradient(120deg,#6258ba,#536cbd);
+}
+html[data-theme=light] body.cvit-shell,html[data-theme=light] body {
+  background:radial-gradient(ellipse at 26% 5%,#daeeff,transparent 43%),
+    radial-gradient(ellipse at 96% 16%,#eee4ff,transparent 40%),
+    radial-gradient(ellipse at 64% 100%,#dff7f4,transparent 44%),#f5f6ff!important;
+  background-attachment:fixed!important;
+}
+html[data-theme] body{font-family:Inter,"Segoe UI",system-ui,sans-serif}
+html[data-theme=light] body header{background:#ffffffba!important;backdrop-filter:blur(20px);border-color:#ffffffc9}
+html[data-theme=light] body .cvit-sb{background:linear-gradient(175deg,#fffffff5,#f6f7fff5);border-right:1px solid white;box-shadow:6px 0 36px #4e66950a}
+html[data-theme] .cvit-sb .sb-brand{padding:23px 20px}
+html[data-theme] .cvit-sb .sb-logo{background:radial-gradient(circle at 20% 15%,#b6fff1,transparent 52%),linear-gradient(125deg,#73bcff,#b7a0fc);color:#263761;box-shadow:inset 0 1px 4px #fffb,0 5px 14px #5266bd22;border-radius:13px}
+html[data-theme=light] .cvit-sb .sb-item .ic{background:none;color:#687395}
+html[data-theme=light] body .cvit-sb .sb-item{border-radius:14px;color:#35405b;font-weight:500}
+html[data-theme=light] body .cvit-sb .sb-item.active,html[data-theme=light] .cvit-tabbar a.on{background:linear-gradient(105deg,#e3eaff,#ede7ff);color:#49449d;font-weight:650}
+html[data-theme=light] .cvit-sb .sb-item.active:before{display:none}
+html[data-theme=light] .cvit-sb .sb-item.active .ic{color:inherit}
+html[data-theme=light] .cvit-sb .sb-theme{border-color:transparent;background:#eff1fa;color:#404864}
+html[data-theme=light] body :is(.box,.tile,.panel,.search-panel,.chat-panel,.login-box,.modal,.stat,.card){
+  border-radius:19px;border-color:#e3e7f3;box-shadow:var(--shadow-card);background-color:#ffffffeb
+}
+html[data-theme=light] body :is(.btn.primary,button.primary,a.primary,#newGroup,.search-box #btn){
+  color:white!important;background:var(--grad-btn)!important;border:0;border-radius:13px;box-shadow:0 5px 14px #5c56ae26
+}
+html[data-theme=light] body :is(.btn.primary,button.primary,#newGroup):hover{filter:brightness(1.08)}
+html[data-theme=light] body :is(input:not([type=checkbox]),textarea,select){border-radius:12px;border-color:var(--edge);accent-color:var(--link)}
+html[data-theme=light] body :is(input,textarea,select):focus-visible{outline:2px solid #897de5;outline-offset:1px}
+html[data-theme=light] body .btn:not(.primary):not(.danger){border-radius:12px}
+#overview #dayLabel{color:var(--secondary);font-size:14px;font-weight:550;margin-bottom:7px}
+#dayLabel:first-letter{text-transform:uppercase}
+#overview .overview-top h1{font-size:clamp(28px,3vw,42px);line-height:1.16;letter-spacing:-.045em;margin-bottom:12px}
+#overview .overview-top h1 span{color:var(--link)}
+#overview .overview-top{position:relative;isolation:isolate;overflow:hidden;border-radius:24px;padding:24px 30px;background:var(--surface)}
+html[data-theme=light] #overview .overview-top{background:radial-gradient(ellipse at 78% 110%,#d1e9ff,transparent 48%),linear-gradient(120deg,#ffffffed,#eff6ff 45%,#ebe3ff);border:1px solid white;box-shadow:var(--shadow-card)}
+#overview .overview-top a{display:inline-block;font-size:14px}
+.sheets{position:absolute;right:13%;top:46%;width:126px;height:126px;transform:translateY(-50%) rotate(-12deg);z-index:-1}
+.sheets i{position:absolute;inset:0;transform:scaleY(.58) rotate(45deg);border-radius:30%;background:linear-gradient(135deg,#e4dfff,#9387ed);border:2px solid #ffffffa6;box-shadow:inset 0 0 18px #fffa,5px 9px 2px #8076cd77,10px 19px 32px #4d5db944}
+.sheets i:first-child{top:29px;bottom:-29px}
+.sheets i:nth-child(2){background:linear-gradient(135deg,#c2fff2cf,#66daccdb)}
+.sheets i:last-child{top:-29px;bottom:29px;background:linear-gradient(135deg,#effdffda,#82b8ffef)}
+#overview #metrics svg{float:right;color:var(--link)}
+#overview #metrics .box{border-radius:20px}
+html[data-theme=light] #overview #metrics .box,html[data-theme=light] main .tiles .tile{
+  background:linear-gradient(115deg,#ffffffee,var(--wash,#e0ecff));border-color:#fff
+}
+html[data-theme=light] :is(#metrics,.tiles)>:nth-child(2){--wash:#e7e0ff}
+html[data-theme=light] :is(#metrics,.tiles)>:nth-child(3){--wash:#d7f5e9}
+html[data-theme=light] :is(#metrics,.tiles)>:nth-child(4){--wash:#ffe5de}
+html[data-theme=light] #overview #metrics>:nth-child(3) svg{color:#23806e}
+html[data-theme=light] #overview #metrics>:nth-child(4) svg{color:#af5266}
+#overview .overview-grid .box{border-radius:20px;padding:24px}
+#overview .overview-grid h2{font-size:18px;letter-spacing:-.025em}
+#overview .overview-grid a:hover{color:var(--ink);text-decoration:none}
+html[data-theme=light] .messenger #screen>.panel{background:#ffffffed;border-radius:22px;border-color:white}
+html[data-theme=light] #conversation #thread{background:radial-gradient(ellipse at 85% 0%,#eae4fc,transparent 60%),linear-gradient(160deg,#edf6ff,#f5f5ff)}
+html[data-theme=light] #conversation #thread article.mine{background:linear-gradient(115deg,#dbddff,#e5dcfc);color:#27264d}
+html[data-theme=light] #conversation #thread article{border:1px solid #fff;box-shadow:var(--shadow-card);border-radius:18px}
+html[data-theme=light] .messenger .entry.selected{background:#eeedff;box-shadow:inset 3px 0 #978bdd}
+html[data-theme=light] .messenger .face{background:#dfebff;color:#335589}
+html[data-theme=light] .messenger .face.dm{background:#d8f5ea;color:#206452}
+html[data-theme=light] .messenger .face.project{background:#efe3ff;color:#66489d}
+html[data-theme=light] .messenger .meta i{background:#665bc4}
+@media(max-width:900px){
+  .sheets{right:9%;transform:translateY(-50%) rotate(-12deg) scale(.72)}
+  #overview .overview-top,#overview .overview-grid .box{padding:18px}
+  html[data-theme=light] .messenger #screen>.panel{border-radius:0}
+}
+@media(max-width:540px){
+  .sheets{right:0;transform:translateY(-50%) rotate(-12deg) scale(.56)}
+  #overview #metrics .box{padding:13px;font-size:13px}
+  #overview #metrics svg{width:16px}
+}
+html[data-theme=light] #view-board .board .col{background:#ffffffa6;border:1px solid #fff;border-radius:18px;box-shadow:var(--shadow-card)}
+html[data-theme=light] #view-board .col h3{padding:12px;border-radius:13px;background:#e1edff}
+html[data-theme=light] #view-board .col[data-status="in_progress"] h3{background:#ebe5ff}
+html[data-theme=light] #view-board .col[data-status="done"] h3{background:#d9f5eb}
+html[data-theme=light] #view-board .col .task{background:white;border-radius:14px;box-shadow:var(--shadow-card)}
+@media(max-width:360px){.sheets{right:-18px;transform:translateY(-50%) scale(.42)}}

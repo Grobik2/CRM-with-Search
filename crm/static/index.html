@@ -261,7 +261,11 @@ body{background:#0b1321}
   </header>
 
   <section id="overview" class="hidden">
-    <div class="overview-top"><h1>Мої задачі</h1><a href="/crm/?view=board">Відкрити дошку →</a></div>
+    <div class="overview-top">
+      <div><div id="dayLabel"></div><h1>Мої <span>задачі</span></h1>
+      <a href="/crm/?view=board">Відкрити дошку →</a></div>
+      <div class="sheets" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
     <div id="metrics"></div>
     <div class="overview-grid">
       <section class="box"><h2>Найближчі терміни</h2><div id="upcoming"></div></section>
@@ -505,13 +509,15 @@ function renderOverview(tasks){
   const today = todayISO();
   const open = tasks.filter(t => t.status !== 'done');
   const dated = open.filter(t => t.due_date).sort((a,b) => a.due_date.localeCompare(b.due_date));
+  $('#dayLabel').textContent = new Date().toLocaleDateString('uk-UA',{weekday:'long',day:'numeric',month:'long'});
+  const symbols=['M4 5h16v15H4z M8 3v4 M16 3v4 M8 11h8 M8 15h5','M12 3a9 9 0 1 0 9 9 M12 3v9h9a9 9 0 0 0-9-9','M4 5h16v15H4z M8 3v4 M16 3v4 M4 10h16 M9 15l2 2 4-4','M12 3a9 9 0 1 0 .01 0 M12 8v5 M12 16v.3'];
   const metrics = [
     ['Відкриті',open.length], ['У роботі',open.filter(t => t.status === 'in_progress').length],
     ['На сьогодні',dated.filter(t => t.due_date === today).length],
     ['Прострочені',dated.filter(t => t.due_date < today).length]
   ];
   $('#metrics').innerHTML = metrics.map(([name,n],i) =>
-    `<div class="box"><span>${name}</span><strong class="${i===3 && n ? 'late' : ''}">${n}</strong></div>`).join('');
+    `<div class="box"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${symbols[i]}"/></svg><span>${name}</span><strong class="${i===3 && n ? 'late' : ''}">${n}</strong></div>`).join('');
   const upcoming = $('#upcoming');
   upcoming.innerHTML = dated.slice(0,6).map(t =>
     `<button class="due-task" data-task="${Number(t.id)}"><span>${esc(t.title)}</span><time class="${t.due_date<today?'late':''}">${t.due_date===today?'Сьогодні':esc(fmtDate(t.due_date))}</time></button>`).join('')
