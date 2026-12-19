@@ -40,6 +40,8 @@ user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 STAGES = ["Чернетка", "Розрахунок", "КП надіслано", "Погоджено", "Монтаж", "Завершено"]
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS receiving_drafts(oid INTEGER PRIMARY KEY, counts TEXT, author INTEGER, stamp TEXT);
+CREATE TABLE IF NOT EXISTS barcode_map(vendor TEXT, code TEXT, product TEXT, actor INTEGER, PRIMARY KEY(vendor,code));
 CREATE TABLE IF NOT EXISTS np_watch(oid INTEGER PRIMARY KEY,number TEXT, status TEXT, checked TEXT);
 CREATE TABLE IF NOT EXISTS assets(id INTEGER PRIMARY KEY,oid INTEGER,line INTEGER,qty TEXT,state INTEGER,holder INTEGER,serial TEXT UNIQUE,warranty TEXT,version INTEGER);
 CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,asset INTEGER,action TEXT,qty TEXT,actor INTEGER,holder INTEGER,stamp TEXT);
@@ -1345,15 +1347,22 @@ def procurement(job: int = 0, u=user):
             watch = c.execute(
                 "SELECT * FROM np_watch WHERE oid=?", (r["id"],)
             ).fetchone()
-            posted = c.execute(
-                "SELECT 1 FROM assets WHERE oid=?", (r["id"],)
+            remaining = outstanding(c, r["id"], lines)
+            draft = c.execute(
+                "SELECT * FROM receiving_drafts WHERE oid=?", (r["id"],)
             ).fetchone()
             result.append(
                 dict(
                     r,
                     lines=lines,
                     watch=dict(watch) if watch else None,
-                    posted=bool(posted),
+                    posted=not any(remaining),
+                    partial=any(remaining)
+                    and any(
+                        n < Decimal(str(x["qty"])) for n, x in zip(remaining, lines)
+                    ),
+                    remaining=[float(n) for n in remaining],
+                    draft=json.loads(draft["counts"]) if draft else None,
                     project=name,
                     archived=j["archived"],
                     changed=any(items.get(x["key"]) != x for x in lines),
@@ -1412,6 +1421,17 @@ def delivery(oid: int, data: Delivery, u=user):
         if not r:
             raise HTTPException(404)
         _, p = read(c, r["job"], u, True)
+        if (
+            data.status in (3, 4)
+            or re.sub(r"\s", "", data.tracking)
+            != re.sub(r"\s", "", r["tracking"] or "")
+        ) and c.execute(
+            "SELECT 1 FROM receiving_drafts WHERE oid=?", (oid,)
+        ).fetchone():
+            raise HTTPException(
+                409,
+                "Спочатку відновіть чернетку приймання та завершіть або обнуліть підрахунок.",
+            )
         if r["version"] != data.version or r["status"] == 4:
             raise HTTPException(409, "Оновіть список замовлень")
         c.execute(
@@ -1427,9 +1447,10 @@ def delivery(oid: int, data: Delivery, u=user):
             ),
         )
         if (
-            data.status != 3
-            and c.execute("SELECT 1 FROM assets WHERE oid=?", (oid,)).fetchone()
-        ):
+            data.status == 4
+            or (data.status == 3)
+            != (not any(outstanding(c, oid, json.loads(r["lines"]))))
+        ) and c.execute("SELECT 1 FROM assets WHERE oid=?", (oid,)).fetchone():
             raise HTTPException(
                 409, "Товар уже на складі. Змінити статус отримання неможливо."
             )
@@ -1543,9 +1564,121 @@ def movement(c, aid, action, qty, u, holder=None):
     )
 
 
+def outstanding(c, oid, lines):
+    left = [Decimal(str(x["qty"])) for x in lines]
+    for row in c.execute("SELECT line,qty FROM assets WHERE oid=?", (oid,)):
+        left[row["line"]] -= Decimal(row["qty"])
+    return left
+
+
 class Receipt(BaseModel):
     number: str = Field(pattern=r"^[0-9]{14}$")
     counts: list[Decimal] = Field(min_length=1, max_length=1000)
+    partial: bool = False
+
+
+def receipt_order(c, oid, u, version=None):
+    o = c.execute("SELECT * FROM supplier_orders WHERE id=?", (oid,)).fetchone()
+    if not o:
+        raise HTTPException(404)
+    _, project = read(c, o["job"], u, True)
+    if o["status"] == 4 or version is not None and version != o["version"]:
+        raise HTTPException(409, "Замовлення змінилось. Повторно відкрийте приймання.")
+    return o, project, json.loads(o["lines"])
+
+
+def product_key(x):
+    sku = str(x.get("sku") or "").strip().upper()
+    return "sku:" + sku if sku else "name:" + x["name"].strip().casefold()
+
+
+class Binding(BaseModel):
+    code: str = Field(min_length=1, max_length=128)
+    line: int = Field(ge=0)
+    remove: bool = False
+
+
+@router.post("/barcodes/{oid:int}")
+def barcodes(oid: int, data: Binding | None = None, u=user):
+    manager(u)
+    with db.connect() as c:
+        if data:
+            c.execute("BEGIN IMMEDIATE")
+        o, _, lines = receipt_order(c, oid, u)
+        vendor = o["vendor"].strip().casefold()
+        if data:
+            code = data.code.strip().upper()
+            if (
+                data.line >= len(lines)
+                or not code
+                or code.startswith("CVIT-")
+                or code == o["tracking"]
+                or any(code == str(x.get("sku") or "").strip().upper() for x in lines)
+            ):
+                raise HTTPException(422, "Перевірте код і позицію")
+            key = product_key(lines[data.line])
+            if data.remove:
+                if u["role"] != "admin":
+                    raise HTTPException(403)
+                c.execute(
+                    "DELETE FROM barcode_map WHERE vendor=? AND product=? AND code=?",
+                    (vendor, key, code),
+                )
+            else:
+                try:
+                    c.execute(
+                        "INSERT INTO barcode_map VALUES(?,?,?,?)",
+                        (vendor, code, key, u["id"]),
+                    )
+                except sqlite3.IntegrityError:
+                    raise HTTPException(409, "Цей код уже прив’язано у постачальника")
+            audit(
+                c,
+                u,
+                "Видалення штрихкоду" if data.remove else "Прив’язка штрихкоду",
+                o["job"],
+            )
+        keys = [product_key(x) for x in lines]
+        return [
+            {
+                "code": r["code"],
+                "indices": [i for i, k in enumerate(keys) if k == r["product"]],
+            }
+            for r in c.execute(
+                "SELECT code,product FROM barcode_map WHERE vendor=?", (vendor,)
+            )
+            if r["product"] in keys
+        ]
+
+
+def check_counts(o, data, left):
+    if re.sub(r"\s", "", o["tracking"] or "") != data.number:
+        raise HTTPException(409, "ТТН змінилась")
+    if len(data.counts) != len(left) or any(
+        q < 0 or q > n or q.as_tuple().exponent < -10 for q, n in zip(data.counts, left)
+    ):
+        raise HTTPException(422, "Перевірте кількість і залишок закупівлі")
+
+
+@router.put("/receive/{oid:int}/draft")
+def save_count(oid: int, version: int, data: Receipt, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        o, _, lines = receipt_order(c, oid, u, version)
+        left = outstanding(c, oid, lines)
+        if not any(left):
+            raise HTTPException(409, "Уже оприбутковано")
+        check_counts(o, data, left)
+        if any(data.counts):
+            c.execute(
+                "INSERT OR REPLACE INTO receiving_drafts VALUES(?,?,?,?)",
+                (oid, json.dumps([float(v) for v in data.counts]), u["id"], db.now()),
+            )
+        else:
+            c.execute("DELETE FROM receiving_drafts WHERE oid=?", (oid,))
+        c.execute("UPDATE supplier_orders SET version=version+1 WHERE id=?", (oid,))
+    return {"version": version + 1}
 
 
 @router.post("/receive/{oid:int}")
@@ -1553,45 +1686,45 @@ def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
-        o = c.execute("SELECT * FROM supplier_orders WHERE id=?", (oid,)).fetchone()
-        if not o:
-            raise HTTPException(404)
-        _, project = read(c, o["job"], u, True)
-        if (
-            (o["status"] != 3 if receipt is None else o["status"] not in (0, 1, 2, 3))
-            or o["version"] != version
-            or c.execute("SELECT 1 FROM assets WHERE oid=?", (oid,)).fetchone()
-        ):
-            raise HTTPException(
-                409, "Перевірте статус замовлення. Повторне приймання недоступне."
-            )
-        lines = json.loads(o["lines"])
+        o, project, lines = receipt_order(c, oid, u, version)
+        left = outstanding(c, oid, lines)
+        if not any(left):
+            raise HTTPException(409, "Уже оприбутковано")
         if receipt:
-            if re.sub(r"\s", "", o["tracking"] or "") != receipt.number:
-                raise HTTPException(409, "ТТН змінилась")
-            if receipt.counts != [Decimal(str(x["qty"])) for x in lines]:
-                raise HTTPException(422, "Кількість не збігається із закупівлею")
-            c.execute(
-                "UPDATE supplier_orders SET status=3,version=version+1,updated=?,actor=? WHERE id=?",
-                (db.now(), u["id"], oid),
-            )
-            audit(c, u, f"Звірено ТТН та комплектацію №{oid}", o["job"])
-            if project["lead"] != u["id"]:
-                alert(
-                    c,
-                    project["lead"],
-                    f"Закупівля №{oid} · оприбутковано",
-                    f"receipt:{oid}",
-                )
-        for n, x in enumerate(lines):
-            qty = str(x["qty"])
+            check_counts(o, receipt, left)
+            counts = receipt.counts
+            if not any(counts) or (not receipt.partial and counts != left):
+                raise HTTPException(422, "Підтвердьте часткове приймання")
+        else:
+            if (
+                o["status"] != 3
+                or c.execute(
+                    "SELECT 1 FROM receiving_drafts WHERE oid=?", (oid,)
+                ).fetchone()
+            ):
+                raise HTTPException(409, "Відкрийте приймання за ТТН")
+            counts = left
+        complete = counts == left
+        c.execute(
+            "UPDATE supplier_orders SET status=?,version=version+1,updated=?,actor=? WHERE id=?",
+            (3 if complete else 2, db.now(), u["id"], oid),
+        )
+        for n, qty in enumerate(counts):
+            if not qty:
+                continue
             aid = c.execute(
                 "INSERT INTO assets(oid,line,qty,state,version) VALUES(?,?,?,0,1)",
-                (oid, n, qty),
+                (oid, n, str(qty)),
             ).lastrowid
             movement(c, aid, "Приймання", qty, u)
-        audit(c, u, f"Оприбутковано №{oid}", o["job"])
-    return {"ok": True}
+        c.execute("DELETE FROM receiving_drafts WHERE oid=?", (oid,))
+        msg = (
+            "Оприбутковано повністю" if complete else "Часткове приймання"
+        ) + f" · закупівля №{oid}"
+        audit(c, u, msg, o["job"])
+        if project["lead"] != u["id"]:
+            alert(c, project["lead"], msg, f"receipt:{oid}:{version}")
+    return {"ok": True, "complete": complete}
 
 
 @router.get("/warehouse")
@@ -1743,6 +1876,15 @@ def scan_tracking(oid: int, data: TrackingScan, u=user):
                 409, "Замовлення змінилось або скасоване. Оновіть сторінку."
             )
         old = re.sub(r"\s", "", order["tracking"] or "")
+        if (
+            old != number
+            and c.execute(
+                "SELECT 1 FROM receiving_drafts WHERE oid=?", (oid,)
+            ).fetchone()
+        ):
+            raise HTTPException(
+                409, "Завершіть або обнуліть підрахунок перед заміною ТТН"
+            )
         if old and old != number and not data.replace:
             raise HTTPException(409, "У замовленні вже є ТТН")
         c.execute(

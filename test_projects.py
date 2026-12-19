@@ -379,3 +379,30 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             receive([2])
         self.assertEqual(len(p.warehouse(self.u)), 1)
+
+    def test_partial_receipt(self):
+        oid = p.purchase(self.j, p.Purchase(vendor="Brain", keys=["a"], rev=1), self.u)[
+            "id"
+        ]
+        n = "20450000000011"
+        p.scan_tracking(oid, p.TrackingScan(number=n, version=1), self.u)
+        binding = p.Binding(code="AX001", line=0)
+        p.barcodes(oid, binding, self.u)
+        self.assertEqual(p.barcodes(oid, None, self.u)[0]["indices"], [0])
+        with self.assertRaises(HTTPException):
+            p.barcodes(oid, binding, self.other)
+        data = p.Receipt(number=n, counts=[1], partial=True)
+        p.save_count(oid, 2, data, self.u)
+        with self.assertRaises(HTTPException):
+            p.save_count(oid, 2, data, self.u)
+        self.assertEqual(p.procurement(0, self.u)["orders"][0]["draft"], [1])
+        self.assertFalse(p.receive(oid, 3, self.u, data)["complete"])
+        order = p.procurement(0, self.u)["orders"][0]
+        self.assertEqual(order["remaining"], [1])
+        self.assertTrue(order["partial"])
+        self.assertIsNone(order["draft"])
+        with self.assertRaises(HTTPException):
+            p.receive(oid, 4, self.u, p.Receipt(number=n, counts=[2]))
+        self.assertTrue(p.receive(oid, 4, self.u, data)["complete"])
+        self.assertEqual(len(p.warehouse(self.u)), 2)
+        self.assertTrue(p.procurement(0, self.u)["orders"][0]["posted"])

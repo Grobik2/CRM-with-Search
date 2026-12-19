@@ -1267,7 +1267,8 @@ async function purchases(job) {
  ${x.late ? '<b style="color:var(--danger)">Доставка прострочена</b>' : ""}
  ${x.changed ? "<p>Кошторис змінився. Перевірте позиції перед замовленням.</p>" : ""}
  <details><summary>Товари · ${x.lines.length}</summary>${x.lines.map((y) => "<p>" + line(y) + "</p>").join("")}</details>
- ${x.status === 3 ? (x.posted ? "<p>✓ Оприбутковано</p>" : btn("Прийняти на склад", "receive:" + x.id + ":" + x.version)) : ""}
+ ${x.partial ? "<p>Частково оприбутковано</p>" : ""}
+ ${x.draft || x.partial ? `<button data-resume="${x.id}">${x.draft ? "Відновити чернетку" : "Прийняти залишок"}</button>` : x.status === 3 ? (x.posted ? "<p>✓ Оприбутковано</p>" : btn("Прийняти на склад", "receive:" + x.id + ":" + x.version)) : ""}
  ${x.watch ? `<p data-np>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
  <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
    d.states.map((name, id) => ({ name, id })),
@@ -1290,6 +1291,10 @@ async function purchases(job) {
     .querySelectorAll("form[data-buy]")
     .forEach((f) => (f.onsubmit = submit));
   const box = $("#shipments");
+  box.addEventListener("click", (e) => {
+    if (e.target.dataset.resume)
+      receiving(d.orders.find((x) => x.id === +e.target.dataset.resume));
+  });
   async function capture(f, read) {
     if (f.dataset.busy) return;
     const x = d.orders.find((x) => x.id === +f.dataset.order),
@@ -1468,7 +1473,15 @@ async function warehouse() {
                 : filter.value === "expired"
                   ? x.days < 0
                   : x.state === +filter.value)) &&
-            [x.name, x.serial, x.sku, x.project, x.oid, byId(x.holder)]
+            [
+              x.name,
+              x.serial,
+              x.sku,
+              x.project,
+              x.oid,
+              byId(x.holder),
+              "CVIT-" + x.id + "-L",
+            ]
               .join(" ")
               .toLowerCase()
               .includes(q.value.trim().toLowerCase()),
@@ -1489,7 +1502,7 @@ async function warehouse() {
  ${x.state < 3 ? `<button class="primary" value="${actions[x.state][0]}">${actions[x.state][1]}</button>` : ""}
  ${x.state === 1 ? '<button value="release">Зняти резерв</button>' : x.state === 2 ? '<button value="return">Повернути в резерв</button>' : ""}</div></form>`
  }
- <details><summary>Історія руху</summary>${x.history.map((m) => `<p>${esc(m.stamp)} · ${esc(m.action)} · ${esc(m.qty)} · ${esc(byId(m.actor))} ${m.holder ? " → " + esc(byId(m.holder)) : ""}</p>`).join("")}</details>`),
+ <button data-print="${x.id}">Друк етикетки</button><details><summary>Історія руху</summary>${x.history.map((m) => `<p>${esc(m.stamp)} · ${esc(m.action)} · ${esc(m.qty)} · ${esc(byId(m.actor))} ${m.holder ? " → " + esc(byId(m.holder)) : ""}</p>`).join("")}</details>`),
         )
         .join("") || panel("Партій немає");
     for (const el of lots.querySelectorAll("select[name=holder]")) {
@@ -1505,6 +1518,10 @@ async function warehouse() {
   draw();
   $("#whScan").onclick = () => scan(q).then(draw).catch(report);
   lots.onclick = (e) => {
+    if (e.target.dataset.print)
+      printLot(rows.find((x) => x.id === +e.target.dataset.print)).catch(
+        report,
+      );
     if (e.target.hasAttribute("data-camera"))
       scan(e.target.form.elements.serial).catch(report);
   };
@@ -1608,7 +1625,7 @@ async function decodeTTN(file, product = false) {
   }
 }
 
-function receiving() {
+function receiving(resume) {
   screenEl.innerHTML =
     panel(`<div class="row"><h2>Приймання за ТТН</h2><button id="closeCheck">До складу</button></div>
  <div id="packing"></div>
@@ -1637,43 +1654,99 @@ function receiving() {
     input.value = "";
     input.focus({ preventScroll: true });
   };
-  $("#closeCheck").onclick = () => {
-    if (!counts.some(Boolean) || confirm("Вийти й скинути підрахунок?"))
-      warehouse().catch(report);
+  let chain = Promise.resolve(),
+    saving = 0,
+    failed = false;
+  const guard = (e) => {
+    if (saving || failed) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  };
+  window.addEventListener("beforeunload", guard);
+  const storeCounts = () => {
+    if (!form.isConnected || failed) return;
+    const snapshot = [...counts];
+    saving++;
+    draw();
+    chain = chain
+      .then(async () => {
+        if (failed) return;
+        const result = await api(
+          "/receive/" + order.id + "/draft?version=" + order.version,
+          { number: order.tracking.replace(/\s/g, ""), counts: snapshot },
+          "PUT",
+        );
+        order.version = result.version;
+      })
+      .catch((err) => {
+        failed = true;
+        say("Не збережено. " + err.message, true);
+      })
+      .finally(() => {
+        saving--;
+        if (form.isConnected) draw();
+      });
+  };
+  $("#closeCheck").onclick = async () => {
+    await chain;
+    if (failed && !confirm("Незбережені зміни буде втрачено. Вийти?")) return;
+    failed = false;
+    window.removeEventListener("beforeunload", guard);
+    warehouse().catch(report);
   };
   function draw() {
-    const complete = counts.every((n, i) => n === order.lines[i].qty);
+    const complete = counts.every((n, i) => n === order.remaining[i]);
+    const enabled = !saving && !failed && counts.some((n) => n > 0);
     lines.innerHTML =
-      `<div class="row"><b>Звірено позицій · ${counts.filter((n, i) => n === order.lines[i].qty).length} з ${counts.length}</b><button class="primary" id="confirmStock" ${complete ? "" : "disabled"}>Оприбуткувати</button></div>` +
+      `<div class="row"><small>${failed ? "Помилка збереження" : saving ? "Зберігаю…" : "Збережено на сервері"}</small>
+      <button class="primary" id="confirmStock" ${enabled ? "" : "disabled"}>${complete ? "Оприбуткувати" : "Прийняти частково"}</button></div>` +
       order.lines
-        .map(
-          (x, i) =>
-            `<div class="line"><strong>${esc(x.name)}<small>${esc(x.sku || "Без артикулу")}</small></strong><b>${counts[i]} / ${x.qty} ${esc(x.unit)} ${counts[i] === x.qty ? "✓" : ""}</b><button data-bind="${i}">Прив’язати код</button><button data-index="${i}">Ввести кількість</button></div>`,
-        )
+        .map((x, i) => {
+          const codes = [...aliases]
+            .filter(([, ids]) => ids.includes(i))
+            .map(
+              ([code]) =>
+                esc(code) +
+                (admin
+                  ? ` <button data-remove="${esc(code)}" data-idx="${i}">Відв’язати</button>`
+                  : ""),
+            )
+            .join(" · ");
+          return `<div class="line"><strong>${esc(x.name)}<small>${esc(x.sku || "Без артикулу")} · замовлено ${x.qty} · прийнято ${+(x.qty - order.remaining[i]).toFixed(10)}</small><small>${codes}</small></strong>
+        <b>Зараз ${counts[i]} / ${order.remaining[i]} ${esc(x.unit)} ${counts[i] === order.remaining[i] ? "✓" : ""}</b>
+        ${order.remaining[i] ? `<button data-bind="${i}">Прив’язати код</button><button data-index="${i}">Ввести кількість</button>` : ""}</div>`;
+        })
         .join("");
     $("#confirmStock").onclick = async (e) => {
       if (
+        !enabled ||
         busy ||
-        !complete ||
         !confirm(
-          "Підтвердити повне отримання закупівлі №" +
+          (complete ? "Повне" : "Часткове") +
+            " приймання №" +
             order.id +
-            " та зарахувати товари на склад?",
+            ". Зарахувати тільки пораховані товари?",
         )
       )
         return;
       busy = true;
       e.target.disabled = true;
       try {
-        await api("/receive/" + order.id + "?version=" + order.version, {
-          number: order.tracking.replace(/\s/g, ""),
-          counts,
-        });
+        const res = await api(
+          "/receive/" + order.id + "?version=" + order.version,
+          {
+            number: order.tracking.replace(/\s/g, ""),
+            counts,
+            partial: !complete,
+          },
+        );
+        window.removeEventListener("beforeunload", guard);
         if (!form.isConnected) return;
         screenEl.innerHTML = panel(
-          `<h2>✓ Закупівлю №${order.id} оприбутковано</h2><div class="actions"><button id="again">Наступна ТТН</button><button id="doneStock">До складу</button></div>`,
+          `<h2>✓ Закупівлю №${order.id} оприбутковано ${res.complete ? "повністю" : "частково"}</h2><div class="actions"><button id="again">Наступна ТТН</button><button id="doneStock">До складу</button></div>`,
         );
-        $("#again").onclick = receiving;
+        $("#again").onclick = () => receiving();
         $("#doneStock").onclick = () => warehouse().catch(report);
       } catch (err) {
         say(err.message, true);
@@ -1683,63 +1756,92 @@ function receiving() {
       }
     };
   }
-  lines.onclick = (e) => {
-    if (!busy && e.target.dataset.bind !== undefined) {
-      const index = +e.target.dataset.bind;
-      const code = clean(
-        prompt(
-          "Введіть або відскануйте код для " +
-            order.lines[index].name +
-            ". Прив’язка діє лише для цього приймання.",
-          input.dataset.unknown || "",
-        ),
-      );
-      if (!code) return;
+  function setCodes(rows) {
+    aliases.clear();
+    for (const row of rows) aliases.set(row.code, row.indices);
+  }
+  lines.onclick = async (e) => {
+    if (busy || failed) return;
+    const t = e.target.dataset;
+    if (t.bind !== undefined || t.remove !== undefined) {
+      const index = +(t.bind ?? t.idx);
+      const code =
+        t.remove ||
+        clean(
+          prompt(
+            "Зберегти код для " +
+              order.lines[index].name +
+              " у довіднику постачальника " +
+              order.vendor,
+            input.dataset.unknown || "",
+          ),
+        );
       if (
-        aliases.has(code) ||
-        order.lines.some((x) => clean(x.sku) === code) ||
-        code === order.tracking.replace(/\s/g, "")
-      ) {
-        say("Код уже використано або це ТТН", true);
+        !code ||
+        (t.remove &&
+          !confirm(
+            "Відв’язати " + code + " від товару для всіх наступних приймань?",
+          ))
+      )
         return;
+      busy = true;
+      try {
+        setCodes(
+          await api("/barcodes/" + order.id, {
+            code,
+            line: index,
+            remove: !!t.remove,
+          }),
+        );
+        delete input.dataset.unknown;
+        draw();
+        say(
+          t.remove
+            ? "Прив’язку видалено"
+            : "Код збережено. Повторіть скан для зарахування.",
+        );
+        focus();
+      } catch (err) {
+        say(err.message, true);
+      } finally {
+        busy = false;
       }
-      aliases.set(code, index);
-      delete input.dataset.unknown;
-      say(
-        code +
-          " → " +
-          order.lines[index].name +
-          ". Повторно скануйте товар для зарахування.",
-      );
-      focus();
       return;
     }
-    if (busy || e.target.dataset.index === undefined) return;
-    const i = +e.target.dataset.index,
-      x = order.lines[i],
-      value = prompt("Фактична кількість · " + x.name, counts[i]);
+    if (t.index === undefined) return;
+    const i = +t.index,
+      value = prompt(
+        "Кількість у поточній поставці · " + order.lines[i].name,
+        counts[i],
+      );
     if (!value?.trim()) return;
     const n = Number(value.trim().replace(",", "."));
-    if (!Number.isFinite(n) || n < 0 || n > x.qty) {
-      say("Перевірте кількість. Перевищення не зараховане.", true);
+    if (
+      !Number.isFinite(n) ||
+      n < 0 ||
+      n > order.remaining[i] ||
+      +n.toFixed(10) !== n
+    ) {
+      say("Перевірте кількість і залишок.", true);
       return;
     }
     counts[i] = n;
-    draw();
-    say("Оновлено вручну · " + x.name);
+    storeCounts();
+    say("Оновлено вручну · " + order.lines[i].name);
     focus();
   };
-  function selectOrder(x) {
+  async function selectOrder(x) {
+    setCodes(await api("/barcodes/" + x.id, null, "POST"));
     order = x;
-    counts = x.lines.map(() => 0);
-    packing.innerHTML = `<h3>№${x.id} · ${esc(x.vendor)}</h3><p>${esc(x.project)} · ТТН ${esc(x.tracking)}</p><small>Один скан артикулу = одна одиниця. Інший штрихкод можна прив’язати до позиції. Для товарів на метраж введіть фактичну кількість вручну. Підрахунок зберігається лише до виходу зі сторінки.</small>`;
+    counts = x.draft || x.lines.map(() => 0);
+    packing.innerHTML = `<h3>№${x.id} · ${esc(x.vendor)}</h3><p>${esc(x.project)} · ТТН ${esc(x.tracking)}</p><small>Вводьте лише нову поставку. Один скан — одна одиниця. Чернетка спільна для команди проєкту.</small>`;
     input.placeholder = "Штрихкод або артикул";
     form.querySelector("button").textContent = "Зарахувати";
-    say("Скануйте товари");
+    say(x.draft ? "Відновлено чернетку" : "Скануйте товари");
     draw();
   }
   async function process(read) {
-    if (busy) return;
+    if (busy || failed) return;
     busy = true;
     try {
       const raw = await read();
@@ -1759,14 +1861,14 @@ function receiving() {
         const available = matches.filter((x) => !x.posted);
         if (!available.length)
           throw Error("Товар за цією ТТН уже оприбутковано");
-        if (available.length === 1) selectOrder(available[0]);
+        if (available.length === 1) await selectOrder(available[0]);
         else {
           say("За ТТН є кілька закупівель. Оберіть потрібну.");
           available.forEach((x) => {
             const b = document.createElement("button");
             b.textContent = "№" + x.id + " · " + x.vendor + " · " + x.project;
             b.onclick = () => {
-              selectOrder(x);
+              selectOrder(x).catch(report);
               focus();
             };
             lines.append(b);
@@ -1774,11 +1876,14 @@ function receiving() {
         }
       } else {
         const code = clean(raw);
-        const ids = aliases.has(code)
-          ? [aliases.get(code)]
-          : order.lines.flatMap((x, i) =>
+        const ids = [
+          ...new Set([
+            ...(aliases.get(code) || []),
+            ...order.lines.flatMap((x, i) =>
               code && clean(x.sku) === code ? [i] : [],
-            );
+            ),
+          ]),
+        ];
         if (!ids.length) {
           input.dataset.unknown = code;
           throw Error(
@@ -1793,9 +1898,10 @@ function receiving() {
           );
         const i = ids[0],
           x = order.lines[i];
-        if (counts[i] + 1 > x.qty)
+        if (counts[i] + 1 > order.remaining[i])
           throw Error("Зайва одиниця · " + x.name + ". Не зараховано.");
-        counts[i]++;
+        counts[i] = +(counts[i] + 1).toFixed(10);
+        storeCounts();
         say("✓ " + x.name + " · " + counts[i] + " / " + x.qty);
         draw();
       }
@@ -1827,4 +1933,57 @@ function receiving() {
     if (file) process(() => decodeTTN(file, !!order));
   };
   focus();
+  if (resume?.lines) selectOrder(resume).catch(report);
+}
+
+async function printLot(x) {
+  if (!window.JsBarcode)
+    await new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = "/static/JsBarcode.code128.min.js";
+      script.onload = resolve;
+      script.onerror = () => reject(Error("Не завантажено модуль друку"));
+      document.head.append(script);
+    });
+  const dlg = document.createElement("dialog"),
+    code = "CVIT-" + x.id + "-L";
+  dlg.innerHTML = `<h2>Етикетка партії №${x.id}</h2><label>Формат<select><option>58x40</option><option>70x50</option><option>A4</option></select></label><label>Копій<input type="number" value="1" min="1" max="100"></label>
+ <div class="sticker"><b>${esc(x.name)}</b><div>${esc(x.sku)} · №${x.id}</div><svg></svg><div>${code}</div><div>${x.serial ? "S/N " + esc(x.serial) : ""} ${esc(x.warranty)}</div></div>
+ <p>Перевірте формат паперу, масштаб 100% та нульові поля.</p><button class="primary">Друк</button> <button>Закрити</button>`;
+  document.body.append(dlg);
+  dlg.onclose = () => dlg.remove();
+  JsBarcode(dlg.querySelector("svg"), code, {
+    format: "CODE128",
+    displayValue: false,
+    height: 66,
+    margin: 12,
+    width: 2,
+  });
+  const sticker = dlg.querySelector(".sticker");
+  sticker.style.cssText =
+    "background:white;color:black;text-align:center;padding:10px;max-width:100%;overflow-wrap:anywhere";
+  const svg=sticker.querySelector("svg");
+  svg.style.maxWidth = "100%";
+  if(!svg.hasAttribute("viewBox"))svg.setAttribute("viewBox","0 0 "+parseFloat(svg.getAttribute("width"))+" "+parseFloat(svg.getAttribute("height")));
+  dlg.querySelector("button:last-child").onclick = () => dlg.close();
+  dlg.querySelector(".primary").onclick = () => {
+    const count = +dlg.querySelector("input").value;
+    if (!Number.isInteger(count) || count < 1 || count > 100) return;
+    const size = dlg.querySelector("select").value,
+      a4 = size === "A4",
+      w = size === "70x50" ? 70 : 58,
+      h = w === 70 ? 50 : 40;
+    const frame = document.createElement("iframe");
+    frame.style.cssText =
+      "position:fixed;width:1px;height:1px;bottom:0;border:0";
+    document.body.append(frame);
+    const doc = frame.contentDocument;
+    doc.head.innerHTML = `<style>@page{size:${a4 ? "A4" : w + "mm " + h + "mm"};margin:${a4 ? "10mm" : "0"}}body{margin:0;font:9pt Arial;line-height:0}.sticker{line-height:1.22;display:inline-block;vertical-align:top;width:${w}mm;height:${h}mm;box-sizing:border-box;padding:2mm!important;break-inside:avoid;overflow:hidden}.sticker b,.sticker div{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}svg{display:block;width:100%;height:14mm}</style>`;
+    for (let i = 0; i < count; i++) doc.body.append(sticker.cloneNode(true));
+    frame.contentWindow.onafterprint = () =>
+      setTimeout(() => frame.remove(), 500);
+    frame.contentWindow.focus();
+    frame.contentWindow.print();
+  };
+  dlg.showModal();
 }
