@@ -1543,24 +1543,47 @@ def movement(c, aid, action, qty, u, holder=None):
     )
 
 
+class Receipt(BaseModel):
+    number: str = Field(pattern=r"^[0-9]{14}$")
+    counts: list[Decimal] = Field(min_length=1, max_length=1000)
+
+
 @router.post("/receive/{oid:int}")
-def receive(oid: int, version: int, u=user):
+def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         o = c.execute("SELECT * FROM supplier_orders WHERE id=?", (oid,)).fetchone()
         if not o:
             raise HTTPException(404)
-        read(c, o["job"], u, True)
+        _, project = read(c, o["job"], u, True)
         if (
-            o["status"] != 3
+            (o["status"] != 3 if receipt is None else o["status"] not in (0, 1, 2, 3))
             or o["version"] != version
             or c.execute("SELECT 1 FROM assets WHERE oid=?", (oid,)).fetchone()
         ):
             raise HTTPException(
                 409, "Перевірте статус замовлення. Повторне приймання недоступне."
             )
-        for n, x in enumerate(json.loads(o["lines"])):
+        lines = json.loads(o["lines"])
+        if receipt:
+            if re.sub(r"\s", "", o["tracking"] or "") != receipt.number:
+                raise HTTPException(409, "ТТН змінилась")
+            if receipt.counts != [Decimal(str(x["qty"])) for x in lines]:
+                raise HTTPException(422, "Кількість не збігається із закупівлею")
+            c.execute(
+                "UPDATE supplier_orders SET status=3,version=version+1,updated=?,actor=? WHERE id=?",
+                (db.now(), u["id"], oid),
+            )
+            audit(c, u, f"Звірено ТТН та комплектацію №{oid}", o["job"])
+            if project["lead"] != u["id"]:
+                alert(
+                    c,
+                    project["lead"],
+                    f"Закупівля №{oid} · оприбутковано",
+                    f"receipt:{oid}",
+                )
+        for n, x in enumerate(lines):
             qty = str(x["qty"])
             aid = c.execute(
                 "INSERT INTO assets(oid,line,qty,state,version) VALUES(?,?,?,0,1)",

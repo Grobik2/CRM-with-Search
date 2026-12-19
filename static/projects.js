@@ -1447,6 +1447,13 @@ async function warehouse() {
     ) +
     `<p class="muted">${tech ? "Обладнання, видане вам" : "Резерв у межах проєкту закупівлі. Для окремого серійного номера виберіть кількість 1. Залишок збережеться окремою партією."}</p>
  <div class="actions"><input id="whQ" placeholder="Назва, серійний номер, монтажник, проєкт або артикул"><button id="whScan">Сканувати</button><select id="whFilter"><option value="">Усі партії</option>${options(states.map((name, id) => ({ name, id })))}<option value="soon">Гарантія до 30 днів</option><option value="expired">Гарантія закінчилась</option></select></div><div id="lots"></div>`;
+  if (!tech) {
+    screenEl.insertAdjacentHTML(
+      "afterbegin",
+      '<div class="actions"><button class="primary" id="receiveStart">＋ Приймання за ТТН</button></div>',
+    );
+    $("#receiveStart").onclick = () => receiving();
+  }
   const q = $("#whQ"),
     filter = $("#whFilter"),
     lots = $("#lots");
@@ -1533,7 +1540,7 @@ async function warehouse() {
 }
 
 // Quagga2 1.14.1, MIT. Decode locally so shipping labels never leave the device.
-async function decodeTTN(file) {
+async function decodeTTN(file, product = false) {
   if (!window.Quagga)
     await new Promise((ok, fail) => {
       const s = document.createElement("script");
@@ -1572,7 +1579,18 @@ async function decodeTTN(file) {
             numOfWorkers: 0,
             locator: { halfSample: false },
             inputStream: { size: Math.max(canvas.width, canvas.height) },
-            decoder: { readers: ["code_128_reader", "i2of5_reader"] },
+            decoder: {
+              readers: product
+                ? [
+                    "ean_reader",
+                    "ean_8_reader",
+                    "code_128_reader",
+                    "code_39_reader",
+                    "upc_reader",
+                    "i2of5_reader",
+                  ]
+                : ["code_128_reader", "i2of5_reader"],
+            },
           },
           (r) => {
             clearTimeout(t);
@@ -1580,7 +1598,7 @@ async function decodeTTN(file) {
           },
         );
       });
-      if (code && /^[0-9]{14}$/.test(code)) return code;
+      if (code && (product || /^[0-9]{14}$/.test(code))) return code;
     }
     throw Error(
       "Зробіть фото зблизька, розмістіть штрихкод горизонтально в центрі.",
@@ -1588,4 +1606,225 @@ async function decodeTTN(file) {
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+function receiving() {
+  screenEl.innerHTML =
+    panel(`<div class="row"><h2>Приймання за ТТН</h2><button id="closeCheck">До складу</button></div>
+ <div id="packing"></div>
+ <form id="checkCode" class="actions"><input autocomplete="off" required id="scanInput" placeholder="ТТН · 14 цифр" aria-label="Штрихкод">
+ <button class="primary">Знайти</button><button type="button" id="cameraCheck">Сканувати</button>
+ <label class="action">З фото<input type="file" hidden accept="image/*" id="photoCheck"></label></form>
+ <p id="feedback" role="status" aria-live="polite"></p><div id="linesCheck"></div>`);
+  const input = $("#scanInput"),
+    feedback = $("#feedback"),
+    lines = $("#linesCheck"),
+    packing = $("#packing"),
+    form = $("#checkCode");
+  const aliases = new Map();
+  let order,
+    counts = [],
+    busy = false;
+  const clean = (v) =>
+    String(v || "")
+      .trim()
+      .toUpperCase();
+  const say = (msg, bad = false) => {
+    feedback.textContent = msg;
+    feedback.style.color = bad ? "var(--danger)" : "var(--positive)";
+  };
+  const focus = () => {
+    input.value = "";
+    input.focus({ preventScroll: true });
+  };
+  $("#closeCheck").onclick = () => {
+    if (!counts.some(Boolean) || confirm("Вийти й скинути підрахунок?"))
+      warehouse().catch(report);
+  };
+  function draw() {
+    const complete = counts.every((n, i) => n === order.lines[i].qty);
+    lines.innerHTML =
+      `<div class="row"><b>Звірено позицій · ${counts.filter((n, i) => n === order.lines[i].qty).length} з ${counts.length}</b><button class="primary" id="confirmStock" ${complete ? "" : "disabled"}>Оприбуткувати</button></div>` +
+      order.lines
+        .map(
+          (x, i) =>
+            `<div class="line"><strong>${esc(x.name)}<small>${esc(x.sku || "Без артикулу")}</small></strong><b>${counts[i]} / ${x.qty} ${esc(x.unit)} ${counts[i] === x.qty ? "✓" : ""}</b><button data-bind="${i}">Прив’язати код</button><button data-index="${i}">Ввести кількість</button></div>`,
+        )
+        .join("");
+    $("#confirmStock").onclick = async (e) => {
+      if (
+        busy ||
+        !complete ||
+        !confirm(
+          "Підтвердити повне отримання закупівлі №" +
+            order.id +
+            " та зарахувати товари на склад?",
+        )
+      )
+        return;
+      busy = true;
+      e.target.disabled = true;
+      try {
+        await api("/receive/" + order.id + "?version=" + order.version, {
+          number: order.tracking.replace(/\s/g, ""),
+          counts,
+        });
+        if (!form.isConnected) return;
+        screenEl.innerHTML = panel(
+          `<h2>✓ Закупівлю №${order.id} оприбутковано</h2><div class="actions"><button id="again">Наступна ТТН</button><button id="doneStock">До складу</button></div>`,
+        );
+        $("#again").onclick = receiving;
+        $("#doneStock").onclick = () => warehouse().catch(report);
+      } catch (err) {
+        say(err.message, true);
+        e.target.disabled = false;
+      } finally {
+        busy = false;
+      }
+    };
+  }
+  lines.onclick = (e) => {
+    if (!busy && e.target.dataset.bind !== undefined) {
+      const index = +e.target.dataset.bind;
+      const code = clean(
+        prompt(
+          "Введіть або відскануйте код для " +
+            order.lines[index].name +
+            ". Прив’язка діє лише для цього приймання.",
+          input.dataset.unknown || "",
+        ),
+      );
+      if (!code) return;
+      if (
+        aliases.has(code) ||
+        order.lines.some((x) => clean(x.sku) === code) ||
+        code === order.tracking.replace(/\s/g, "")
+      ) {
+        say("Код уже використано або це ТТН", true);
+        return;
+      }
+      aliases.set(code, index);
+      delete input.dataset.unknown;
+      say(
+        code +
+          " → " +
+          order.lines[index].name +
+          ". Повторно скануйте товар для зарахування.",
+      );
+      focus();
+      return;
+    }
+    if (busy || e.target.dataset.index === undefined) return;
+    const i = +e.target.dataset.index,
+      x = order.lines[i],
+      value = prompt("Фактична кількість · " + x.name, counts[i]);
+    if (!value?.trim()) return;
+    const n = Number(value.trim().replace(",", "."));
+    if (!Number.isFinite(n) || n < 0 || n > x.qty) {
+      say("Перевірте кількість. Перевищення не зараховане.", true);
+      return;
+    }
+    counts[i] = n;
+    draw();
+    say("Оновлено вручну · " + x.name);
+    focus();
+  };
+  function selectOrder(x) {
+    order = x;
+    counts = x.lines.map(() => 0);
+    packing.innerHTML = `<h3>№${x.id} · ${esc(x.vendor)}</h3><p>${esc(x.project)} · ТТН ${esc(x.tracking)}</p><small>Один скан артикулу = одна одиниця. Інший штрихкод можна прив’язати до позиції. Для товарів на метраж введіть фактичну кількість вручну. Підрахунок зберігається лише до виходу зі сторінки.</small>`;
+    input.placeholder = "Штрихкод або артикул";
+    form.querySelector("button").textContent = "Зарахувати";
+    say("Скануйте товари");
+    draw();
+  }
+  async function process(read) {
+    if (busy) return;
+    busy = true;
+    try {
+      const raw = await read();
+      if (!raw || !form.isConnected) return;
+      if (!order) {
+        const n = raw.replace(/\s/g, "");
+        if (!/^[0-9]{14}$/.test(n)) throw Error("Потрібні 14 цифр ТТН");
+        lines.innerHTML = "";
+        say("Шукаю закупівлю…");
+        const matches = (await api("/orders")).orders.filter(
+          (x) => x.tracking?.replace(/\s/g, "") === n && x.status !== 4,
+        );
+        if (!matches.length)
+          throw Error(
+            "ТТН не знайдено серед доступних закупівель. Перевірте номер у закупівлях.",
+          );
+        const available = matches.filter((x) => !x.posted);
+        if (!available.length)
+          throw Error("Товар за цією ТТН уже оприбутковано");
+        if (available.length === 1) selectOrder(available[0]);
+        else {
+          say("За ТТН є кілька закупівель. Оберіть потрібну.");
+          available.forEach((x) => {
+            const b = document.createElement("button");
+            b.textContent = "№" + x.id + " · " + x.vendor + " · " + x.project;
+            b.onclick = () => {
+              selectOrder(x);
+              focus();
+            };
+            lines.append(b);
+          });
+        }
+      } else {
+        const code = clean(raw);
+        const ids = aliases.has(code)
+          ? [aliases.get(code)]
+          : order.lines.flatMap((x, i) =>
+              code && clean(x.sku) === code ? [i] : [],
+            );
+        if (!ids.length) {
+          input.dataset.unknown = code;
+          throw Error(
+            "Невідомий код · " +
+              code +
+              ". Перевірте товар та натисніть «Прив’язати код» біля відповідної позиції. Кількість не змінено.",
+          );
+        }
+        if (ids.length > 1)
+          throw Error(
+            "Артикул повторюється. Введіть кількість для потрібної позиції вручну.",
+          );
+        const i = ids[0],
+          x = order.lines[i];
+        if (counts[i] + 1 > x.qty)
+          throw Error("Зайва одиниця · " + x.name + ". Не зараховано.");
+        counts[i]++;
+        say("✓ " + x.name + " · " + counts[i] + " / " + x.qty);
+        draw();
+      }
+    } catch (err) {
+      say(err.message, true);
+    } finally {
+      busy = false;
+      focus();
+    }
+  }
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    process(() => input.value);
+  };
+  $("#cameraCheck").onclick = () => {
+    if (!window.BarcodeDetector || !navigator.mediaDevices) {
+      $("#photoCheck").click();
+      return;
+    }
+    process(async () => {
+      const temp = document.createElement("input");
+      await scan(temp);
+      return temp.value;
+    });
+  };
+  $("#photoCheck").onchange = (e) => {
+    const file = e.target.files[0];
+    e.target.value = "";
+    if (file) process(() => decodeTTN(file, !!order));
+  };
+  focus();
 }

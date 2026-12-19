@@ -355,3 +355,27 @@ class ProjectTests(unittest.TestCase):
         order = p.procurement(0, self.u)["orders"][0]
         self.assertEqual(order["watch"]["number"], order["tracking"])
         self.assertEqual(order["status"], 0)
+
+    def test_receiving_check(self):
+        oid = p.purchase(self.j, p.Purchase(vendor="Brain", keys=["a"], rev=1), self.u)[
+            "id"
+        ]
+        n = "20450000000114"
+        p.scan_tracking(oid, p.TrackingScan(number=n, version=1), self.u)
+
+        def receive(counts, number=n, user=self.u):
+            return p.receive(oid, 2, user, p.Receipt(number=number, counts=counts))
+
+        for counts in [[1], [3], [2, 1]]:
+            with self.assertRaises(HTTPException):
+                receive(counts)
+        with self.assertRaises(HTTPException):
+            receive([2], "20450000000115")
+        with self.assertRaises(HTTPException):
+            receive([2], user=self.tech)
+        self.assertEqual(p.warehouse(self.u), [])
+        receive([2])
+        self.assertEqual(p.procurement(0, self.u)["orders"][0]["status"], 3)
+        with self.assertRaises(HTTPException):
+            receive([2])
+        self.assertEqual(len(p.warehouse(self.u)), 1)
