@@ -526,6 +526,7 @@
       }
     </style>
     <link rel="stylesheet" href="/crm/static/kanban.css" />
+    <link rel="stylesheet" href="/crm/static/estimate.css" />
   </head>
   <body>
     <main>
@@ -536,6 +537,22 @@
       <div id="tabs" class="actions"></div>
       <div id="error" role="alert"></div>
       <div id="screen">Завантаження…</div>
+      <dialog id="newEstimate" aria-labelledby="newEstimateTitle">
+        <form>
+          <h2 id="newEstimateTitle">Новий проєкт</h2>
+          <label>Назва проєкту<input name="name" autofocus required maxlength="160" placeholder="Наприклад, монтаж камер в офісі"></label>
+          <div class="est-fields">
+            <label>Транспорт, грн<input type="number" name="travel" min="0" max="1000000000" step="0.01" placeholder="0"></label>
+            <label>Інші витрати, грн<input type="number" name="expenses" min="0" max="1000000000" step="0.01" placeholder="0"></label>
+          </div>
+          <p class="muted">Товари й роботи можна додати в кошторисі після створення.</p>
+          <p role="alert"></p>
+          <div class="est-actions">
+            <button type="button">Скасувати</button>
+            <button type="submit" class="primary">Створити й відкрити</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="scan">
         <form method="dialog"><button>Закрити</button></form>
         <video playsinline muted></video>

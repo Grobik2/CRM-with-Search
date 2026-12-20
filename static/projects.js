@@ -237,9 +237,32 @@ async function newJob(data) {
   const d = await api("", data);
   location.href = "/proposal?project=" + d.id;
 }
+const createDialog = $("#newEstimate");
+const createForm = createDialog.querySelector("form");
+const submitJob = createForm.querySelector("[type=submit]");
+const createError = createForm.querySelector("[role=alert]");
 $("#create").onclick = () => {
-  const name = prompt("Назва проєкту");
-  if (name?.trim()) newJob({ name }).catch(report);
+  createForm.reset();
+  createError.textContent = "";
+  createDialog.showModal();
+};
+createForm.querySelector("[type=button]").onclick = () => createDialog.close();
+createForm.onsubmit = async (event) => {
+  event.preventDefault();
+  if (submitJob.disabled) return;
+  const fields = new FormData(createForm);
+  const name = fields.get("name").trim();
+  if (!name) {
+    createError.textContent = "Вкажіть назву проєкту";
+    return;
+  }
+  submitJob.disabled = true;
+  try {
+    await newJob({name, travel: Number(fields.get("travel")), expenses: Number(fields.get("expenses"))});
+  } catch (err) {
+    createError.textContent = err.message;
+    submitJob.disabled = false;
+  }
 };
 function stock() {
   screenEl.innerHTML =

@@ -77,15 +77,15 @@
     #laborList {max-height:36dvh;overflow:auto}
     #laborList button {display:block;width:100%;padding:12px 6px;background:none;color:var(--text);text-align:left;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
     #laborList button:hover,#laborList button:focus-visible {background:var(--selection)}
-    #laborTotal,.labor-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-    #laborTotal {margin:14px 0}
-    #laborTotal b,#laborSum {color:var(--link);font-variant-numeric:tabular-nums}
-    #laborTotal.hidden {display:none}
+    .labor-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    #laborSum {color:var(--link);font-variant-numeric:tabular-nums}
     @media(max-width:500px){ #labor{padding:14px}#laborFields{grid-template-columns:1fr}#labor input{font-size:16px}}
   </style>
+  <link rel="stylesheet" href="/crm/static/estimate.css">
 </head>
 <body class="work-page proposal">
-<div class="wrap">
+<div class="wrap estimate-wrap">
+  <div id="estimateSummary" aria-label="Підсумок кошторису"></div>
   <div class="box" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
     <a href="/projects">← Проєкти</a>
     {% if project %}<b>{{ project.name|e }}</b><span role="status" id="projectState">Версія {{ project.rev }}</span>
@@ -198,7 +198,15 @@
         <button type="submit" class="btn primary" id="laborAdd" disabled>Додати роботу</button></div>
     </form>
   </dialog>
-  <div id="laborTotal" class="box hidden" aria-live="polite"></div>
+  {% if project %}
+  <section class="box est-costs">
+    <h2>Витрати проєкту</h2>
+    <label>Транспорт, грн<input type="number" min="0" max="1000000000" step="0.01" id="travel" value="{{ project.travel }}"></label>
+    <label>Інші витрати, грн<input type="number" min="0" max="1000000000" step="0.01" id="expenses" value="{{ project.expenses }}"></label>
+    <p class="hint">Ці витрати зменшують плановий прибуток і не змінюють суму для клієнта.</p>
+  </section>
+  {% endif %}
+  <p class="hint">Націнка розраховується від собівартості товарів і робіт. Для розрахунку прибутку вкажіть собівартість кожної позиції.</p>
   <div id="totals" class="tot hidden"></div>
 
   <div class="bar" id="bar">
@@ -212,6 +220,7 @@
   </div>
 </div>
 
+<script src="/crm/static/estimate.js"></script>
 <script id="jobData" type="application/json">{{ project|default(none)|tojson }}</script>
 {% raw %}
 <script>
@@ -303,23 +312,20 @@ $("#suggest").onclick=async()=>{
 };
 
 // ціна клієнту — так само, як на сервері: фіксована → роздріб − знижка → закупка + націнка
-function sale(p){
-  const cp = num(p.client_price); if (cp !== null && cp > 0) return cp;
-  const retail = num(p.retail) || 0;
-  if (retail > 0) { let d = num(p.discount_pct); if (d === null) d = num(meta.tpl_discount) || 0; return Math.round(retail * (1 - d/100) * 100) / 100; }
-  let m = num(p.markup); if (m === null) m = num(meta.tpl_markup) || 0;
-  return Math.round((num(p.price) || 0) * (1 + m/100) * 100) / 100;
+const sale = p => window.estimate.sale(p, meta);
+const lineSum = p => window.estimate.line(p, meta);
+function summarize(map){
+  window.estimate.update(Object.values(map),meta,project||{});
 }
-
-// --- таблиця
-// сума рядка: від роздробу знижка рахується на весь рядок (як у 1С), інакше ціна × к-сть
-function lineSum(p){
-  const q = Number(p.qty) || 1, cp = num(p.client_price), retail = num(p.retail) || 0;
-  if (!(cp !== null && cp > 0) && retail > 0) {
-    let d = num(p.discount_pct); if (d === null) d = num(meta.tpl_discount) || 0;
-    return Math.round(retail * q * (1 - d/100) * 100) / 100;
-  }
-  return Math.round(sale(p) * q * 100) / 100;
+if(project) for(const key of ["travel","expenses"]){
+  const input=$("#"+key);
+  input.oninput=()=>{
+    if(!input.validity.valid)return;
+    project[key]=Number(input.value);
+    changed();
+    summarize(project.items);
+  };
+  input.onchange=()=>{ input.value=project[key]; };
 }
 // --- розділи
 meta.sections = meta.sections || [];
@@ -348,8 +354,8 @@ function render(){
   $("#totals").classList.toggle("hidden", !keys.length);
   $("#empty").classList.toggle("hidden", !!keys.length);
   $("#kp").disabled = $("#x1c").disabled = $("#chk").disabled = $("#kp1c").disabled = $("#print").disabled = !keys.length;
-  let buy = 0, sell = 0, noBuy = 0, sellKnown = 0;
-  const secs = ["", ...sectionList(map)], groups = {};
+  summarize(map);
+  const secs = ["", ...sectionList(map)], groups = Object.create(null);
   keys.forEach(k => (groups[map[k].section || ""] ||= []).push(k));
   const secOptions = cur => `<option value="">без розділу</option>` + secs.filter(s=>s).map(s => `<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("");
   let html = "";
@@ -362,9 +368,13 @@ function render(){
         <td><button class="del" data-delsec="${esc(sec)}" title="Прибрати розділ (позиції лишаться)">×</button></td></tr>`;
       if (!ks.length) html += `<tr><td></td><td colspan="10" class="s">Порожній розділ — оберіть його в «Додавати в розділ» і додайте позиції</td></tr>`;
     }
-    html += ks.map((k, i) => {
+    for(const work of [false,true]){
+    const block=ks.filter(k=>!!map[k].is_work===work);
+    if(!block.length)continue;
+    html+=`<tr class="est-group ${work?"labor":"goods"}"><td colspan="12"><strong>${work?"Роботи":"Товари"} · ${block.length}</strong> <span>${money(block.reduce((v,k)=>v+lineSum(map[k]),0))}</span></td></tr>`;
+    html += block.map((k, i) => {
     const p = map[k], q = Number(p.qty) || 1, sp = sale(p), ls = lineSum(p);
-    buy += (num(p.price)||0) * q; sell += ls; if (!(num(p.price) > 0)) noBuy++; else sellKnown += ls;
+
     const manual = p.manual || p.site === "Вручну";
     const name = manual
       ? `<input class="in w" data-f="name" data-k="${esc(k)}" value="${esc(p.name)}" placeholder="Назва позиції">`
@@ -377,14 +387,14 @@ function render(){
     if (p.approx) tags.push(`<span class="pill no" title="Знайдено схожий товар, не точну модель">≈ схожий</span>`);
     if (p.site && !manual) tags.push(`<span class="pill cy" title="${esc(p.stock || "")}">${esc(p.site)}</span>${p.stock ? ` <span class="s">${esc(p.stock)}</span>` : ""}`);
     else if (!manual && !p.is_work && !(num(p.price) > 0)) tags.push(`<span class="s" style="color:var(--amber)">закупка не вказана</span>`);
-    const inp = (f, v, cls = "in", ph = "") => `<input type="number" class="${cls}" step="0.01" data-f="${f}" data-k="${esc(k)}" value="${v ?? ""}" placeholder="${ph}">`;
-    return `<tr>
+    const inp = (f, v, cls = "in", ph = "") => `<input type="number" ${["price","client_price","retail"].includes(f)?'min="0"':""} class="${cls}" step="0.01" data-f="${f}" data-k="${esc(k)}" value="${v ?? ""}" placeholder="${ph}">`;
+    return `<tr class="est-item ${num(p.price)>0?"":"needs-cost"}">
       <td class="s">${i+1}</td>
       <td style="min-width:280px">${name}<div style="margin-top:4px">${tags.join(" · ")} <select class="secsel" data-f="section" data-k="${esc(k)}" title="Перемістити в розділ">${secOptions(p.section||"")}</select></div></td>
       <td class="num">${inp("price", num(p.price) || "", "in", "0")}</td>
       <td class="num">${inp("retail", num(p.retail) || "", "in", "—")}</td>
       <td class="num">${inp("discount_pct", num(p.discount_pct) === null ? "" : +num(p.discount_pct).toFixed(2), "in sm", num(meta.tpl_discount) ? String(meta.tpl_discount) : "")}</td>
-      <td class="num">${inp("markup", num(p.markup) ?? "", "in sm", num(meta.tpl_markup) ? String(meta.tpl_markup) : "0")}</td>
+      <td class="num">${inp("markup", num(p.markup_pct) ?? num(p.markup) ?? "", "in sm", num(meta.tpl_markup) ? String(meta.tpl_markup) : "0")}</td>
       <td class="num"><input type="number" class="in sm" min="0.01" step="0.01" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
       <td class="num"><input class="in u" data-f="unit" data-k="${esc(k)}" value="${esc(p.unit || "шт")}"></td>
       <td class="num">${inp("client_price", num(p.client_price) ?? "", "in", fmt(sp))}</td>
@@ -392,35 +402,50 @@ function render(){
       <td class="c1col hidden" data-c1="${esc(k)}"></td>
       <td><button class="del" data-del="${esc(k)}" title="Прибрати">×</button></td></tr>`;
     }).join("");
+    }
   });
   $("#rows").innerHTML = html;
   const work = keys.filter(k => map[k].is_work);
-  const laborSell = work.reduce((sum,k) => sum + lineSum(map[k]), 0);
-  $("#laborTotal").classList.toggle("hidden", !work.length);
-  $("#laborTotal").innerHTML = `<span>Роботи (${work.length}) <b>${money(laborSell)}</b></span>
-    <span>Інші позиції <b>${money(sell-laborSell)}</b></span>
-    <span class="hint">Уже враховано в сумі КП</span>`;
+  const labels=["","Позиція","Собівартість","Роздріб","Знижка %","Націнка %","Кількість","Одиниця","Ціна клієнту","Сума","1С",""];
+  for(const row of document.querySelectorAll("#rows .est-item")){
+    [...row.cells].forEach((cell,index)=>{
+      cell.dataset.label=labels[index];
+      const input=cell.querySelector("input[data-f]");
+      if(input)input.setAttribute("aria-label",labels[index]);
+    });
+  }
   $("#chk").disabled = work.length === keys.length;
   document.querySelectorAll("[data-work]").forEach(el => el.onchange = () => {
     const m = load();
     m[el.dataset.work].is_work = el.checked;
     save(m); render();
   });
-  // маржа — лише по позиціях з відомою закупкою
-  const margin = sellKnown - buy, pct = sellKnown ? margin / sellKnown * 100 : 0, vat = sell * 0.2 / 1.2;
-  $("#totals").innerHTML =
-    `<div class="stat"><div class="k">Закупівля${noBuy ? ` <span style="color:var(--amber)">(без ціни: ${noBuy})</span>` : ""}</div><div class="v money">${money(buy)}</div></div>` +
-    `<div class="stat acc"><div class="k">Сума КП</div><div class="v money">${money(sell)}</div></div>` +
-    `<div class="stat ok marg ${margin < 0 ? "neg" : ""}"><div class="k">Маржа</div><div class="v money">${money(margin)} <span style="font-size:13px">(${pct.toFixed(1)}%)</span></div></div>` +
-    `<div class="stat"><div class="k">в т.ч. ПДВ 20%</div><div class="v money">${money(vat)}</div></div>`;
-  document.querySelectorAll("[data-f]").forEach(el => el.onchange = () => {
+  document.querySelectorAll("#rows [data-f]").forEach(el => {
+    if(el.type==="number") el.oninput=()=>{
+      const m=load(), it=m[el.dataset.k], field=el.dataset.f;
+      if(!it||el.validity.rangeUnderflow||el.validity.badInput)return;
+      it[field]=el.value===""?null:Number(el.value);
+      if(field==="qty")it.qty=Math.max(0.01,it.qty||1);
+      if(field==="markup")delete it.markup_pct;
+      if(field==="price")delete it.purchase;
+      summarize(m);
+      el.closest("tr").querySelector(".money b").textContent=fmt(lineSum(it));
+    };
+    el.onchange = () => {
+    if(el.validity.rangeUnderflow||el.validity.badInput){
+      toast("Перевірте значення. Залишено попередні дані.");
+      render(); return;
+    }
     const m = load(), it = m[el.dataset.k]; if (!it) return;
     const f = el.dataset.f;
     if (f === "name" || f === "unit" || f === "section") it[f] = el.value;
     else if (f === "qty") it.qty = Math.max(0.01, Number(el.value) || 1);
     else if (["client_price","discount_pct","markup","retail"].includes(f)) it[f] = el.value === "" ? null : Number(el.value);
     else it[f] = Number(el.value) || 0;
+    if(f==="markup")delete it.markup_pct;
+    if(f==="price")delete it.purchase;
     save(m); render();
+    };
   });
   document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { const m = load(); delete m[el.dataset.del]; save(m); render(); });
   document.querySelectorAll("[data-secname]").forEach(el => el.onchange = () => {
@@ -711,7 +736,7 @@ $("#addManual").onclick = () => {
 };
 $("#applyMarkup").onclick = () => {
   const m = load(), v = Number($("#gmarkup").value) || 0;
-  Object.values(m).forEach(it => { if (it.is_work) return; it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх (крім робіт та позицій з роздрібною ціною)`);
+  Object.values(m).forEach(it => { if (it.is_work || num(it.retail)>0) return; delete it.markup_pct; it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх (крім робіт та позицій з роздрібною ціною)`);
 };
 $("#clear").onclick = () => {
   if (!confirm("Прибрати всі позиції з пропозиції?")) return;
