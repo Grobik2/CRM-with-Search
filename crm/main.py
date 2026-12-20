@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
-from . import administration, recovery, licensing, project_store as work
+from . import administration, recovery, monitoring, licensing, project_store as work
 from datetime import datetime, timedelta, date
 from .config import settings
 from .profile_schema import AVATAR_NAME_RE, AVATAR_MAX
@@ -81,6 +81,7 @@ app.middleware("http")(licensing.guard)
 app.include_router(licensing.router)
 app.include_router(administration.router)
 app.include_router(recovery.router)
+app.include_router(monitoring.router)
 
 
 def fire(coro):

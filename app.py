@@ -235,10 +235,15 @@ async def _crm_start():
     onec.start_auto_sync()
     app.state.catalog = engine
     app.state.maintenance = asyncio.create_task(projects.maintain())
+    from crm.monitoring import Monitor
+    crm_app.state.monitor = Monitor(lambda: (last_sync_info, _sync_lock.locked()))
+    app.state.monitor_task = asyncio.create_task(crm_app.state.monitor.run())
 
 
 @app.on_event("shutdown")
 async def _crm_stop():
+    app.state.monitor_task.cancel()
+    await asyncio.gather(app.state.monitor_task, return_exceptions=True)
     _sync_stop.set()
     worker = getattr(app.state, "price_worker", None)
     if worker is not None:
@@ -273,6 +278,7 @@ def run_sync(source: str = "manual") -> dict:
         count = engine.count_products()
         last_sync_info = {
             "ok": not failures,
+            "failed": list(failures),
             "message": message,
             "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "products": count,

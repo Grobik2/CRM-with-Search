@@ -12,3 +12,4 @@ Pillow>=10.0
 pypdf>=4.0
 playwright>=1.46
 xlrd>=2.0
+psutil>=5.9

@@ -14,6 +14,7 @@
     "Журнал",
     "Копії",
     "Ліцензія",
+    "Моніторинг",
   ];
   const escape = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -253,7 +254,78 @@
       notify("Ліцензію активовано. Оновіть інші відкриті вкладки.");
     });
   }
+  let refreshMonitor;
+  async function diagnostics(seq) {
+    if (seq !== version) return;
+    let wait = 30000;
+    try {
+      const s = await api("/monitor");
+      if (seq !== version) return;
+      if (!s.at) {
+        panel.textContent = s.issues?.join(" · ") || "Збираємо показники сервера…";
+        wait = s.issues ? 15000 : 1500;
+        return;
+      }
+      const labels = {
+        ok:"Доступна", error:"Помилка", unused:"Не створено", disabled:"Вимкнено",
+        locked:"Вхід призупинено", unconfigured:"Без доступу", login_failed:"Помилка входу",
+        unknown:"Без перевірки", missing:"Копії ще немає", late:"Копія застаріла",
+        off:"Вимкнено", invalid:"Перевірте налаштування", ready:"Налаштовано",
+        sent:"Останнє повідомлення надіслано", failed:"Збій надсилання"
+      };
+      const badge = (state, title) =>
+        `<span class="health-pill hs-${escape(state)}">${escape(title || labels[state] || "Немає даних")}</span>`;
+      const row = (name, value, sub = "") =>
+        `<div class="health-row"><div>${escape(name)}${sub ? `<small>${escape(sub)}</small>` : ""}</div>${value}</div>`;
+      const metric = (label, percent, detail) =>
+        `<div class="health-stat"><small>${label}</small><strong>${percent == null ? "—" : percent + "%"}</strong>
+          <div><i style="width:${percent ?? 0}%"></i></div><small>${detail}</small></div>`;
+      const r = s.resources, b = s.backup, sync = s.sync;
+      const uptime = s.uptime < 60 ? "менше хвилини" :
+        (s.uptime >= 3600 ? Math.floor(s.uptime / 3600) + " год " : "") + Math.floor(s.uptime / 60) % 60 + " хв";
+      const alerts = [...s.issues];
+      if (s.maintenance_error) alerts.push("Помилка фонової операції");
+      if (r.cpu == null || r.ram == null) alerts.push("Для CPU та пам’яті встановіть psutil на сервері");
+      if (r.free == null) alerts.push("Дані диска недоступні");
+      if (Date.now() - Date.parse(s.at) > 180000) alerts.push("Показники застаріли");
+      if (["invalid", "failed"].includes(s.telegram)) alerts.push("Перевірте Telegram");
+      const failed = s.portals?.filter(p => ["error","login_failed","locked"].includes(p.state)).length;
+      const open = panel.querySelector("details[open]") ? "open" : "";
+      const total = s.prices.reduce((n,p) => n + p.count, 0).toLocaleString("uk-UA");
+      const syncName = sync.busy ? "Триває оновлення" : sync.ok == null ? "Після запуску прайси ще не оновлювалися" :
+        sync.ok ? "Оновлено" : "Помилка оновлення";
+      const time = new Date(s.at).toLocaleTimeString("uk-UA");
+      panel.innerHTML = `<div class="health">
+        <div class="health-title"><h2>Стан сервера</h2>
+        ${alerts.length ? badge("error","Потрібна увага") : badge("ok","Сервер працює")}</div>
+        <p>Перевірено о ${time} · CRM працює ${uptime}</p>
+        ${alerts.length ? '<ul class="health-notes">'+alerts.map(a=>"<li>"+escape(a)+"</li>").join("")+'</ul>' : ""}
+        <div class="health-stats">
+          ${metric("Процесор",r.cpu,"Завантаження")}
+          ${metric("Пам’ять",r.ram,r.memory == null ? "Немає даних" : "Усього "+r.memory+" ГіБ")}
+          ${metric("Диск CRM",r.disk,r.free == null ? "Немає даних" : "Вільно "+r.free+" ГіБ")}
+        </div>
+        <p>${s.scope === "docker" ? "Показники середовища Docker" : "Показники сервера"} · Збір щохвилини</p>
+        <h3>Бази й обслуговування</h3>
+        ${s.databases.map(d=>row(d.name,badge(d.state))).join("")}
+        ${row("Щоденна копія",badge(b.state,b.state==="ok"?"Готова":""),b.day)}
+        ${row("Telegram",badge(s.telegram),"Сповіщення про збої")}
+        <h3>Позицій у прайсах · ${total}</h3>
+        <p>${syncName}${sync.at ? " · "+escape(sync.at) : ""}</p>
+        ${sync.failed.length ? '<p>Не оновлено · '+escape(sync.failed.join(", "))+"</p>" : ""}
+        ${s.prices.map(p=>row(p.name,"<b>"+p.count.toLocaleString("uk-UA")+"</b>")).join("")}
+        <details ${open}><summary>Кабінети постачальників · ${failed == null ? "немає даних" : "помилок "+failed}</summary>
+          <p>Останній збережений результат. Моніторинг не входить у кабінети.</p>
+          ${(s.portals || []).map(p=>row(p.name,badge(p.state,p.state==="ok"?"Успішно":""),p.at)).join("")}
+        </details></div>`;
+    } catch {
+      if (seq === version) panel.textContent = "Сервер не надав показники. Повторюємо спробу за 30 секунд.";
+    } finally {
+      if (seq === version) refreshMonitor = setTimeout(() => diagnostics(seq), wait);
+    }
+  }
   async function show(index, key) {
+    clearTimeout(refreshMonitor);
     const seq = ++version;
     active = index;
     tabs
@@ -261,6 +333,7 @@
       .forEach((b, i) => b.classList.toggle("on", i === index));
     panel.textContent = "Завантаження…";
     try {
+      if (index === 7) return diagnostics(seq);
       if (index === 6) {
         const info = await api("/license");
         if (seq === version) license(info);
@@ -373,6 +446,6 @@
     b.onclick = () => show(i);
     tabs.append(b);
   });
-  window.addEventListener("hashchange", () => show(location.hash === "#license" ? 6 : 0));
-  show(location.hash === "#license" ? 6 : 0);
+  window.addEventListener("hashchange", () => show(location.hash === "#monitor" ? 7 : location.hash === "#license" ? 6 : 0));
+  show(location.hash === "#monitor" ? 7 : location.hash === "#license" ? 6 : 0);
 })();

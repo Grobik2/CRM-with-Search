@@ -178,6 +178,24 @@
           border-radius: 17px;
         }
       }
+      .health {overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+      .health-title,.health-row {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+      .health h2 {margin:0}
+      .health h3,.health summary {font-size:16px; margin:24px 0 6px; font-weight:650}
+      .health summary {cursor:pointer; color:var(--cv-accent)}
+      .health-row {padding:10px 0; border-bottom:1px solid var(--edge)}
+      .health small {display:block; margin:0; font-size:13px}
+      .health-stats {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:10px; margin:18px 0 10px}
+      .health-stat {background:var(--well); padding:16px; border-radius:16px}
+      .health-stat strong {display:block; font-size:26px; letter-spacing:-.04em}
+      .health-stat div {height:6px; background:var(--edge); border-radius:8px; margin:8px 0}
+      .health-stat i {display:block; height:100%; border-radius:8px; background:var(--cv-accent)}
+      .health-stat:nth-child(2) i {background:#9871d9}
+      .health-stat:nth-child(3) i {background:#149687}
+      .health-pill {background:var(--well); border-radius:14px; padding:4px 10px; font-size:13px; font-weight:600}
+      .hs-ok,.hs-sent {background:#dcf6eb;color:#116249}
+      .hs-error,.hs-late,.hs-failed,.hs-invalid,.hs-locked,.hs-login_failed,.health-notes {background:#ffede3;color:#973b16}
+      .health-notes {border-radius:14px; padding:12px 12px 12px 32px}
     </style>
     <script defer src="/crm/static/shell.js"></script>
     <script defer src="/crm/static/manage.js"></script>

@@ -90,7 +90,8 @@ def metadata(archive):
         key, sep, value = line.partition("=")
         if not sep or key in keys or key not in {
             "CRM_COMPANY_ID", "CRM_COMPANY_NAME", "CRM_PORT", "CRM_ADMIN_LOGIN",
-            "CRM_ADMIN_PASSWORD", "POSTGRES_PASSWORD", "CRM_LICENSE_PUBLIC_KEY"
+            "CRM_ADMIN_PASSWORD", "POSTGRES_PASSWORD", "CRM_LICENSE_PUBLIC_KEY",
+            "CRM_MONITOR_BOT_TOKEN", "CRM_MONITOR_CHAT_ID"
         }:
             raise ValueError("Підтримується стандартна конфігурація майстра CVIT.")
         keys.add(key)

@@ -99,7 +99,8 @@ class Update:
             spec = model["services"][service]
             env = dict(row.split("=", 1) for row in container["Config"]["Env"] if "=" in row)
             if not container["State"]["Running"] or any(
-                    env.get(k) != v for k, v in spec["environment"].items()):
+                    env.get(k, "" if k in {"CRM_MONITOR_BOT_TOKEN", "CRM_MONITOR_CHAT_ID"} else None) != v
+                    for k, v in spec["environment"].items()):
                 raise RuntimeError("Конфігурація не збігається із запущеною CRM.")
             expected = {dest: prefix + "_" + role for role, dest in mounts.items()}
             if ({m["Destination"]: m.get("Name") for m in container["Mounts"]} != expected

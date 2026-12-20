@@ -90,6 +90,19 @@ class WorkspaceFlow(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+    def test_monitor_panel(self):
+        page = self.page
+        page.goto("/crm/manage#monitor")
+        expect(page.locator(".health-stat")).to_have_count(3)
+        expect(page.locator(".health")).to_contain_text("Demo")
+        page.set_viewport_size({"width": 320, "height": 800})
+        page.locator(".health summary").click()
+        expect(page.locator(".health details")).to_contain_text("не входить")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.locator("#tabs button", has_text="Компанія").click()
+        expect(page.locator(".health")).to_have_count(0)
+        expect(page.locator("#panel form").first).to_be_visible()
+
     def test_license_panel(self):
         from datetime import datetime, timedelta, timezone
         import json
