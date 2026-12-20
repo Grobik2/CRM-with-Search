@@ -87,7 +87,7 @@ def visible(c, u, include_archived=False, board=False, ids=None):
         )
         args.extend([uid] * 3)
     sql = "SELECT j.id,j.owner,j.archived,j.rev,j.modified,s.name,s.stage,s.lead,s.team,s.expires"
-    if not board or u["role"] != "installer":
+    if u["role"] != "installer":
         sql += ",s.total"
     if board:
         sql += ",b.priority,b.deadline"
