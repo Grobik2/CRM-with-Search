@@ -127,3 +127,70 @@
     height: 100%;
   }
 }
+
+.doc-side {
+  display:flex;
+  min-height:0;
+  flex-direction:column;
+  background:var(--surface);
+  border-right:1px solid var(--edge);
+}
+.doc-side [hidden] {display:none!important}
+.doc-tabs {
+  display:flex;
+  margin:12px 14px 0;
+  padding:4px;
+  background:var(--well);
+  border-radius:12px;
+}
+.doc-tabs button {
+  flex:1;
+  border:0;
+  border-radius:9px;
+  background:none;
+  color:var(--secondary);
+  padding:8px;
+  font:600 14px system-ui;
+}
+.doc-tabs [aria-pressed=true] {color:white;background:#5449b6}
+#docSave {font-size:12px;color:var(--secondary);padding:8px 14px;border-top:1px solid var(--edge)}
+#docItems, #docFields {flex:1;overflow:auto;overscroll-behavior:contain}
+.quote-items {padding:0 14px 12px;font-variant-numeric:tabular-nums}
+.quote-head {position:sticky;top:0;background:var(--surface);padding:12px 0;z-index:1}
+.quote-head div, .quote-row button div {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.quote-head strong {font-size:19px}
+.quote-items input {
+  border:1px solid var(--edge);background:var(--well);color:var(--ink);
+  border-radius:9px;width:100%;padding:8px;margin-top:6px;font:14px system-ui;
+}
+.quote-items input:invalid {border-color:#d04a40}
+.quote-row {border:1px solid var(--edge);border-radius:12px;margin-bottom:9px;overflow-wrap:anywhere}
+.quote-row:has([aria-expanded=true]) {border-color:#887de0}
+.quote-row>button {
+  display:block;text-align:left;width:100%;background:none;color:var(--ink);
+  padding:12px;border:none;font:14px system-ui;
+}
+.quote-row small, .quote-row span,.quote-edit label {font-size:12px;color:var(--secondary)}
+.quote-row button div {margin-top:6px}
+.quote-edit {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
+  border-top:1px solid var(--edge);padding:12px;align-items:center;
+}
+@media(min-width:761px){.doc-body {grid-template-columns:clamp(320px,32vw,368px) minmax(0,1fr)}}
+@media(max-width:760px){
+  .doc-body {grid-template-rows:55% 45%}
+  .doc-tabs {margin:5px 10px 0}
+  .quote-head {position:static;padding:6px 0}
+  .quote-items input {font-size:16px}
+  #docSave {padding:5px 10px}
+  #docStatus {padding:5px 10px;font-size:12px}
+}
+.quote-row>button small:not(:empty) {display:block;margin-top:3px}
+.doc-save {display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--edge)}
+.doc-save #docSave {border:none}
+.doc-save .btn {margin:5px 10px 5px 0}
+.quote-edit label:has([aria-invalid=true])::after {
+  content:"Перевірте значення";
+  display:block;
+  color:#c54744;
+}

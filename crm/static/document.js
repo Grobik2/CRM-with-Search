@@ -10,7 +10,15 @@
     persist,
     timer,
     generation = 0,
-    controller;
+    controller, dispose, confirmPrices;
+  function selectTab(items) {
+    get("itemsTab").setAttribute("aria-pressed", String(items));
+    get("designTab").setAttribute("aria-pressed", String(!items));
+    fields.hidden = items;
+    get("docItems").hidden = !items;
+  }
+  get("itemsTab").onclick = () => selectTab(true);
+  get("designTab").onclick = () => selectTab(false);
   // Match the 186 mm print area plus screen padding. Print ignores screen zoom.
   function fitPreview() {
     const root = frame.contentDocument?.documentElement;
@@ -66,7 +74,9 @@
       );
     return r;
   }
-  window.previewQuote = (payload, save) => {
+  window.previewQuote = (payload, save, mountItems, zeroOk) => {
+    confirmPrices = zeroOk;
+    selectTab(true);
     snapshot = payload;
     persist = save;
     if (!snapshot.number.trim()) {
@@ -84,6 +94,10 @@
       if (typeof payload.design?.[el.name] === "string")
         el.value = payload.design[el.name];
     snapshot.design = Object.fromEntries(new FormData(fields));
+    dispose = mountItems((items) => {
+      snapshot.items = items;
+      update(320);
+    });
     dialog.showModal();
     update();
   };
@@ -96,11 +110,14 @@
   get("docClose").onclick = () => dialog.close();
   dialog.onclose = () => {
     cancel();
+    dispose?.();
+    dispose = null;
     frame.onload = null;
     frame.removeAttribute("srcdoc");
   };
-  print.onclick = () => frame.contentWindow.print();
+  print.onclick = () => { if (confirmPrices()) frame.contentWindow.print(); };
   pdf.onclick = async () => {
+    if (!confirmPrices()) return;
     const version = generation;
     pdf.disabled = true;
     status.textContent = "Створюємо PDF…";

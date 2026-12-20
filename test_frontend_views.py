@@ -110,3 +110,35 @@ class FrontendViews(unittest.TestCase):
         page.locator(".cl-back").click()
         page.wait_for_url("**/clients?*page=2*")
         self.assertNotIn("ref=", page.url)
+
+    def test_quote_editor_calculation_and_search(self):
+        page = self.page
+        self.mount("estimate", '<div id="estimateSummary"></div><div id="totals"></div><div id="docItems"></div>')
+        page.add_style_tag(path=ASSETS / "document.css")
+        page.evaluate("""() => {
+          window.changes=[];
+          window.disposeQuote=mountQuote({
+            a:{name:"Камера",sku:"K-31",price:120,qty:3,markup_pct:15},
+            b:{name:"Монтаж",section:"Роботи",qty:3,retail:10.25,is_work:true}
+          },{tpl_discount:10},(...args)=>changes.push(args));
+        }""")
+        qty = page.get_by_label("Кількість", exact=True)
+        qty.fill("4")
+        page.get_by_label("Націнка, %").fill("25")
+        total = page.locator(".quote-head strong")
+        self.assertIn("627,68", total.inner_text())
+        page.get_by_label("Фіксована ціна, ₴").fill("125")
+        self.assertIn("527,68", total.inner_text())
+        page.get_by_text("Автоціна", exact=True).click()
+        self.assertIn("627,68", total.inner_text())
+        self.assertEqual(page.evaluate("changes.at(-1)"), ["a", "client_price", None])
+        page.get_by_label("Знайти позицію").fill("роботи")
+        self.assertEqual(page.locator(".quote-row").count(), 1)
+        page.get_by_label("Знижка, %").fill("20")
+        self.assertIn("624,60", total.inner_text())
+        qty.fill("0")
+        qty.blur()
+        self.assertEqual(qty.input_value(), "3")
+        self.assertEqual(page.evaluate("changes.at(-1)"), ["b", "discount_pct", 20])
+        page.evaluate("disposeQuote()")
+        self.assertEqual(page.locator(".quote-row").count(), 0)

@@ -210,12 +210,13 @@
   <p class="hint">Націнка розраховується від собівартості товарів і робіт. Для розрахунку прибутку вкажіть собівартість кожної позиції.</p>
   <div id="totals" class="tot hidden"></div>
 
+  <p class="hint">Для клієнта оберіть «Редактор КП і PDF». Файли КП в Excel містять внутрішній аркуш із закупівельними цінами.</p>
   <div class="bar" id="bar">
     <button class="btn danger small" id="clear" type="button">Очистити</button>
     <span class="sp"></span>
     <button class="btn" id="chk" type="button">Перевірити у постачальників</button>
     <button class="btn" id="x1c" type="button">Excel для 1С</button>
-    <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">Перегляд і PDF</button>
+    <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">Редактор КП і PDF</button>
     <button class="btn" id="kp1c" type="button" title="Excel у вигляді документа 1С: розділи, код, знижка, сума прописом">📑 КП як у 1С</button>
     <button class="btn primary" id="kp" type="button">Завантажити КП (Excel)</button>
   </div>
@@ -229,7 +230,13 @@
     <button type="button" class="btn small" id="docClose" aria-label="Закрити перегляд">×</button>
   </div>
   <div class="doc-body">
-    <form id="docFields">
+    <div class="doc-side">
+      <div class="doc-tabs">
+        <button type="button" id="itemsTab" aria-controls="docItems">Позиції</button>
+        <button type="button" id="designTab" aria-controls="docFields">Оформлення</button>
+      </div>
+      <div id="docItems"></div>
+      <form id="docFields" hidden>
       <label>Оформлення<select name="layout"><option value="modern">Сучасне</option><option value="classic">Класичне · 1С</option></select></label>
       <label>Логотип<select name="logo"><option value="auto">Із шаблону або профілю</option><option value="company">Із профілю компанії</option><option value="none">Без логотипу</option></select></label>
       <label>Акцентний колір<select name="color"><option value="">Із шаблону</option><option value="5347B5">Індиго</option><option value="116B61">Смарагдовий</option><option value="1459AE">Синій</option><option value="303845">Графіт</option></select></label>
@@ -238,7 +245,12 @@
       <label>Умови<textarea name="terms" rows="4" maxlength="2000" placeholder="Оплата, поставка, гарантія"></textarea></label>
       <label>Підпис<input name="manager" maxlength="160" placeholder="Менеджер"></label>
       <small>Порожні поля успадковують текст шаблону. Зміни зберігаються в цій пропозиції.</small>
-    </form>
+      </form>
+      <div class="doc-save">
+        <small id="docSave" role="status"></small>
+        {% if project %}<button type="button" id="docSaveNow" class="btn small">Зберегти</button>{% endif %}
+      </div>
+    </div>
     <iframe id="docPage" title="Попередній перегляд пропозиції" sandbox="allow-same-origin allow-modals"></iframe>
   </div>
   <div role="status" id="docStatus"></div>
@@ -295,6 +307,7 @@ async function flush(){
 }
 window.addEventListener("beforeunload",e=>{if(dirty||saving){e.preventDefault();e.returnValue=""}});
 $("#saveNow").onclick=flush;
+if(project) $("#docSaveNow").onclick=flush;
 $("#asJob").onclick=async()=>{
   const name=prompt("Назва нового проєкту",project?project.name+" · копія":meta.object||meta.customer||"");
   if(!name?.trim())return;
@@ -354,7 +367,7 @@ if(project) for(const key of ["travel","expenses"]){
 // --- розділи
 meta.sections = meta.sections || [];
 function sectionList(map){
-  const list = meta.sections.filter(s => s);
+  const list = [...new Set(meta.sections.filter(Boolean))];
   Object.values(map).forEach(p => { if (p.section && !list.includes(p.section)) list.push(p.section); });
   return list;
 }
@@ -892,11 +905,38 @@ function kpPayload(fmt){
 function zeroOk(){ return !Object.values(load()).some(p => !(sale(p) > 0)) || confirm("У деяких позиціях ціна 0. Все одно сформувати КП?"); }
 $("#kp1c").onclick = async () => { if (!zeroOk()) return; await download("/api/export-kp", kpPayload("xlsx"), "KP.xlsx"); toast("КП завантажено"); };
 $("#print").onclick = () => {
-  if (!zeroOk()) return;
-  window.previewQuote(kpPayload("html"),design=>{meta.design=design;saveMeta()});
+  if (Object.keys(load()).length > 1000) {
+    toast("У документі може бути до 1000 позицій. Розділіть пропозицію.");
+    return;
+  }
+  const state = $("#projectState");
+  const showState = () => {
+    $("#docSave").textContent = state ? state.textContent : "Зміни зберігаються у чернетці цього браузера";
+  };
+  const observer = new MutationObserver(showState);
+  if(state) observer.observe(state,{childList:true});
+  showState();
+  window.previewQuote(kpPayload("html"), design=>{meta.design=design;saveMeta()}, refresh=>{
+    const unmount = window.mountQuote(load(), meta, (key,field,value)=>{
+      const map = load();
+      if (!map[key]) { $("#documentEditor").close(); return; }
+      if (field==="markup") delete map[key].markup_pct;
+      map[key][field] = value;
+      save(map);
+      summarize(map);
+      refresh(items());
+    });
+    return () => { observer.disconnect(); unmount(); render(); };
+  }, zeroOk);
 };
 
-window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });
+window.addEventListener("storage", e => { if (!project && e.key === PICK_KEY) {
+  if ($("#documentEditor").open) {
+    $("#documentEditor").close();
+    toast("Позиції змінено в іншій вкладці. Відкрийте перегляд знову.");
+  }
+  render();
+} });
 normalizeCustomer();
 render();
 Promise.all([c1Status(), tplLoad()]).then(() => {

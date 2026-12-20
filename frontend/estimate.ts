@@ -1,3 +1,4 @@
+import "./quote";
 import { createApp, h, shallowRef, Teleport } from "vue";
 import {
   calculate,
