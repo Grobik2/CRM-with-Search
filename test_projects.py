@@ -512,6 +512,54 @@ class ProjectTests(unittest.TestCase):
         p.delivery(oid, p.Delivery(version=2, status=4), self.u)
         self.assertEqual(len(p.procurement(self.j, self.u)["available"]), 1)
 
+    def test_stock_locations(self):
+        oid = p.purchase(self.j, p.Purchase(vendor="Brain", keys=["a"], rev=1), self.u)["id"]
+        p.delivery(oid, p.Delivery(version=1, status=3, post_all=True), self.u)
+        overview = lambda: p.warehouse_overview(self.u)
+        aid = overview()["rows"][0]["id"]
+        main = "Основний"
+        self.assertEqual(overview()["rows"][0]["place"], main)
+        with self.assertRaises(HTTPException):
+            p.add_place(p.wh.Place(name="Схід"), self.tech)
+        p.add_place(p.wh.Place(name="Схід"), self.u)
+        with self.assertRaises(HTTPException):
+            p.add_place(p.wh.Place(name=" схід "), self.u)
+        minimum = p.wh.Minimum(place=main, amount=2)
+        with self.assertRaises(HTTPException):
+            p.set_minimum(aid, minimum, self.other)
+        p.set_minimum(aid, minimum, self.u)
+        self.assertEqual(overview()["levels"][0]["shortage"], "0")
+        transfer = p.Move(version=1, action="transfer", destination="Схід", qty=1,
+                          serial="sn1", warranty="2031-02-01")
+        p.move(aid, transfer, self.u)
+        with self.assertRaises(HTTPException):
+            p.move(aid, transfer, self.u)
+        self.assertEqual(float(overview()["levels"][0]["shortage"]), 1)
+        self.assertFalse(p.warehouse_overview(self.other)["levels"])
+        self.assertEqual({x["place"] for x in overview()["rows"]}, {main, "Схід"})
+        p.move(aid, p.Move(version=2, action="reserve", qty=1), self.u)
+        p.move(aid, p.Move(version=3, action="transfer", destination=main, qty=1), self.u)
+        lot = next(x for x in overview()["rows"] if x["id"] == aid)
+        self.assertEqual((lot["serial"], lot["warranty"], lot["state"]), ("SN1", "2031-02-01", 1))
+        self.assertEqual(float(overview()["levels"][0]["shortage"]), 1)
+        counts = [dict(asset=x["id"], version=x["version"], qty=0) for x in overview()["rows"]]
+        def check(items, actor=self.u, place=main):
+            return p.count_inventory(p.wh.Stocktake(place=place, counts=items), actor)
+        before = overview()
+        with self.assertRaises(HTTPException):
+            check(counts, self.tech)
+        with self.assertRaises(HTTPException):
+            check(counts, place="Схід")
+        with self.assertRaises(HTTPException):
+            check(counts * 2)
+        with self.assertRaises(HTTPException):
+            check([counts[0], dict(counts[1], version=-1)])
+        self.assertEqual(overview(), before)
+        self.assertEqual(check(counts), dict(checked=2, differences=2))
+        for row in overview()["rows"]:
+            self.assertEqual(float(row["qty"]), 1)
+            self.assertIn("факт 0", row["history"][0]["action"])
+
     def test_inventory_and_tracking(self):
         oid = p.purchase(self.j, p.Purchase(vendor="Brain", keys=["a"], rev=1), self.u)[
             "id"

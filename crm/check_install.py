@@ -71,6 +71,7 @@ def verify_storage(*, catalog=False):
                     raise RuntimeError("Catalog row count mismatch")
         tables = (
             *work.TABLES,
+            *work.warehouse.TABLES,
             *work.TASK_TABLES,
             *work.profile_schema.TABLES,
             "kv",

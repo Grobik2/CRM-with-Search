@@ -1589,124 +1589,18 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
 }
 
 async function warehouse() {
-  const rows = await api("/warehouse"),
-    states = ["Вільно", "У резерві", "У монтажника", "Встановлено"];
-  const actions = [
-    ["reserve", "У резерв"],
-    ["issue", "Видати"],
-    ["install", "Встановлено"],
-  ];
-  screenEl.innerHTML =
-    tiles(
-      states.map((label, i) => [
-        label + " · партій",
-        rows.filter((x) => x.state === i).length,
-      ]),
-    ) +
-    `<p class="muted">${tech ? "Обладнання, видане вам" : "Резерв у межах проєкту закупівлі. Для окремого серійного номера виберіть кількість 1. Залишок збережеться окремою партією."}</p>
- <div class="actions"><input id="whQ" placeholder="Назва, серійний номер, монтажник, проєкт або артикул"><button id="whScan">Сканувати</button><select id="whFilter"><option value="">Усі партії</option>${options(states.map((name, id) => ({ name, id })))}<option value="soon">Гарантія до 30 днів</option><option value="expired">Гарантія закінчилась</option></select></div><div id="lots"></div>`;
-  if (!tech) {
-    screenEl.insertAdjacentHTML(
-      "afterbegin",
-      '<div class="actions"><button class="primary" id="receiveStart">＋ Приймання за ТТН</button></div>',
-    );
-    $("#receiveStart").onclick = () => receiving();
-  }
-  const q = $("#whQ"),
-    filter = $("#whFilter"),
-    lots = $("#lots");
-  function draw() {
-    lots.innerHTML =
-      rows
-        .filter(
-          (x) =>
-            (!filter.value ||
-              (filter.value === "soon"
-                ? x.days != null && x.days >= 0 && x.days <= 30
-                : filter.value === "expired"
-                  ? x.days < 0
-                  : x.state === +filter.value)) &&
-            [
-              x.name,
-              x.serial,
-              x.sku,
-              x.project,
-              x.oid,
-              byId(x.holder),
-              "CVIT-" + x.id + "-L",
-            ]
-              .join(" ")
-              .toLowerCase()
-              .includes(q.value.trim().toLowerCase()),
-        )
-        .map((x) =>
-          panel(`
- <div class="row"><strong>${esc(x.name)} · ${esc(x.sku)}</strong><b>${Number(x.qty)} ${esc(x.unit)}</b></div>
- <p>Партія №${x.id} · закупівля №${x.oid} · ${esc(x.project)}</p>
- <span class="badge">${states[x.state]}</span> ${x.holder ? esc(byId(x.holder)) : ""} <p>S/N · ${esc(x.serial || "—")}　Гарантія · ${x.warranty ? esc(x.warranty) + (x.days < 0 ? " (закінчилась)" : " · " + x.days + " дн.") : "—"}</p>
- ${
-   tech
-     ? ""
-     : `<form data-lot="${x.id}"><div class="grid"><label>Кількість<input name="qty" required type="number" step="any" min="0" max="${x.qty}" value="${x.qty}" ${x.state >= 2 ? "readonly" : ""}></label>
- <label>Серійний номер<input name="serial" maxlength="160" value="${esc(x.serial)}"></label>
- <label>Гарантія до<input type="date" name="warranty" value="${esc(x.warranty)}"></label>
- ${x.state === 1 ? `<label>Монтажник<select name="holder"><option value="">Оберіть для видачі</option></select></label>` : ""}</div>
- <div class="actions"><button type="button" data-camera>Сканувати S/N</button><button value="edit">Зберегти дані</button>
- ${x.state < 3 ? `<button class="primary" value="${actions[x.state][0]}">${actions[x.state][1]}</button>` : ""}
- ${x.state === 1 ? '<button value="release">Зняти резерв</button>' : x.state === 2 ? '<button value="return">Повернути в резерв</button>' : ""}</div></form>`
- }
- <button data-print="${x.id}">Друк етикетки</button><details><summary>Історія руху</summary>${x.history.map((m) => `<p>${esc(m.stamp)} · ${esc(m.action)} · ${esc(m.qty)} · ${esc(byId(m.actor))} ${m.holder ? " → " + esc(byId(m.holder)) : ""}</p>`).join("")}</details>`),
-        )
-        .join("") || panel("Партій немає");
-    for (const el of lots.querySelectorAll("select[name=holder]")) {
-      const row = rows.find((x) => x.id === +el.form.dataset.lot);
-      el.innerHTML += options(
-        state.people.filter(
-          (p) => p.role === "installer" && row.team.includes(p.id),
-        ),
-      );
-    }
-  }
-  q.oninput = filter.onchange = draw;
-  draw();
-  $("#whScan").onclick = () => scan(q).then(draw).catch(report);
-  lots.onclick = (e) => {
-    if (e.target.dataset.print)
-      printLot(rows.find((x) => x.id === +e.target.dataset.print)).catch(
-        report,
-      );
-    if (e.target.hasAttribute("data-camera"))
-      scan(e.target.form.elements.serial).catch(report);
-  };
-  lots.onsubmit = async (e) => {
-    e.preventDefault();
-    const f = e.target,
-      b = e.submitter;
-    if (!b?.value) return;
-    const x = rows.find((y) => y.id === +f.dataset.lot),
-      data = Object.fromEntries(new FormData(f));
-    if (
-      b.value === "install" &&
-      !confirm("Підтвердити встановлення цієї партії?")
-    )
-      return;
-    b.disabled = true;
-    try {
-      await api("/warehouse/" + x.id, {
-        ...data,
-        action: b.value,
-        version: x.version,
-        warranty: data.warranty || null,
-        holder: +data.holder || null,
-      });
-      $("#error").textContent = "";
-      await warehouse();
-    } catch (err) {
-      report(err);
-    } finally {
-      b.disabled = false;
-    }
-  };
+  const data = await api("/warehouse/overview");
+  if (tab !== "warehouse") return;
+  screenEl.innerHTML = "<cvit-warehouse></cvit-warehouse>";
+  window.mountWarehouse(screenEl.firstElementChild, data, {
+    api, tech, people: state.people, byId, receive: receiving, print: printLot,
+    scan: async () => {
+      const field = document.createElement("input");
+      await scan(field);
+      return field.value;
+    },
+    photo: (file) => decodeTTN(file, true),
+  });
 }
 
 // Quagga2 1.14.1, MIT. Decode locally so shipping labels never leave the device.

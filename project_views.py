@@ -89,6 +89,9 @@ def inventory(c, u):
             continue
         assets[asset["oid"]].append(asset)
         ids.append(asset["id"])
+    places = {r["asset"]: r["place"] for r in batch(
+        c, "SELECT asset,place FROM stock_bins WHERE asset IN ({})", ids
+    )}
     history = defaultdict(list)
     for m in batch(
         c, "SELECT * FROM movements WHERE asset IN ({}) ORDER BY id DESC", ids
@@ -110,6 +113,7 @@ def inventory(c, u):
                 unit=x["unit"],
                 sku=x["sku"],
                 history=history[a["id"]],
+                place=places.get(a["id"], "Основний"),
             )
 
 

@@ -2,7 +2,7 @@
 
 import asyncio
 import project_views
-from crm import sales_store, partner_index, identity, template_store
+from crm import sales_store, partner_index, identity, template_store, warehouse as wh
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS dispatch(user_id INTEGER PRIMARY KEY, enabled INTEGER
 def init():
     with local_db.connect() as c:
         c.executescript(SCHEMA)
+        c.executescript(wh.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         project_views.migrate(c, financial)
     sales_store.init()
     partner_index.init()
@@ -1815,15 +1816,101 @@ def warehouse(u=user):
     with db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         rows = list(project_views.inventory(c, u))
+    warranty_days(rows)
+    return rows
+
+
+def warranty_days(rows):
     today = date.today()
     for a in rows:
         a["days"] = (
             (date.fromisoformat(a["warranty"]) - today).days if a["warranty"] else None
         )
-    return rows
+
+
+@router.get("/warehouse/overview")
+def warehouse_overview(u=user):
+    with db.connect(snapshot_read=True) as c:
+        c.execute("BEGIN")
+        rows = list(project_views.inventory(c, u))
+        tech = u["role"] == "installer"
+        places = sorted({r["place"] for r in rows}) if tech else wh.locations(c)
+        levels = [] if tech else wh.levels(c, rows)
+    warranty_days(rows)
+    return dict(rows=rows, places=places, levels=levels)
+
+
+@router.post("/warehouse/places")
+def add_place(data: wh.Place, u=user):
+    manager(u)
+    name = " ".join(data.name.split())
+    if not name:
+        raise HTTPException(422, "Введіть назву складу")
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        if name.casefold() in {x.casefold() for x in wh.locations(c)}:
+            raise HTTPException(409, "Такий склад уже є")
+        c.execute("INSERT INTO stock_places(name) VALUES(?)", (name,))
+        audit(c, u, "Створено склад · " + name)
+    return dict(name=name)
+
+
+@router.put("/warehouse/{aid:int}/minimum")
+def set_minimum(aid: int, data: wh.Minimum, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        wh.require_place(c, data.place)
+        row = c.execute("""SELECT a.line,o.lines,o.job FROM assets a
+                         JOIN supplier_orders o ON o.id=a.oid WHERE a.id=?""", (aid,)).fetchone()
+        if not row:
+            raise HTTPException(404)
+        read(c, row["job"], u, True)
+        product, unit = wh.key(json.loads(row["lines"])[row["line"]])
+        args = (data.place, product, unit)
+        if data.amount:
+            c.execute("""INSERT INTO stock_minimum VALUES(?,?,?,?)
+              ON CONFLICT(place,product,unit) DO UPDATE SET minimum=excluded.minimum""",
+                      (*args, str(data.amount)))
+        else:
+            c.execute("DELETE FROM stock_minimum WHERE place=? AND product=? AND unit=?", args)
+        audit(c, u, f"Мінімум · {data.place} · {product} · {data.amount} {unit}", row["job"])
+    return {"ok": True}
+
+
+@router.post("/warehouse/count")
+def count_inventory(data: wh.Stocktake, u=user):
+    manager(u)
+    counts = {x.asset: x for x in data.counts}
+    if len(counts) != len(data.counts):
+        raise HTTPException(422, "Повтор партії у звірці")
+    differences = 0
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        wh.require_place(c, data.place)
+        jobs = set()
+        for item in counts.values():
+            row = c.execute("""SELECT a.*,o.job FROM assets a JOIN supplier_orders o
+                               ON a.oid=o.id WHERE a.id=?""", (item.asset,)).fetchone()
+            if not row:
+                raise HTTPException(404)
+            if row["job"] not in jobs:
+                read(c, row["job"], u, True)
+                jobs.add(row["job"])
+            if (row["version"] != item.version or row["state"] > 1
+                    or wh.place_for(c, item.asset) != data.place):
+                raise HTTPException(409, "Партія змінилася. Оновіть склад перед звіркою.")
+            diff = item.qty - Decimal(row["qty"])
+            differences += int(bool(diff))
+            action = f"Інвентаризація · {data.place} · облік {row['qty']} · факт {item.qty} · різниця {diff:+f}"
+            movement(c, item.asset, action, item.qty, u)
+            c.execute("UPDATE assets SET version=version+1 WHERE id=?", (item.asset,))
+        audit(c, u, f"Інвентаризація · {data.place} · партій {len(counts)} · розбіжностей {differences}")
+    return dict(checked=len(counts), differences=differences)
 
 
 class Move(BaseModel):
+    destination: str | None = Field(None, max_length=64)
     version: int
     action: str
     qty: Decimal = Field(gt=0, max_digits=24, decimal_places=10)
@@ -1857,6 +1944,12 @@ def move(aid: int, data: Move, u=user):
             (a["state"], data.action),
             (a["state"], "Облік" if data.action == "edit" else None),
         )
+        origin = wh.place_for(c, aid)
+        if data.action == "transfer":
+            wh.require_place(c, data.destination)
+            if a["state"] > 1 or origin == data.destination:
+                raise HTTPException(422, "Оберіть інший склад для вільної або резервної партії")
+            label = f"Переміщення · {origin} → {data.destination}"
         holder = a["holder"] if state >= 2 else None
         if data.action == "issue":
             holder = data.holder
@@ -1869,11 +1962,12 @@ def move(aid: int, data: Move, u=user):
             ):
                 raise HTTPException(422, "Додайте монтажника до команди проєкту")
         remain = Decimal(a["qty"]) - data.qty
-        serial = data.serial.strip().upper() or None
+        serial = (data.serial.strip().upper() or None) if "serial" in data.model_fields_set else a["serial"]
+        warranty = (data.warranty.isoformat() if data.warranty else None) if "warranty" in data.model_fields_set else a["warranty"]
         if (
             not label
             or remain < 0
-            or (remain and a["state"] >= 2)
+            or (remain and (a["state"] >= 2 or a["serial"]))
             or (serial and data.qty != 1)
         ):
             raise HTTPException(
@@ -1885,7 +1979,10 @@ def move(aid: int, data: Move, u=user):
                 "INSERT INTO assets(oid,line,qty,state,warranty,version) VALUES(?,?,?,?,?,1)",
                 (a["oid"], a["line"], str(remain), a["state"], a["warranty"]),
             ).lastrowid
-            movement(c, rest, f"Залишок з партії №{aid}", remain, u)
+            wh.put(c, rest, origin)
+            movement(c, rest, f"Залишок з партії №{aid} · {origin}", remain, u)
+        if data.action == "transfer":
+            wh.put(c, aid, data.destination)
         try:
             c.execute(
                 "UPDATE assets SET qty=?,state=?,holder=?,serial=?,warranty=?,version=version+1 WHERE id=?",
@@ -1894,7 +1991,7 @@ def move(aid: int, data: Move, u=user):
                     state,
                     holder,
                     serial,
-                    data.warranty.isoformat() if data.warranty else None,
+                    warranty,
                     aid,
                 ),
             )
