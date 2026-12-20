@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
-from . import administration, recovery, monitoring, licensing, project_store as work
+from . import administration, recovery, help_center, monitoring, licensing, project_store as work
 from datetime import datetime, timedelta, date
 from .config import settings
 from .profile_schema import AVATAR_NAME_RE, AVATAR_MAX
@@ -82,6 +82,7 @@ app.include_router(licensing.router)
 app.include_router(administration.router)
 app.include_router(recovery.router)
 app.include_router(monitoring.router)
+app.include_router(help_center.router)
 
 
 def fire(coro):
@@ -129,7 +130,7 @@ def company():
 
 
 MenuItem = Literal[
-    "/crm/", "/crm/?view=board", "calendar", "activity", "/projects?chat", "/clients",
+    "/crm/", "/crm/?view=board", "calendar", "activity", "help", "/projects?chat", "/clients",
     "/projects", "/search", "/proposal", "/projects?section=orders",
     "/projects?section=warehouse", "/projects?section=finance",
     "/projects?section=dashboard", "/projects?section=manage", "/excel",

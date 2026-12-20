@@ -53,7 +53,8 @@ class WorkspaceFlow(unittest.TestCase):
         cls.issuer = Ed25519PrivateKey.generate()
         env["CRM_LICENSE_PUBLIC_KEY"] = cls.issuer.public_key().public_bytes_raw().hex()
         cls.password = secrets.token_urlsafe()
-        env.update(CRM_ADMIN_PASSWORD=cls.password, ADMIN_PASSWORD=cls.password,
+        env.update(CRM_CHROMIUM_PATH=os.environ["CRM_CHROMIUM_PATH"],
+                   CRM_ADMIN_PASSWORD=cls.password, ADMIN_PASSWORD=cls.password,
                    SYNC_INTERVAL_HOURS="0", PYTHONUTF8="1")
         server = subprocess.Popen([sys.executable, "-c", SERVER], cwd=tmp, env=env)
         cls.addClassCleanup(server.wait, timeout=10)
@@ -89,6 +90,83 @@ class WorkspaceFlow(unittest.TestCase):
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
+
+    def test_help_center(self):
+        page = self.page
+        page.goto("/search")
+        page.locator("[data-cvwork=help]").wait_for()
+        page.locator("#q").fill("ST4000VX016")
+        page.keyboard.press("F1")
+        dialog = page.locator(".cv-help")
+        expect(dialog.locator("details[open]")).to_contain_text("ST4000VX016")
+        query = dialog.get_by_role("searchbox")
+        query.fill("1c роботу")
+        expect(dialog.locator("details[open]")).to_contain_text("1 400 грн")
+        query.fill("невідомийзапит")
+        dialog.get_by_text("Скинути пошук").click()
+        expect(query).to_have_value("")
+        dialog.get_by_role("button", name="Постачання").click()
+        query.fill("ttn")
+        expect(dialog.locator("details")).to_have_count(1)
+        expect(dialog.locator("details a")).to_have_attribute("href", "/projects?section=orders")
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        expect(page.locator("#q")).to_have_value("ST4000VX016")
+        page.set_viewport_size({"width": 320, "height": 690})
+        page.locator("[data-more]").click()
+        page.locator("[data-cvwork=help]").click()
+        expect(dialog.locator("summary").first).to_be_visible()
+        self.assertTrue(dialog.evaluate("el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth"))
+        dialog.locator("[data-return]").first.click()
+        expect(dialog).to_have_count(0)
+        page.goto("/crm/?view=board")
+        page.locator("#newTaskBtn:enabled").click()
+        title = page.locator("#taskForm [name=title]")
+        title.fill("Зберегти чернетку")
+        page.keyboard.press("F1")
+        expect(dialog.locator("summary").first).to_be_visible()
+        page.keyboard.press("Escape")
+        expect(title).to_have_value("Зберегти чернетку")
+
+    def test_manager_walkthrough(self):
+        from pypdf import PdfReader
+
+        page = self.page
+        password = secrets.token_urlsafe()
+        created = page.request.post("/crm/api/users", data=dict(
+            login="guide-manager", name="Менеджер", password=password, role="member"))
+        self.assertTrue(created.ok)
+        self.assertTrue(page.request.post("/crm/api/logout").ok)
+        page.goto("/crm/")
+        page.locator("#loginForm [name=login]").fill("guide-manager")
+        page.locator("#loginForm [name=password]").fill(password)
+        page.locator("#loginForm [name=password]").press("Enter")
+        page.locator(".dash-hero").wait_for()
+        page.locator("[data-cvwork=help]").click()
+        expect(page.locator(".cv-help summary").first).to_be_visible()
+        expect(page.locator(".cv-help")).not_to_contain_text("Керування")
+        page.keyboard.press("Escape")
+        page.locator('.cvit-sb a[href="/search"]').click()
+        page.locator("#q").fill("ST4000VX016")
+        page.locator("#q").press("Enter")
+        page.get_by_text("Seagate SkyHawk", exact=False).first.wait_for()
+        page.locator('.cvit-sb a[href="/projects"]').click()
+        page.locator("#create").click()
+        page.locator("#newEstimate [name=name]").fill("Камери в офісі")
+        page.locator("#newEstimate [type=submit]").click()
+        page.wait_for_url("**/proposal?project=*")
+        page.locator("#q").fill("ST4000VX016")
+        page.locator("#dd .it").first.click()
+        page.locator("#saveNow").click()
+        expect(page.locator("#projectState")).to_contain_text("Збережено")
+        page.reload()
+        expect(page.locator(".est-item").first).to_contain_text("Seagate SkyHawk")
+        page.locator("#print").click()
+        with page.expect_download(timeout=15000) as download:
+            page.locator("#docPDF").click()
+        pdf = PdfReader(download.value.path())
+        text = "".join(p.extract_text() for p in pdf.pages)
+        self.assertIn("Seagate", text)
 
     def test_monitor_panel(self):
         page = self.page

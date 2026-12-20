@@ -612,3 +612,31 @@ dialog.cv-install {width:min(470px,92vw);font:15px/1.5 system-ui;overflow:auto;o
     top:calc(12px + env(safe-area-inset-top));bottom:auto
   }
 }
+
+/* Help is part of the shared workspace, including narrow project and quote pages. */
+dialog.cv-work.cv-help {
+  width:min(720px,96vw); max-height:92dvh; padding:clamp(14px,3vw,26px);
+  font:15px/1.52 system-ui,sans-serif; text-align:left; overflow-wrap:anywhere;
+}
+.cv-help .cv-head strong {font-size:21px; letter-spacing:-.035em}
+.cv-help .cv-head button {width:38px; height:38px; padding:0; font-size:24px}
+.cv-help .cv-content {display:grid; grid-template-columns:minmax(0,1fr); gap:10px}
+.cv-help .cv-content input {font-size:16px; padding:12px 14px; box-sizing:border-box; background:var(--well)}
+.cv-help .help-filters {display:flex; flex-wrap:wrap; gap:6px}
+.cv-help .help-filters button {width:auto; margin:0; padding:7px 11px; font-size:13px; border-radius:99px}
+.cv-help .help-topics {overflow-y:auto; max-height:50dvh; overscroll-behavior:contain; padding:3px}
+.cv-help .help-topics details {background:var(--surface); border:1px solid var(--edge); padding:0; border-radius:16px; margin:0 0 9px}
+.cv-help .help-topics details[open] {border-color:var(--cv-accent)}
+.cv-help .help-topics summary {position:relative; font-weight:650; font-size:16px; list-style:none; padding:13px 44px 13px 15px}
+.cv-help summary::-webkit-details-marker {display:none}
+.cv-help .help-topics summary::after {content:"+"; position:absolute; right:16px; top:50%; transform:translateY(-50%); color:var(--cv-accent); font-size:21px}
+.cv-help .help-topics details[open] summary::after {content:"−"}
+.cv-help .help-topics small {display:block; color:var(--cv-accent); font-size:12px; margin:0 0 3px}
+.cv-help .help-topics ol {margin:0; padding:0 16px 0 39px; list-style:decimal}
+.cv-help .help-topics li {margin-bottom:9px; padding-left:3px}
+.cv-help .help-topics li::marker {color:var(--cv-accent); font-weight:650}
+.cv-help .help-topics :is(a,button) {display:inline-block; width:auto; margin:3px 15px 15px; color:var(--cv-accent); font:600 14px/1.5 system-ui}
+.cv-help [role=alert]:empty {display:none}
+@media (max-height:570px) {
+  .cv-help .help-topics {overflow:visible; max-height:none}
+}

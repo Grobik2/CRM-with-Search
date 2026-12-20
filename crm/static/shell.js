@@ -433,12 +433,87 @@
       }
       draw(selected)
     }
-    if(mode==="activity")activity();
+    async function help(){
+      title("Центр допомоги");
+      dialog.classList.add("cv-help");
+      dialog.addEventListener("keydown", e => {
+        // Escape must close help without also closing the underlying editor.
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          dialog.close();
+        }
+      });
+      body.textContent = "Завантаження інструкцій…";
+      const {topics, readonly} = await request("/crm/api/help");
+      if (!dialog.open) return;
+      const query = new URLSearchParams(location.search);
+      const currentPage = path === "/projects" ?
+        query.has("chat") ? "/projects?chat" :
+        query.has("section") ? "/projects?section=" + query.get("section") : path :
+        path === "/crm/manage" ? path + location.hash :
+        board ? "/crm/?view=board" : path;
+      const groupNames = ["Усі", ...new Set(topics.map(t=>t.group))];
+      const normalize = text => text.toLocaleLowerCase("uk-UA")
+        .replaceAll("1c","1с").replaceAll("проект","проєкт").replaceAll("ttn","ттн")
+        .replace(/['’‘ʼ`]/g,"").replace(/[^\p{L}\p{N}]+/gu," ").trim();
+      const rows = topics.map(t=>({...t, here:t.href===currentPage,
+        text:normalize([t.title,t.group,t.keywords,...t.steps].join(" "))}));
+      rows.sort((a,b)=>Number(b.here)-Number(a.here));
+      body.innerHTML = `
+        <input type="search" placeholder="Знайти інструкцію…" aria-label="Пошук у довідці" maxlength="100" autocomplete="off">
+        <div class="help-filters" role="group" aria-label="Категорії">
+          ${groupNames.map((g,i)=>`<button type="button" aria-pressed="${!i}">${esc(g)}</button>`).join("")}
+        </div>
+        <small role="status"></small>
+        <div class="help-topics"></div>`;
+      const input = find("input"), list = find(".help-topics"), status = find("[role=status]");
+      const buttons = [...find(".help-filters").children];
+      let filter = 0;
+      function renderTopics(){
+        const words = normalize(input.value).split(" ").filter(Boolean);
+        const found = rows.filter(t=>(!filter || t.group===groupNames[filter]) &&
+          words.every(w=>t.text.includes(w)));
+        status.textContent = (readonly ? "Режим перегляду · " : "") + "Знайдено інструкцій · " + found.length;
+        list.innerHTML = found.map((t,i)=>`
+          <details ${!i && (words.length || filter || t.here || readonly) ? "open" : ""}>
+            <summary><small>${esc(t.group)}${t.here ? " · На цій сторінці" : ""}</small>${esc(t.title)}</summary>
+            <ol>${t.steps.map(s=>"<li>"+esc(s)+"</li>").join("")}</ol>
+            ${t.here ? '<button type="button" data-return>Повернутися до роботи</button>' :
+              `<a href="${esc(t.href)}" target="_blank" rel="noopener">Відкрити розділ у новій вкладці ↗</a>`}
+          </details>`).join("") ||
+          '<p>Немає збігів. Скоротіть запит або перевірте іншу категорію.</p><button type="button" data-reset>Скинути пошук</button>';
+        list.scrollTop=0;
+      }
+      function select(i){
+        filter=i;
+        buttons.forEach((b,j)=>b.setAttribute("aria-pressed", String(i===j)));
+        renderTopics();
+      }
+      buttons.forEach((b,i)=>b.onclick=()=>select(i));
+      list.onclick=e=>{
+        if(e.target.closest("[data-return]"))dialog.close();
+        if(e.target.closest("[data-reset]")){input.value="";select(0);input.focus()}
+      };
+      input.oninput=renderTopics;
+      renderTopics();
+      if (matchMedia("(pointer:fine)").matches) input.focus();
+    }
+
+    if(mode==="help")help().catch(()=>{body.textContent="Не вдалося відкрити довідку. Перевірте з’єднання та повторіть спробу."});
+    else if(mode==="activity")activity();
     else if(mode==="calendar")calendar().catch(error);
     else search();
   }
 
   document.addEventListener('keydown',e=>{
+    if(e.key==="F1" && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && !e.defaultPrevented){
+      const help=document.querySelector('[data-cvwork="help"]');
+      if(help && !document.querySelector(".cv-work[open]")){
+        e.preventDefault();
+        help.click();
+      }
+    }
     if((e.ctrlKey||e.metaKey)&&e.code==="KeyK"&&!e.altKey&&!e.shiftKey){
       const button=document.querySelector('[data-cvwork="search"]');
       if(button&&!document.querySelector("dialog[open],#modalRoot .overlay")){e.preventDefault();button.click()}
@@ -1003,6 +1078,7 @@
         ${me.role==="admin"?'<div class="sb-sec">Керівнику</div>'+section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
         ${tech?"":'<div class="sb-sec">Інструменти</div>'+item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
+        <button class="sb-item cv-tool" type="button" data-cvwork="help"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8M12 17v.2"/></svg></span><span>Допомога</span><kbd>F1</kbd></button>
       </nav>
       <button type="button" class="sb-theme sb-install" title="Встановити CRM" aria-label="Встановити CRM" hidden>
         <span class="ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span><span>Встановити CRM</span>
