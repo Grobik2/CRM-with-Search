@@ -48,7 +48,27 @@ def migrate(c, financial):
         save(c, row["id"], row["rev"], p, financial(p)["total"])
 
 
-def visible(c, u, include_archived=False):
+def save_card(c, jid, rev, payload, profit):
+    c.execute(
+        """INSERT INTO job_cards(job,rev,priority,deadline,profit) VALUES(?,?,?,?,?)
+        ON CONFLICT(job) DO UPDATE SET rev=excluded.rev,priority=excluded.priority,
+        deadline=excluded.deadline,profit=excluded.profit""",
+        (jid, rev, payload.get("priority", "normal"), payload.get("deadline"), profit),
+    )
+
+
+def init_cards(c, financial):
+    # Derived data only. Rebuild from the active store after a restore or migration.
+    c.execute("BEGIN IMMEDIATE")
+    c.execute("""CREATE TABLE IF NOT EXISTS job_cards(
+        job BIGINT PRIMARY KEY, rev BIGINT, priority TEXT, deadline TEXT, profit DOUBLE PRECISION)""")
+    for row in c.execute("""SELECT j.id,j.rev,j.payload FROM jobs j
+        LEFT JOIN job_cards b ON b.job=j.id WHERE b.job IS NULL OR b.rev<>j.rev"""):
+        payload = json.loads(row["payload"])
+        save_card(c, row["id"], row["rev"], payload, financial(payload)["profit"])
+
+
+def visible(c, u, include_archived=False, board=False):
     uid = u["id"]
     where = [] if include_archived else ["j.archived=0"]
     args = []
@@ -57,8 +77,16 @@ def visible(c, u, include_archived=False):
             "(j.owner=? OR s.lead=? OR EXISTS(SELECT 1 FROM json_each(s.team) WHERE value=?))"
         )
         args = [uid] * 3
-    sql = """SELECT j.id,j.owner,j.archived,j.rev,j.modified,s.name,s.stage,s.lead,s.team,s.expires,s.total
-       FROM jobs j JOIN job_summary s ON s.job=j.id AND s.rev=j.rev"""
+    sql = "SELECT j.id,j.owner,j.archived,j.rev,j.modified,s.name,s.stage,s.lead,s.team,s.expires"
+    if not board or u["role"] != "installer":
+        sql += ",s.total"
+    if board:
+        sql += ",b.priority,b.deadline"
+        if u["role"] != "installer":
+            sql += ",b.profit"
+    sql += " FROM jobs j JOIN job_summary s ON s.job=j.id AND s.rev=j.rev"
+    if board:
+        sql += " LEFT JOIN job_cards b ON b.job=j.id AND b.rev=j.rev"
     if where:
         sql += " WHERE " + " AND ".join(where)
     return {

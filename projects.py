@@ -1,6 +1,7 @@
 """Shared CVIT estimates, attachments, rules, price observations and maintenance."""
 
 import asyncio
+from typing import Literal
 import project_views
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager
@@ -99,6 +100,8 @@ def init():
     partner_index.init()
     identity.init()
     db.init()
+    with db.connect() as c:
+        project_views.init_cards(c, financial)
     template_store.init()
 
 
@@ -143,6 +146,8 @@ class Estimate(BaseModel):
     lead: int | None = None
     team: list[int] = Field(default_factory=list, max_length=100)
     expires: date | None = None
+    deadline: date | None = None
+    priority: Literal["normal", "high", "urgent"] = "normal"
     travel: float = Field(0, ge=0, le=1e9)
     expenses: float = Field(0, ge=0, le=1e9)
     meta: dict = Field(default_factory=dict)
@@ -259,6 +264,7 @@ def write(c, u, data, jid=None):
             (rev, raw, now, jid),
         )
     project_views.save(c, jid, rev, p, totals["total"])
+    project_views.save_card(c, jid, rev, p, totals["profit"])
     c.execute("INSERT INTO revisions VALUES(?,?,?,?,?)", (jid, rev, u["id"], now, raw))
     audit(c, u, "Версія " + str(rev), jid)
     for uid in set([p["lead"], *p["team"]]) - {u["id"]}:
@@ -344,6 +350,25 @@ def change_stage(jid: int, data: StageChange, u=user):
         return write(c, u, estimate, jid)
 
 
+class CardChange(StageChange):
+    name: str = Field(min_length=1, max_length=160)
+    deadline: date | None
+    priority: Literal["normal", "high", "urgent"]
+    lead: int = Field(gt=0)
+
+
+@router.patch("/{jid:int}/card")
+def change_card(jid: int, data: CardChange, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row, payload = read(c, jid, u)
+        if data.lead != payload["lead"] and u["role"] != "admin" and row["owner"] != u["id"]:
+            raise HTTPException(403, "Відповідального змінює власник або адміністратор")
+        estimate = Estimate(**{**payload, **data.model_dump()})
+        return write(c, u, estimate, jid)
+
+
 @router.post("/{jid:int}/copy")
 def copy_job(jid: int, rev: int, files: bool = False, u=user):
     manager(u)
@@ -357,6 +382,8 @@ def copy_job(jid: int, rev: int, files: bool = False, u=user):
             team=[],
             stage=0,
             expires=None,
+            deadline=None,
+            priority="normal",
             name=p["name"][:150] + " · копія",
         )
         result = write(c, u, Estimate(**p))
@@ -398,15 +425,14 @@ def overview(u=user):
     rows = []
     tech = u["role"] == "installer"
     with db.connect() as c:
-        for obj in project_views.visible(c, u, True).values():
+        for obj in project_views.visible(c, u, True, board=True).values():
             if obj["archived"] and u["role"] != "admin" and obj["owner"] != u["id"]:
                 continue
             obj.pop("team")
-            if tech:
-                obj.pop("total")
             rows.append(obj)
     return dict(
         jobs=rows,
+        today=date.today().isoformat(),
         stages=STAGES,
         role=u["role"],
         uid=u["id"],

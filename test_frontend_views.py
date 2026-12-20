@@ -142,3 +142,67 @@ class FrontendViews(unittest.TestCase):
         self.assertEqual(page.evaluate("changes.at(-1)"), ["b", "discount_pct", 20])
         page.evaluate("disposeQuote()")
         self.assertEqual(page.locator(".quote-row").count(), 0)
+
+    def test_project_board_filters_edit_and_installer(self):
+        page = self.page
+        self.mount("kanban", '<div id="board"></div>')
+        page.evaluate("""() => {
+          const a={id:1,name:'Офіс',stage:1,owner:1,lead:2,priority:'urgent',
+              rev:1,total:1500,profit:500,deadline:'2026-12-18'};
+          window.state={uid:1,role:'member',today:'2026-12-20',
+            stages:['Чернетка','Розрахунок','КП','Погоджено','Монтаж','Завершено'],
+            people:[{id:1,name:'Олена',role:'admin'},{id:2,name:'Іван',role:'member'}],
+            jobs:[a,{...a,id:2,lead:1,priority:'normal',stage:5},{...a,id:3,
+              deadline:'2026-12-20',expires:'2026-12-01',name:'Склад'}]};
+          window.draw=()=>mountProjects(document.querySelector('#board'),state,
+            async()=>2,x=>x+' ₴',async(j,c)=>{window.change=c;return j.rev+1});
+          draw();
+        }""")
+        self.assertEqual(page.locator(".kb-tags .late").count(), 1)
+        page.get_by_label("Усі менеджери").select_option("2")
+        page.get_by_label("Усі пріоритети").select_option("urgent")
+        self.assertEqual(page.locator(".kb-card").count(), 2)
+        page.get_by_text("Прострочено", exact=False).first.click()
+        self.assertEqual(page.locator(".kb-card").count(), 1)
+        page.locator(".kb-edit").click()
+        page.locator(".kb-editor [name=name]").fill("Монтаж у Львові")
+        page.locator(".kb-editor [name=deadline]").fill("2027-01-05")
+        page.locator(".kb-editor [type=submit]").click()
+        self.assertEqual(page.evaluate("change.name"), "Монтаж у Львові")
+        self.assertEqual(page.locator(".kb-card").count(), 0)
+        page.evaluate("state.uid=3;state.role='installer';draw()")
+        self.assertEqual(page.locator(".kb-card").count(), 3)
+        self.assertEqual(page.locator(".kb-edit,.kb-editor,.kb-finance").count(), 0)
+        self.assertNotIn("₴", page.locator(".kb").inner_text())
+
+    def test_shared_feedback_and_reduced_motion(self):
+        page = self.page
+        page.emulate_media(reduced_motion="reduce")
+        page.set_content('<body class="cvit-shell"><dialog></dialog></body>')
+        for filename in ("shell.css", "theme.css"):
+            page.add_style_tag(path=ASSETS / filename)
+        page.add_script_tag(path=ASSETS / "theme.js")
+        page.evaluate("""() => {
+          cvitTheme.set('dark');
+          window.stopA=cvitUI.busy();
+          window.stopB=cvitUI.busy();
+          stopA(); stopA();
+        }""")
+        bar = page.get_by_role("progressbar")
+        bar.wait_for()
+        self.assertEqual(bar.evaluate("el=>getComputedStyle(el,'::after').animationName"), "none")
+        page.evaluate("stopB()")
+        self.assertEqual(bar.count(), 0)
+        page.evaluate("""() => {
+          for (let i=0; i<4; i++) cvitUI.notify('Збережено '+i,'success');
+          cvitUI.notify('<b>Спробуйте ще раз</b>', 'error');
+        }""")
+        self.assertEqual(page.locator(".cv-notice").count(), 3)
+        self.assertIn("<b>", page.get_by_role("alert").inner_text())
+        page.get_by_role("alert").get_by_role("button").click()
+        self.assertEqual(page.get_by_role("alert").count(), 0)
+        page.evaluate("""() => {
+          document.querySelector('dialog').showModal();
+          cvitUI.notify('Помилка','error');
+        }""")
+        self.assertEqual(page.locator("dialog .cv-notice").inner_text().splitlines()[0], "Помилка")

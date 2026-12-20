@@ -85,7 +85,7 @@ const PICK_KEY = "cvit_picked_v2";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const money = v => (v == null || v === "" || !Number(v)) ? "—" : new Intl.NumberFormat("uk-UA",{maximumFractionDigits:2}).format(Number(v)) + " грн";
-function toast(t){ const d=document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2800); }
+function toast(message, kind){ window.cvitUI.notify(message, kind); }
 
 let mode = "file", file = null, rows = [], lastRetail = false, docMeta = {}, searched = true;
 
@@ -126,6 +126,7 @@ function setStatus(html, busy){ $("#status").innerHTML = (busy ? '<span class="s
 $("#run").onclick = async () => {
   if (mode === "file" && !file) { toast("Оберіть файл Excel"); return; }
   if (mode === "text" && !$("#text").value.trim()) { toast("Вставте список товарів"); return; }
+  const finish = window.cvitUI.busy();
   $("#run").disabled = true; $("#result").classList.add("hidden");
   lastRetail = $("#retail").checked;
   setStatus(!$("#doSearch").checked ? "Читаю документ…" : lastRetail ? "Шукаю в прайсах і роздрібні ціни в інтернеті… це може зайняти 1–2 хв"
@@ -144,7 +145,7 @@ $("#run").onclick = async () => {
     render();
     setStatus("");
   } catch (e) { setStatus("⚠️ Помилка мережі. Спробуйте ще раз."); }
-  finally { $("#run").disabled = false; }
+  finally { finish(); $("#run").disabled = false; }
 };
 
 function chosen(r){ return (r.suppliers || [])[r.pick] || null; }
@@ -233,7 +234,7 @@ $("#toKp").onclick = () => {
   } catch (e) {}
   localStorage.setItem(PICK_KEY, JSON.stringify(map));
   window.cvitShell && window.cvitShell.updateBadge();
-  toast(`Додано в пропозицію: ${added}`);
+  toast(`Додано в пропозицію: ${added}`, "success");
   setTimeout(() => location.href = "/proposal", 600);
 };
 

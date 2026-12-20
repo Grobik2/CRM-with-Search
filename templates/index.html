@@ -1254,6 +1254,7 @@
       currentQuery = q;
       currentPage = page || 1;
       btn.disabled = true;
+      const finish = window.cvitUI.busy();
       status.textContent = "Шукаю…";
       try {
         const res = await fetch("/api/search?compare=true&q=" + encodeURIComponent(q) + "&page=" + currentPage + "&limit=" + PAGE_SIZE + filterParams(),{signal:requestController.signal});
@@ -1270,6 +1271,7 @@
         status.textContent = "Не вдалося виконати пошук. Спробуйте ще раз.";
         results.innerHTML = "";
       } finally {
+        finish();
         if(version===generation)btn.disabled = false;
       }
     }

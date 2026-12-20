@@ -1,5 +1,6 @@
 import {
   createApp,
+  nextTick,
   h,
   ref,
   computed,
@@ -17,12 +18,16 @@ type Job = {
   owner: number;
   expires: string | null;
   total?: number | null;
+  profit?: number | null;
+  deadline: string | null;
+  priority: string;
 };
 type State = {
   uid: number;
+  today: string;
   role: string;
   jobs: Job[];
-  people: { id: number; name: string }[];
+  people: { id: number; name: string; role: string }[];
   stages: string[];
 };
 type Save = (job: Job, stage: number) => Promise<number>;
@@ -34,13 +39,31 @@ class Board extends HTMLElement {
   }
 }
 customElements.define("cvit-projects", Board);
-const filters = reactive({ q: "", stage: "", scope: "all", list: false });
+type Changes = Pick<Job, "name" | "lead" | "priority" | "deadline" | "stage">;
+const priorities = new Map([
+  ["normal", "Звичайний"],
+  ["high", "Високий"],
+  ["urgent", "Терміновий"],
+]);
+const defaults = {
+  q: "",
+  stage: "",
+  scope: "all",
+  manager: "",
+  priority: "",
+  list: false,
+};
+const filters = reactive({ ...defaults });
+let filterOwner = 0;
 function mountProjects(
   root: HTMLElement,
   state: State,
   save: Save,
   money: Money,
+  edit: (job: Job, changes: Changes) => Promise<number>,
 ) {
+  if (filterOwner !== state.uid) Object.assign(filters, defaults);
+  filterOwner = state.uid;
   const host = new Board();
   root.replaceChildren(host);
   const tech = state.role === "installer";
@@ -53,7 +76,10 @@ function mountProjects(
     target = ref(-1);
   let dragging: Job | null = null;
   const last = state.stages.length - 1;
-  const active = computed(() => jobs.value.filter((j) => j.stage !== last));
+  const leads = state.people.filter((p) => p.role !== "installer");
+  const overdue = (j: Job) =>
+    j.stage !== last && !!j.deadline && j.deadline < state.today;
+  const active = computed(() => visible.value.filter((j) => j.stage !== last));
   const scopes = [
     { id: "all", label: "Усі", test: () => true },
     {
@@ -62,6 +88,7 @@ function mountProjects(
       test: (j: Job) => j.owner === state.uid || j.lead === state.uid,
     },
     { id: "active", label: "У роботі", test: (j: Job) => j.stage !== last },
+    { id: "late", label: "Прострочено", test: overdue },
     { id: "install", label: "Монтаж", test: (j: Job) => j.stage === 4 },
   ];
   const visible = computed(() => {
@@ -70,28 +97,38 @@ function mountProjects(
     return jobs.value.filter(
       (j) =>
         match(j) &&
+        (!filters.manager || j.lead === Number(filters.manager)) &&
+        (!filters.priority || j.priority === filters.priority) &&
         (!filters.stage || j.stage === Number(filters.stage)) &&
         (j.name + " " + lead(j) + " №" + j.id).toLowerCase().includes(q),
     );
   });
   function reset() {
+    filters.manager = filters.priority = "";
     filters.q = "";
     filters.stage = "";
     filters.scope = "all";
   }
-  async function move(j: Job, stage: number) {
-    if (tech || saving.value || j.stage === stage) return;
+  const editing = shallowRef<Job | null>(null);
+  const dialog = ref<HTMLDialogElement>();
+  function move(j: Job, stage: number) {
+    if (stage !== j.stage) return persist(j, stage);
+  }
+  async function persist(j: Job, stage: number, changes?: Changes) {
+    if (tech || saving.value) return;
     saving.value = j.id;
     error.value = "";
     notice.value = "";
     try {
-      const rev = await save(j, stage);
-      Object.assign(j, { stage, rev });
+      const rev = changes ? await edit(j, changes) : await save(j, stage);
+      Object.assign(j, changes, { stage, rev });
+      if (changes) dialog.value?.close();
       jobs.value = [j, ...jobs.value.filter((x) => x.id !== j.id)];
       notice.value =
         "№" + j.id + " · " + state.stages[stage] + " · Версія " + rev;
     } catch (e) {
-      error.value = e instanceof Error ? e.message : "Не вдалося змінити етап";
+      error.value =
+        e instanceof Error ? e.message : "Не вдалося зберегти проєкт";
     } finally {
       saving.value = 0;
     }
@@ -123,6 +160,175 @@ function mountProjects(
       ],
     );
   }
+  function choose(
+    label: string,
+    value: string,
+    choices: Map<string, string>,
+    set: (v: string) => void,
+  ) {
+    return h(
+      "select",
+      {
+        "aria-label": label,
+        value,
+        onChange: (e: Event) => set((e.target as HTMLSelectElement).value),
+      },
+      [
+        h("option", { value: "" }, label),
+        ...Array.from(choices, ([value, text]) => h("option", { value }, text)),
+      ],
+    );
+  }
+  function editor() {
+    const job = editing.value;
+    const canAssign =
+      job && (state.role === "admin" || job.owner === state.uid);
+    return h(
+      "dialog",
+      {
+        ref: dialog,
+        class: "kb-editor",
+        "aria-labelledby": "kb-title",
+        onCancel: (e: Event) => {
+          if (saving.value) e.preventDefault();
+        },
+        onClose: () => {
+          editing.value = null;
+          error.value = "";
+        },
+      },
+      job
+        ? [
+            h(
+              "form",
+              {
+                key: job.id,
+                onInput: (e: Event) => {
+                  const field = e.target as HTMLInputElement;
+                  switch (field.name) {
+                    case "name":
+                      job.name = field.value;
+                      break;
+                    case "lead":
+                      job.lead = Number(field.value);
+                      break;
+                    case "priority":
+                      job.priority = field.value;
+                      break;
+                    case "stage":
+                      job.stage = Number(field.value);
+                      break;
+                    case "deadline":
+                      job.deadline = field.value || null;
+                      break;
+                  }
+                },
+                onSubmit: (e: Event) => {
+                  e.preventDefault();
+                  const data = new FormData(e.target as HTMLFormElement);
+                  const name = String(data.get("name")).trim();
+                  if (!name) {
+                    error.value = "Вкажіть назву";
+                    return;
+                  }
+                  const stage = Number(data.get("stage"));
+                  persist(
+                    jobs.value.find((j) => j.id === job.id)!,
+                    stage,
+                    {
+                      name,
+                      stage,
+                      priority: String(data.get("priority")),
+                      lead: canAssign ? Number(data.get("lead")) : job.lead,
+                      deadline: String(data.get("deadline") || "") || null,
+                    },
+                  );
+                },
+              },
+              [
+                h("h2", { id: "kb-title" }, "Проєкт №" + job.id),
+                h("fieldset", { disabled: !!saving.value }, [
+                  h("label", [
+                    "Назва",
+                    h("input", {
+                      name: "name",
+                      required: true,
+                      maxlength: 160,
+                      value: job.name,
+                    }),
+                  ]),
+                  h("label", [
+                    "Відповідальний",
+                    h(
+                      "select",
+                      {
+                        name: "lead",
+                        value: job.lead,
+                        disabled: !canAssign,
+                        required: true,
+                      },
+                      [
+                        ...leads.map((p) =>
+                          h("option", { value: p.id }, p.name),
+                        ),
+                        !leads.some((p) => p.id === job.lead)
+                          ? h(
+                              "option",
+                              { value: job.lead, disabled: true },
+                              "Оберіть менеджера",
+                            )
+                          : null,
+                      ],
+                    ),
+                  ]),
+                  h("label", [
+                    "Етап",
+                    h(
+                      "select",
+                      { name: "stage", value: job.stage },
+                      state.stages.map((name, i) =>
+                        h("option", { value: i }, name),
+                      ),
+                    ),
+                  ]),
+                  h("label", [
+                    "Пріоритет",
+                    h(
+                      "select",
+                      { name: "priority", value: job.priority },
+                      Array.from(priorities, ([value, label]) =>
+                        h("option", { value }, label),
+                      ),
+                    ),
+                  ]),
+                  h("label", [
+                    "Виконати до",
+                    h("input", {
+                      name: "deadline",
+                      type: "date",
+                      value: job.deadline || "",
+                    }),
+                  ]),
+                  h("div", { role: "alert" }, error.value),
+                  h("footer", [
+                    h(
+                      "button",
+                      { type: "button", onClick: () => dialog.value?.close() },
+                      "Скасувати",
+                    ),
+                    h(
+                      "button",
+                      { type: "submit" },
+                      saving.value ? "Зберігаємо…" : "Зберегти",
+                    ),
+                  ]),
+                ]),
+              ],
+            ),
+          ]
+        : [],
+    );
+  }
   function card(j: Job) {
     const name = lead(j);
     return h(
@@ -152,15 +358,62 @@ function mountProjects(
           },
           [
             h("span", { class: "kb-number" }, "№" + j.id + " · v" + j.rev),
-            h("strong", j.name),
+            h("span", { class: "kb-title" }, [
+              h("strong", j.name),
+              h("span", { class: "kb-tags" }, [
+                j.priority && j.priority !== "normal"
+                  ? h(
+                      "small",
+                      { class: j.priority },
+                      priorities.get(j.priority),
+                    )
+                  : null,
+                j.deadline && j.stage !== last
+                  ? h(
+                      "small",
+                      { class: overdue(j) ? "late" : "due" },
+                      (overdue(j)
+                        ? "Прострочено · "
+                        : j.deadline === state.today
+                          ? "Сьогодні · "
+                          : "До ") + j.deadline.split("-").reverse().join("."),
+                    )
+                  : null,
+              ]),
+            ]),
             h("span", { class: "kb-lead" }, [
               h("i", { "aria-hidden": true }, name.slice(0, 1).toUpperCase()),
               name,
             ]),
-            tech ? null : h("b", money(j.total ?? null)),
+            tech
+              ? null
+              : h("span", { class: "kb-finance" }, [
+                  h("b", "КП " + money(j.total ?? null)),
+                  h(
+                    "small",
+                    { class: (j.profit ?? 0) < 0 ? "loss" : "" },
+                    "Плановий прибуток · " + money(j.profit ?? null),
+                  ),
+                ]),
           ],
         ),
         h("div", { class: "kb-state" }, [
+          !tech
+            ? h(
+                "button",
+                {
+                  class: "kb-edit",
+                  disabled: !!saving.value,
+                  "aria-label": "Редагувати проєкт №" + j.id,
+                  onClick: () => {
+                    error.value = "";
+                    editing.value = { ...j };
+                    nextTick(() => dialog.value?.showModal());
+                  },
+                },
+                "Редагувати",
+              )
+            : null,
           h(
             "div",
             {
@@ -198,7 +451,11 @@ function mountProjects(
     const items = visible.value.filter((j) => j.stage === id);
     if (
       !items.length &&
-      (filters.q.trim() || filters.scope !== "all" || filters.stage)
+      (filters.q.trim() ||
+        filters.scope !== "all" ||
+        filters.stage ||
+        filters.priority ||
+        filters.manager)
     )
       return null;
     return h(
@@ -239,6 +496,7 @@ function mountProjects(
         ? null
         : active.value.reduce((n, j) => n + j.total!, 0);
       return h("div", { class: "kb" }, [
+        tech ? null : editor(),
         h("div", { class: "kb-summary" }, [
           ...scopes.map((s) =>
             h(
@@ -255,7 +513,10 @@ function mountProjects(
           ),
           tech
             ? null
-            : h("span", ["Активні КП ", h("strong", money(subtotal))]),
+            : h("span", [
+                "Активні КП у вибірці ",
+                h("strong", money(subtotal)),
+              ]),
         ]),
         h("div", { class: "kb-tools" }, [
           h("input", {
@@ -266,6 +527,18 @@ function mountProjects(
             onInput: (e: Event) =>
               (filters.q = (e.target as HTMLInputElement).value),
           }),
+          choose(
+            "Усі менеджери",
+            filters.manager,
+            new Map(leads.map((p) => [String(p.id), p.name])),
+            (v) => (filters.manager = v),
+          ),
+          choose(
+            "Усі пріоритети",
+            filters.priority,
+            priorities,
+            (v) => (filters.priority = v),
+          ),
           selector(
             filters.stage,
             "Фільтр за етапом",
@@ -273,12 +546,20 @@ function mountProjects(
               filters.stage = v;
               if (
                 filters.scope === "install" ||
-                (filters.scope === "active" && v === String(last))
+                (["active", "late"].includes(filters.scope) &&
+                  v === String(last))
               )
                 filters.scope = "all";
             },
             true,
           ),
+          filters.q ||
+          filters.priority ||
+          filters.stage ||
+          filters.manager ||
+          filters.scope !== "all"
+            ? h("button", { onClick: reset }, "Скинути")
+            : null,
           h(
             "div",
             { class: "kb-switch" },

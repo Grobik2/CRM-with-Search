@@ -360,3 +360,124 @@ html[data-theme] .kb .kb-state select {
     scroll-behavior: smooth;
   }
 }
+.kb-tools {
+  flex-wrap: wrap;
+}
+.kb-tools select {
+  max-width: 210px;
+  text-overflow: ellipsis;
+}
+.kb-tools input {
+  min-width: 180px;
+}
+.kb-title,
+.kb-finance {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.kb-finance small {
+  color: var(--secondary);
+  font-size: 12px;
+}
+.kb-finance .loss,
+.kb-editor [role="alert"] {
+  color: #ce4753;
+}
+.kb-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.kb-tags:empty {
+  display: none;
+}
+.kb-tags small {
+  background: var(--well);
+  color: var(--secondary);
+  font-size: 12px;
+  border-radius: 7px;
+  padding: 4px 6px;
+}
+.kb-tags .high {
+  color: #83520e;
+  background: #fff1d2;
+}
+.kb-tags .late,
+.kb-tags .urgent {
+  color: #a62037;
+  background: #ffe4e9;
+}
+.kb .kb-edit {
+  width: 100%;
+  font-size: 13px;
+  color: var(--link);
+  padding: 7px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+}
+.kb-editor {
+  color: var(--ink);
+  background: var(--surface);
+  padding: 22px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  width: min(420px, 94vw);
+  margin: auto;
+  max-height: 94dvh;
+}
+.kb-editor::backdrop {
+  background: #11193677;
+  backdrop-filter: blur(3px);
+}
+.kb-editor h2 {
+  font-size: 19px;
+  margin: 0 0 16px;
+}
+.kb-editor fieldset,
+.kb-editor label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+  font-size: 14px;
+}
+.kb-editor fieldset {
+  gap: 14px;
+}
+.kb-editor :is(input, select) {
+  width: 100%;
+  font-size: 16px;
+  background: var(--well);
+}
+.kb-editor footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.kb-editor [type="submit"] {
+  background: #5449b6;
+  color: white;
+}
+@media (max-width: 700px) {
+  .kb-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .kb-tools select {
+    width: 100%;
+    max-width: none;
+    font-size: 14px;
+    padding: 10px 6px;
+  }
+  .kb-switch {
+    grid-row: auto;
+  }
+  .kb-tools input {
+    min-width: 0;
+  }
+  .kb-pages {
+    justify-content: center;
+  }
+}

@@ -97,6 +97,10 @@ function list() {
         return saved.rev;
       },
       money,
+      async (job, changes) => {
+        const saved = await api("/" + job.id + "/card", { ...changes, rev: job.rev }, "PATCH");
+        return saved.rev;
+      },
     );
     return;
   }
@@ -662,11 +666,13 @@ document.addEventListener("click", async (e) => {
   if (!el) return;
   $("#error").textContent = "";
   el.disabled = true;
+  const finish = window.cvitUI.busy();
   try {
     await action(el.dataset.fn);
   } catch (err) {
     report(err);
   } finally {
+    finish();
     el.disabled = false;
   }
 });
@@ -703,7 +709,7 @@ async function start() {
     }
   } else await show("list");
 }
-start().catch(report);
+start().catch(report).finally(window.cvitUI.busy());
 
 let counts = {},
   drafts = new Map();

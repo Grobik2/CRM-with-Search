@@ -55,6 +55,33 @@ class ProjectTests(unittest.TestCase):
         )
         self.j = p.create(self.data, self.u)["id"]
 
+    def test_project_card(self):
+        before = p.snapshot(self.j, self.u)
+        card = p.CardChange(rev=1, stage=2, name="Офіс", lead=2,
+                            priority="urgent", deadline="2026-12-18")
+        for actor in (self.other, self.tech):
+            with self.assertRaises(HTTPException) as forbidden:
+                p.change_card(self.j, card, actor)
+            self.assertEqual(forbidden.exception.status_code, 403)
+        self.assertEqual(p.change_card(self.j, card, self.u)["rev"], 2)
+        self.assertEqual(p.snapshot(self.j, self.u)["items"], before["items"])
+        with self.assertRaises(HTTPException) as stale:
+            p.change_card(self.j, card, self.u)
+        self.assertEqual(stale.exception.status_code, 409)
+        with self.assertRaises(HTTPException) as forbidden:
+            p.change_card(self.j, card.model_copy(update={"rev":2,"lead":1}), self.other)
+        self.assertEqual(forbidden.exception.status_code, 403)
+        db.ex("DROP TABLE job_cards")
+        p.init()
+        row = p.overview(self.other)["jobs"][0]
+        self.assertEqual((row["deadline"],row["priority"],row["profit"]),("2026-12-18","urgent",75))
+        tech = p.overview(self.tech)["jobs"][0]
+        self.assertNotIn("profit", tech)
+        self.assertNotIn("total", tech)
+        self.assertEqual(tech["deadline"], "2026-12-18")
+        p.change_stage(self.j, p.StageChange(stage=5, rev=2), self.u)
+        self.assertEqual(p.overview(self.u)["jobs"][0]["priority"], "urgent")
+
     def test_stage_change(self):
         before = p.snapshot(self.j, self.u)
         move = p.StageChange(stage=4, rev=before["rev"])

@@ -267,7 +267,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const fmt = v => new Intl.NumberFormat("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)||0);
 const money = v => fmt(v) + " грн";
 const num = v => (v === null || v === undefined || v === "" || isNaN(Number(v))) ? null : Number(v);
-function toast(t){ const d=document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2800); }
+function toast(message, kind){ window.cvitUI.notify(message, kind); }
 const api = async (url, opt={}) => { const r = await fetch(url, { credentials:"same-origin", ...opt }); let j = {}; try { j = await r.json(); } catch(e){} if (!r.ok && !j.message) j.message = "Помилка " + r.status; j._ok = r.ok; return j; };
 const post = (url, body) => api(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
 
@@ -315,7 +315,7 @@ $("#asJob").onclick=async()=>{
     const r=await post("/api/projects",{name,items:load(),meta,travel:project?.travel||0,expenses:project?.expenses||0});
     if(!r.id)throw Error("Не вдалося створити проєкт");
     dirty=false;clearTimeout(saveTimer);location.href="/proposal?project="+r.id;
-  }catch(e){toast(e.message)}
+  }catch(e){toast(e.message,"error")}
 };
 $("#appendDraft").onclick=()=>{
   const m=load(), draft=JSON.parse(localStorage.getItem(PICK_KEY)||"{}");
@@ -752,7 +752,7 @@ $("#laborForm").onsubmit = e => {
   save(m);
   labor.close();
   render();
-  toast("Роботу додано до пропозиції");
+  toast("Роботу додано до пропозиції", "success");
 };
 
 function addFound(i){
@@ -829,7 +829,7 @@ $("#tplSave").onclick = async () => {
   base.items = keys.map(k => { const p = m[k]; return { onec_ref: p.onec_ref || "", code: p.code || "", sku: p.sku || "", name: p.name, unit: p.unit || "шт",
     qty: p.qty || 1, purchase: num(p.price) || 0, retail: num(p.retail) || 0, discount_pct: num(p.discount_pct), markup_pct: num(p.markup), client_price: num(p.client_price) }; });
   const j = await post("/api/kp-templates", base);
-  if (!j.ok) { toast(j.message || "Не вдалося зберегти"); return; }
+  if (!j.ok) { toast(j.message || "Не вдалося зберегти", "error"); return; }
   meta.template_id = j.id; saveMeta(); await tplLoad(); toast(`Шаблон збережено (${j.items} поз.)`);
 };
 
@@ -882,20 +882,48 @@ function items(){
     markup: num(p.markup) === null ? (num(meta.tpl_markup) || 0) : p.markup,
     discount_pct: num(p.discount_pct) === null ? (num(meta.tpl_discount) || 0) : p.discount_pct }));
 }
-async function download(url, body, fallbackName){
-  const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body), credentials:"same-origin" });
-  if (!r.ok) { let m = "Помилка формування файлу"; try { m = (await r.json()).message || m; } catch(e){} toast(m); return; }
-  const cd = r.headers.get("Content-Disposition") || "", nm = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
-  const blob = await r.blob(), a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = nm; document.body.appendChild(a); a.click(); a.remove();
+async function download(button, url, body, fallbackName){
+  if (button.dataset.exporting) return;
+  const limit = url === "/api/export-kp" ? 1000 : 500;
+  if (body.items.length > limit && !confirm(
+    `У пропозиції ${body.items.length} позицій. Цей формат збереже лише перші ${limit}. Продовжити?`
+  )) return;
+  const finish = window.cvitUI.busy();
+  button.dataset.exporting = "true";
+  button.setAttribute("aria-busy","true");
+  button.disabled = true;
+  try {
+    const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), credentials:"same-origin" });
+    if (!r.ok) {
+      const error = await r.json().catch(()=>({}));
+      throw Error(error.message || "Не вдалося сформувати файл");
+    }
+    const blob = await r.blob();
+    if (!blob.size || blob.type !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") throw Error("Сервер не повернув файл Excel");
+    const cd = r.headers.get("Content-Disposition") || "";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href), 60000);
+    toast("Файл Excel сформовано", "success");
+  } catch (e) {
+    toast(e instanceof TypeError ? "Перевірте з’єднання із сервером" : e.message, "error");
+  } finally {
+    finish();
+    delete button.dataset.exporting;
+    button.removeAttribute("aria-busy");
+    button.disabled = !Object.keys(load()).length;
+  }
 }
 $("#kp").onclick = async () => {
   const it = items(); if (!it.length) return;
   if (it.some(p => !(sale(p) > 0)) && !confirm("У деяких позиціях ціна 0. Все одно сформувати КП?")) return;
-  await download("/api/export-selected", { items: it, customer_ref: meta.customer_ref || "", customer: meta.customer || "", note: meta.note || "", number: meta.number || "", template_id: meta.template_id || null }, "KP_CVIT.xlsx");
-  toast("КП завантажено");
+  await download($("#kp"), "/api/export-selected", { items: it, customer_ref: meta.customer_ref || "", customer: meta.customer || "", note: meta.note || "", number: meta.number || "", template_id: meta.template_id || null }, "KP_CVIT.xlsx");
 };
-$("#x1c").onclick = () => download("/api/export-1c", { items: items(), customer: meta.customer || "", customer_ref: meta.customer_ref || "", number: meta.number || "", template_id: meta.template_id || null }, "1C_import.xlsx");
+$("#x1c").onclick = () => download($("#x1c"), "/api/export-1c", { items: items(), customer: meta.customer || "", customer_ref: meta.customer_ref || "", number: meta.number || "", template_id: meta.template_id || null }, "1C_import.xlsx");
 
 function kpPayload(fmt){
   const map = load();
@@ -903,7 +931,7 @@ function kpPayload(fmt){
            customer: meta.customer || "", object: meta.object || "", number: meta.number || "", note: meta.note || "" };
 }
 function zeroOk(){ return !Object.values(load()).some(p => !(sale(p) > 0)) || confirm("У деяких позиціях ціна 0. Все одно сформувати КП?"); }
-$("#kp1c").onclick = async () => { if (!zeroOk()) return; await download("/api/export-kp", kpPayload("xlsx"), "KP.xlsx"); toast("КП завантажено"); };
+$("#kp1c").onclick = async () => { if (!zeroOk()) return; await download($("#kp1c"), "/api/export-kp", kpPayload("xlsx"), "KP.xlsx"); };
 $("#print").onclick = () => {
   if (Object.keys(load()).length > 1000) {
     toast("У документі може бути до 1000 позицій. Розділіть пропозицію.");
