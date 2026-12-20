@@ -3,6 +3,7 @@
 import asyncio
 from typing import Literal
 import project_views
+from crm import notifications
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
@@ -78,9 +79,6 @@ CREATE TABLE IF NOT EXISTS docs(
  id INTEGER PRIMARY KEY, job INTEGER, author INTEGER, stamp TEXT, name TEXT, data BLOB);
 CREATE TABLE IF NOT EXISTS events(
  id INTEGER PRIMARY KEY, actor INTEGER, action TEXT, job INTEGER, stamp TEXT);
-CREATE TABLE IF NOT EXISTS alerts(
- id INTEGER PRIMARY KEY, recipient INTEGER, stamp TEXT, msg TEXT, token TEXT, seen INTEGER DEFAULT 0,
- UNIQUE(recipient,token));
 CREATE TABLE IF NOT EXISTS recipes(
  id INTEGER PRIMARY KEY, keyword TEXT, title TEXT, factor REAL, item TEXT);
 CREATE TABLE IF NOT EXISTS observations(
@@ -425,6 +423,7 @@ def overview(u=user):
     rows = []
     tech = u["role"] == "installer"
     with db.connect() as c:
+        notices = notifications.feed(c, u, recent_only=True)
         for obj in project_views.visible(c, u, True, board=True).values():
             if obj["archived"] and u["role"] != "admin" and obj["owner"] != u["id"]:
                 continue
@@ -437,10 +436,7 @@ def overview(u=user):
         role=u["role"],
         uid=u["id"],
         people=db.q("SELECT id,name,role FROM users WHERE active=1 ORDER BY name"),
-        alerts=db.q(
-            "SELECT * FROM alerts WHERE recipient=? ORDER BY id DESC LIMIT 60",
-            (u["id"],),
-        ),
+        alerts=notices,
         telegram=bool(
             db.q1("SELECT 1 FROM dispatch WHERE enabled=1 AND user_id=?", (u["id"],))
         ),
@@ -573,6 +569,25 @@ def download(jid: int, fid: int, u=user):
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/notifications")
+def notification_center(u=user):
+    return notifications.center(u)
+
+
+@router.put("/notifications")
+def notification_preferences(data: notifications.Options, account: int, u=user):
+    notifications.check_account(account, u)
+    db.kv_set(notifications.key(u), data.model_dump_json())
+    return data
+
+
+@router.post("/notifications/seen")
+def notification_seen(data: notifications.Receipt, account: int, u=user):
+    notifications.check_account(account, u)
+    notifications.acknowledge(data, u)
+    return {"ok": True}
 
 
 @router.post("/alerts")
@@ -782,6 +797,11 @@ def poll_deadlines():
             )
         for j in c.execute("SELECT id,payload FROM jobs WHERE archived=0"):
             p = json.loads(j["payload"])
+            deadline = p.get("deadline")
+            if deadline and p["stage"] != 5 and deadline <= (today + timedelta(days=3)).isoformat():
+                label = "Прострочено" if deadline < today.isoformat() else "Виконати до"
+                alert(c, p["lead"], f'{label} {deadline} · №{j["id"]} · {p["name"]}',
+                      f'deadline:{j["id"]}:{deadline}:{today}')
             if (
                 p["stage"] < 3
                 and p["expires"]

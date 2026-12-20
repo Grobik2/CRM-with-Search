@@ -525,6 +525,7 @@ async function action(code) {
         (op === "seen"),
       {},
     );
+    window.dispatchEvent(new Event("cvit:alerts-refresh"));
     return show("alerts");
   }
   if (op === "lookup") {
@@ -709,6 +710,17 @@ async function start() {
     }
   } else await show("list");
 }
+window.addEventListener("cvit:alerts-seen", async () => {
+  if (!state) return;
+  try {
+    const fresh = await api();
+    if (fresh.uid !== state.uid) return;
+    state.alerts = fresh.alerts;
+    const button = $('[data-fn="tab:alerts"]');
+    if (button) button.textContent = "Сповіщення · " + fresh.alerts.filter(a=>!a.seen).length;
+    if (tab === "alerts") await show("alerts",true);
+  } catch (err) { report(err); }
+});
 start().catch(report).finally(window.cvitUI.busy());
 
 let counts = {},

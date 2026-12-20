@@ -326,7 +326,210 @@
     };
   }
 
+  let refreshBell, audio, soundOn=false;
+  function unlockBell() {
+    if (soundOn && audio?.state !== "running") enableAudio();
+  }
+  document.addEventListener("pointerdown",unlockBell);
+  document.addEventListener("keydown",unlockBell);
+  function enableAudio() {
+    try {
+      audio ||= new AudioContext();
+      audio.resume().catch(()=>{});
+    } catch {}
+  }
+  function chime() {
+    if (audio?.state !== "running" || document.hidden) return;
+    const at = audio.currentTime, oscillator = audio.createOscillator(), gain = audio.createGain();
+    oscillator.frequency.value = 740;
+    gain.gain.setValueAtTime(.001,at);
+    gain.gain.exponentialRampToValueAtTime(.08,at+.025);
+    gain.gain.exponentialRampToValueAtTime(.001,at+.32);
+    oscillator.connect(gain).connect(audio.destination);
+    oscillator.start(at);
+    oscillator.stop(at+.33);
+  }
+  function connectBell(sb, tb, me) {
+    const button = sb.querySelector(".cv-bell");
+    const more = tb.querySelector("[data-more]");
+    const url = "/api/projects/notifications";
+    const labels = {tasks:"Задачі",chats:"Чати",projects:"Проєкти",prices:"Ціни й наявність",other:"Інші події"};
+    let data, dialog, list, settings, feedback, version=0, saving=false, onlyNew=false;
+    function renderFeed() {
+      if (!dialog?.open || !data || !settings.hidden) return;
+      const all = dialog.querySelector("[data-read]");
+      all.disabled = !data.unread || saving;
+      dialog.querySelector("[data-count]").textContent = data.unread ? "Нових · "+data.unread : "Усе прочитано";
+      const fragment = document.createDocumentFragment();
+      for (const item of data.items) {
+        if (onlyNew && item.seen) continue;
+        const row = document.createElement(item.href?"a":"div");
+        if (item.href) row.href = item.href;
+        row.className = "bell-event" + (item.seen?"":" is-new");
+        const kind = document.createElement("strong"), stamp = document.createElement("time"), msg = document.createElement("span");
+        kind.textContent = labels[item.category];
+        stamp.textContent = item.stamp.slice(0,16).replace(/^(\d+)-(\d+)-(\d+)/,"$3.$2.$1");
+        msg.textContent = item.msg;
+        row.append(kind, stamp, msg);
+        fragment.append(row);
+      }
+      if (!fragment.childElementCount) fragment.append(onlyNew?"Нових подій немає":"Тут з’являться ваші сповіщення");
+      if (data.items.length === 60) fragment.append("Показано до 60 подій. Нові події йдуть першими.");
+      list.replaceChildren(fragment);
+    }
+    function drawBadge(n) {
+      for (const el of [button,more]) {
+        let tag=el.querySelector("[data-bell-count]");
+        if (!n) { tag?.remove(); continue; }
+        if (!tag) {
+          tag=document.createElement("span");
+          tag.className="sb-badge";
+          tag.dataset.bellCount="";
+          el.append(tag);
+        }
+        tag.textContent=n>99?"99+":n;
+      }
+      button.setAttribute("aria-label","Сповіщення"+(n?" · нових "+n:""));
+    }
+    async function refresh() {
+      if (!sb.isConnected || document.hidden || saving) return;
+      const seq=++version;
+      try {
+        const response=await fetch(url,{cache:"no-store"});
+        if (version!==seq || !sb.isConnected) return;
+        if ([401,403].includes(response.status)) {dialog?.close();hide();return;}
+        if (!response.ok) throw Error();
+        const next=await response.json();
+        if (version!==seq || !sb.isConnected) return;
+        if (next.account!==me.id) {dialog?.close();hide();return;}
+        const changed = !data || JSON.stringify(data)!==JSON.stringify(next);
+        if (data && next.options.sound && next.unread &&
+            (next.upto>data.upto || next.chat>data.chat)) chime();
+        data=next;
+        soundOn=data.options.sound;
+        drawBadge(data.unread);
+        showUnread(data.messages);
+        if (dialog?.open) {
+          if (feedback.dataset.offline) {feedback.textContent=""; delete feedback.dataset.offline;}
+          if (changed || !list.childNodes.length) renderFeed();
+        }
+      } catch {
+        if (seq!==version || !sb.isConnected) return;
+        if (dialog?.open) {
+          feedback.dataset.offline="true";
+          feedback.textContent="Не вдалося оновити сповіщення. Спробуйте ще раз.";
+        }
+      }
+    }
+    refreshBell=refresh;
+    async function write(verb,body) {
+      if (saving || !sb.isConnected) return;
+      saving=true;
+      version++;
+      dialog.querySelector("form").inert=true;
+      feedback.textContent="";
+      try {
+        const r=await fetch(url+(verb==="POST"?"/seen":"")+"?account="+me.id,{
+          method:verb,headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
+        });
+        if (!r.ok) throw Error();
+        if (verb==="PUT") {
+          data.options=body;
+          data=null;
+          list.replaceChildren();
+          dialog.querySelector("[data-read]").disabled=true;
+          toggle(false);
+        }
+        if (verb==="POST") window.dispatchEvent(new Event("cvit:alerts-seen"));
+      } catch {
+        feedback.textContent="Не вдалося зберегти. Перевірте з’єднання та повторіть спробу.";
+        return;
+      } finally {
+        saving=false;
+        dialog.querySelector("form").inert=false;
+      }
+      await refresh();
+    }
+    function toggle(edit) {
+      if (edit && !data) return;
+      const b=dialog.querySelector("[data-options]");
+      settings.hidden=!edit;
+      list.hidden=edit;
+      dialog.querySelector(".bell-tools").hidden=edit;
+      b.textContent=edit?"До подій":"Налаштувати";
+      if (!edit) {renderFeed();return;}
+      settings.replaceChildren();
+      for (const [key,text] of Object.entries({...labels,sound:"Звук нових подій"})) {
+        if (key==="chats" && me.rights?.chat===false) continue;
+        if (["prices","other"].includes(key) && me.role==="installer") continue;
+        const label=document.createElement("label"), input=document.createElement("input");
+        input.type="checkbox";
+        input.name=key;
+        input.checked=data.options[key];
+        if (key==="sound") input.onchange=()=>{
+          if(input.checked){enableAudio();setTimeout(chime,120);}
+        };
+        label.append(input,text);
+        settings.append(label);
+      }
+      const hint=document.createElement("p"), save=document.createElement("button");
+      hint.textContent="Налаштування діють у дзвіночку. Звук потребує взаємодії з відкритою вкладкою.";
+      save.type="submit";
+      save.className="primary";
+      save.textContent="Зберегти";
+      settings.append(hint,save);
+    }
+    button.onclick=()=>{
+      if (dialog?.open) return;
+      if (data?.options.sound) enableAudio();
+      sb.classList.remove("open");
+      dialog=document.createElement("dialog");
+      dialog.className="cv-inbox";
+      dialog.setAttribute("aria-labelledby","bell-title");
+      dialog.innerHTML=`<form>
+        <div class="bell-header"><h2 id="bell-title">Сповіщення</h2>
+          <button type="button" data-options>Налаштувати</button>
+          <button type="button" data-close aria-label="Закрити">×</button></div>
+        <div class="bell-tools">
+          <button type="button" data-count aria-pressed="false" title="Лише непрочитані">Лише нові</button>
+          <button type="button" data-read disabled>Прочитати все</button>
+          <button type="button" data-reload aria-label="Оновити">↻</button>
+        </div>
+        <p role="alert"></p>
+        <div class="bell-feed"></div>
+        <div class="bell-settings" hidden></div>
+      </form>`;
+      const get=s=>dialog.querySelector(s);
+      list=get(".bell-feed");
+      settings=get(".bell-settings");
+      feedback=get("[role=alert]");
+      get("[data-close]").onclick=()=>dialog.close();
+      get("[data-options]").onclick=()=>toggle(settings.hidden);
+      get("[data-reload]").onclick=refresh;
+      get("[data-count]").setAttribute("aria-pressed",String(onlyNew));
+      get("[data-count]").onclick=e=>{
+        onlyNew=!onlyNew;
+        e.currentTarget.setAttribute("aria-pressed",String(onlyNew));
+        renderFeed();
+      };
+      get("[data-read]").onclick=()=>data && write("POST",{upto:data.upto,chat:data.chat});
+      get("form").onsubmit=e=>{
+        e.preventDefault();
+        if (!data || settings.hidden) return;
+        const options={...data.options};
+        for (const el of settings.querySelectorAll("input")) options[el.name]=el.checked;
+        write("PUT",options);
+      };
+      dialog.oncancel=e=>{if(saving)e.preventDefault()};
+      dialog.onclose=e=>e.target.remove();
+      document.body.append(dialog);
+      dialog.showModal();
+      renderFeed();
+      refresh();
+    };
+  }
   function render(me) {
+    document.querySelector(".cv-inbox")?.remove();
     document.querySelector(".cv-settings")?.remove();
     if (document.querySelector(".cvit-sb")) document.querySelector(".cvit-sb").remove();
     if (document.querySelector(".cvit-tabbar")) document.querySelector(".cvit-tabbar").remove();
@@ -346,6 +549,10 @@
     sb.innerHTML = `
       <a class="sb-brand" href="/crm/"><div class="sb-logo">C</div><div><div class="sb-name">CVIT <span>CRM</span></div><div class="sb-sub">Робочий простір</div></div></a>
       <button class="sb-fold" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4h18v16H3z M9 4v16 M16 9l-3 3 3 3"/></svg></button>
+      <button type="button" class="cv-bell sb-theme" title="Сповіщення" aria-label="Сповіщення">
+        <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg></span>
+        <span class="bell-label">Сповіщення</span>
+      </button>
       <nav class="sb-nav" aria-label="Основна навігація">
         <button class="sb-item cv-tool" data-cvwork="search"><span class="ic">${icon(MAIN[3])}</span><span>Пошук у CRM</span><kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
@@ -426,6 +633,7 @@
       else location.href = "/crm/#profile";
     };
     document.body.classList.add("cvit-shell");
+    connectBell(sb,tb,me);
     refreshUnread();
     if(me.rights?.chat!==false) listenInbox();
     else inboxSocket?.close();
@@ -444,13 +652,10 @@
       tag.textContent=n>99?"99+":n;
     });
   }
-  async function refreshUnread() {
-    if (document.hidden || !document.querySelector('.cvit-sb a[href="/projects?chat"]') || location.pathname==="/projects") return;
-    try {
-      const r=await fetch("/api/projects/chat");
-      if(r.ok) showUnread(Object.values(await r.json()).reduce((a,b)=>a+b,0));
-    } catch {}
+  function refreshUnread() {
+    return refreshBell?.();
   }
+  window.addEventListener("cvit:alerts-refresh", refreshUnread);
   let inboxSocket;
   function listenInbox() {
     if (inboxSocket?.readyState < 2 || !document.querySelector('.cvit-sb a[href="/projects?chat"]')) return;
@@ -512,6 +717,9 @@
   }
   function hide() {
     requestVersion++;
+    refreshBell=null;
+    soundOn=false;
+    document.querySelector(".cv-inbox")?.remove();
     document.querySelector(".cv-settings")?.remove();
     appearance(defaults);
     delete document.body.dataset.accent;

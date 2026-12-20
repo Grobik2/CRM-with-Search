@@ -514,6 +514,8 @@ def do_transfer(task: dict, to_user: dict, actor: dict, reason: str = "") -> dic
             raise HTTPException(409,"Виконавець змінився. Оновіть задачу.")
         c.execute("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
                   (task["id"],None,actor["name"],text,db.now()))
+        if task["status"] != "done":
+            db.notify_assignment(c, to_user["id"], task["id"])
     new = db.get_task(task["id"])
     if bot:
         fire(bot.notify_transfer(new, old_assignee_id=task["assignee_id"], old_name=old_name,

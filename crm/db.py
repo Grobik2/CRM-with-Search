@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import secrets
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -72,6 +73,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS alerts(
+ id INTEGER PRIMARY KEY, recipient INTEGER, stamp TEXT, msg TEXT, token TEXT, seen INTEGER DEFAULT 0,
+ UNIQUE(recipient,token));
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -156,6 +160,13 @@ def get_task(task_id: int) -> dict | None:
     return project_store.q1(TASK_SELECT + " WHERE t.id=?", (task_id,))
 
 
+def notify_assignment(c, uid, tid):
+    c.execute(
+        "INSERT INTO alerts(recipient,stamp,msg,token) VALUES(?,?,?,?)",
+        (uid, now(), f"Призначено задачу №{tid}", f"assigned:{tid}:{secrets.token_hex(8)}"),
+    )
+
+
 def create_task(**f) -> int:
     ts = now()
     f.setdefault("created_at", ts)
@@ -163,7 +174,11 @@ def create_task(**f) -> int:
     cols = ", ".join(f.keys())
     marks = ", ".join("?" for _ in f)
     from . import project_store
-    return project_store.ex(f"INSERT INTO tasks ({cols}) VALUES ({marks})", tuple(f.values()))
+    with project_store.connect() as c:
+        tid = c.execute(f"INSERT INTO tasks ({cols}) VALUES ({marks})", tuple(f.values())).lastrowid
+        if f.get("assignee_id") and f.get("status") != "done":
+            notify_assignment(c, f["assignee_id"], tid)
+        return tid
 
 
 def assign_pending_tasks(user: dict) -> int:
@@ -180,6 +195,10 @@ def assign_pending_tasks(user: dict) -> int:
     with project_store.connect() as c:
         cur = c.execute(
             f"UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=? "
-            f"WHERE assignee_id IS NULL AND pending_tg_key IN ({marks})",
+            f"WHERE assignee_id IS NULL AND pending_tg_key IN ({marks}) RETURNING id,status",
             (user["id"], now(), *keys))
-        return cur.rowcount
+        rows = cur.fetchall()
+        for row in rows:
+            if row["status"] != "done":
+                notify_assignment(c, user["id"], row["id"])
+        return len(rows)

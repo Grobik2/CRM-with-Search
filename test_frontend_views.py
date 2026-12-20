@@ -246,3 +246,37 @@ class FrontendViews(unittest.TestCase):
         page.evaluate("cvitShell.hide()")
         self.assertTrue(page.locator(".dash-hero").is_visible())
         self.assertIsNone(page.locator("body").get_attribute("data-accent"))
+
+    def test_mobile_notification_center(self):
+        page = self.page
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html", body="<main></main>"))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(
+            json=dict(id=11, name="Ірина", role="admin", rights={"chat": False}, workspace={})))
+        event = dict(id=15, category="tasks", stamp="2026-12-20 12:22:00", seen=0,
+                     msg="<b>Задача</b>", href="/crm/?view=board#task-1")
+        receipts = []
+
+        def notifications(route):
+            if route.request.method == "POST":
+                receipts.append((route.request.url, route.request.post_data_json))
+                event["seen"] = 1
+                route.fulfill(json={})
+                return
+            route.fulfill(json=dict(account=11, items=[event], unread=1-event["seen"],
+                                    upto=15, chat=0, messages=0, options={"sound": False}))
+
+        page.route("https://crm.test/api/projects/notifications**", notifications)
+        page.goto("https://crm.test/crm/")
+        for name in ("shell.css", "theme.css"):
+            page.add_style_tag(path=ASSETS / name)
+        for name in ("theme.js", "shell.js"):
+            page.add_script_tag(path=ASSETS / name)
+        page.locator("[data-more] [data-bell-count]").click()
+        page.locator(".cv-bell").click()
+        self.assertIn("<b>Задача</b>", page.locator(".bell-event.is-new").inner_text())
+        page.locator(".cv-inbox [data-read]").click()
+        page.locator(".bell-event:not(.is-new)").wait_for()
+        self.assertEqual(receipts, [("https://crm.test/api/projects/notifications/seen?account=11",
+                                     {"upto": 15, "chat": 0})])
+        self.assertEqual(page.locator("[data-bell-count]").count(), 0)

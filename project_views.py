@@ -68,15 +68,24 @@ def init_cards(c, financial):
         save_card(c, row["id"], row["rev"], payload, financial(payload)["profit"])
 
 
-def visible(c, u, include_archived=False, board=False):
+def visible(c, u, include_archived=False, board=False, ids=None):
     uid = u["id"]
     where = [] if include_archived else ["j.archived=0"]
     args = []
+    if ids is not None:
+        keys = list(ids)
+        if len(keys) > 400:
+            return {k: v for start in range(0, len(keys), 400)
+                    for k, v in visible(c, u, include_archived, board, keys[start:start+400]).items()}
+        if not keys:
+            return {}
+        where.append("j.id IN (" + ",".join("?" for _ in keys) + ")")
+        args.extend(keys)
     if u["role"] != "admin":
         where.append(
             "(j.owner=? OR s.lead=? OR EXISTS(SELECT 1 FROM json_each(s.team) WHERE value=?))"
         )
-        args = [uid] * 3
+        args.extend([uid] * 3)
     sql = "SELECT j.id,j.owner,j.archived,j.rev,j.modified,s.name,s.stage,s.lead,s.team,s.expires"
     if not board or u["role"] != "installer":
         sql += ",s.total"
@@ -182,20 +191,26 @@ def orders(c, u, job):
         ), remaining, drafts.get(oid)
 
 
-def inbox(c, u, preview):
+def inbox(c, u, preview, *, center=False):
     # Authorize rooms and read their messages in the same SQLite snapshot.
-    rooms = """WITH rooms(room,label) AS (
-        SELECT 'team','team/0'
-        UNION ALL SELECT 'd:'||min(id,:uid)||':'||max(id,:uid),'dm/'||id
+    rooms = """WITH rooms(room,label,title) AS (
+        SELECT 'team','team/0','Команда'
+        UNION ALL SELECT 'd:'||min(id,:uid)||':'||max(id,:uid),'dm/'||id,name
         FROM users WHERE active=1 AND id<>:uid
-        UNION ALL SELECT 'g:'||g.id,'group/'||g.id FROM circles g
+        UNION ALL SELECT 'g:'||g.id,'group/'||g.id,g.name FROM circles g
         WHERE EXISTS(SELECT 1 FROM json_each(g.members) WHERE value=:uid)
-        UNION ALL SELECT 'p:'||j.id,'project/'||j.id
+        UNION ALL SELECT 'p:'||j.id,'project/'||j.id,s.name
         FROM jobs j JOIN job_summary s ON s.job=j.id AND s.rev=j.rev
         WHERE j.archived=0 AND (:admin OR j.owner=:uid OR s.lead=:uid
         OR EXISTS(SELECT 1 FROM json_each(s.team) WHERE value=:uid))
     ) """
     args = {"uid": u["id"], "admin": u["role"] == "admin"}
+    if center:
+        sql = rooms + """SELECT r.label,r.title,count(*) n,max(m.id) latest,max(m.stamp) stamp
+            FROM rooms r LEFT JOIN chat_seen s ON s.room=r.room AND s.uid=:uid
+            JOIN messages m ON m.room=r.room AND m.id>coalesce(s.upto,0) AND m.author<>:uid
+            GROUP BY r.label,r.title"""
+        return [dict(row) for row in c.execute(sql, args)]
     if preview:
         sql = rooms + """SELECT r.label,m.room,m.id,m.stamp,substr(m.body,1,90) snippet,
             EXISTS(SELECT 1 FROM messages x JOIN chat_links l ON l.mid=x.id

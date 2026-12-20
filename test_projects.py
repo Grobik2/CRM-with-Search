@@ -357,6 +357,44 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(p.overview(self.u)["alerts"], [])
         self.assertTrue(engine.search_product("Camera"))
 
+    def test_notification_center(self):
+        from datetime import date, timedelta
+        from crm import notifications as n
+        self.data.deadline = date.today() + timedelta(days=3)
+        self.data.rev = 1
+        p.update(self.j, self.data, self.u)
+        p.poll_deadlines()
+        p.poll_deadlines()
+        p.send_message("dm", 1, p.Message(body="Привіт"), self.other)
+        with p.db.connect() as c:
+            p.alert(c, 1, "Ціна 80 грн", f"2026-12-20:{self.j}:Site:ABC:80")
+        feed = n.center(self.u)
+        self.assertEqual(feed["unread"], 3)
+        self.assertEqual({x["category"] for x in feed["items"]}, {"projects","chats","prices"})
+        self.assertEqual(n.center({**self.u, "rights":{"chat":False}})["messages"], 0)
+        tech = {**self.u, "role":"installer"}
+        self.assertNotIn("prices", {x["category"] for x in n.center(tech)["items"]})
+        self.assertNotIn("Ціна 80", str(p.overview(tech)["alerts"]))
+        p.send_message("dm", 1, p.Message(body="Нове"), self.other)
+        db.create_task(title="Доставка", assignee_id=1)
+        n.acknowledge(n.Receipt(upto=feed["upto"],chat=feed["chat"]), self.u)
+        latest = n.center(self.u)
+        self.assertEqual(latest["unread"], 2)
+        self.assertEqual(latest["messages"], 2)
+        self.assertEqual(p.inbox(self.u), {"dm/2":2})
+        n.acknowledge(n.Receipt(upto=latest["upto"],chat=latest["chat"]), self.u)
+        self.assertEqual(n.center(self.u)["unread"], 0)
+        self.assertEqual(p.inbox(self.u), {"dm/2":2})
+        self.assertEqual(n.center(self.other)["unread"], 0)
+        p.notification_preferences(n.Options(chats=False, sound=True), 1, self.u)
+        p.send_message("dm", 1, p.Message(body="Ще одне"), self.other)
+        self.assertEqual(n.center(self.u)["unread"], 0)
+        self.assertTrue(n.center(self.u)["options"].sound)
+        with self.assertRaises(HTTPException):
+            p.notification_seen(n.Receipt(upto=1,chat=0), 2, self.u)
+        p.change_stage(self.j, p.StageChange(stage=5,rev=2), self.u)
+        self.assertFalse(any(x["category"]=="projects" for x in n.center(self.u)["items"]))
+
     def test_chat(self):
         m = p.Message(body="Привіт")
         mid = p.send_message("dm", 3, m, self.u)["id"]

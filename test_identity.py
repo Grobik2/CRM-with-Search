@@ -168,6 +168,15 @@ def exercise_tasks(case, admin, worker, uid):
     case.assertEqual(result.status_code, 200, result.text)
     tid = result.json()["id"]
     path = f"/api/tasks/{tid}"
+    if sales_store.DSN:
+        from crm import notifications
+        actor = {"id":uid,"role":"member"}
+        projects.send_message("dm", uid, projects.Message(body="Оновлення"), {"id":owner,"role":"admin"})
+        center = notifications.center(actor)
+        case.assertEqual(center["messages"],1)
+        case.assertTrue(any(a["href"].endswith(f"#task-{tid}") for a in center["items"]))
+        notifications.acknowledge(notifications.Receipt(upto=center["upto"],chat=center["chat"]),actor)
+        case.assertEqual(notifications.center(actor)["unread"],0)
     case.assertEqual(worker.get("/api/tasks?q=ST4000").json()[0]["id"], tid)
     case.assertGreaterEqual(worker.get("/api/tasks/counts").json()["overdue"], 1)
     case.assertTrue(
