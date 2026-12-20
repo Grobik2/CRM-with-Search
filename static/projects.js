@@ -84,6 +84,13 @@ async function reload() {
     .join("");
 }
 function list() {
+  if (tab === "list" && window.mountProjects) {
+    window.mountProjects(screenEl, state, async (job, stage) => {
+      const saved = await api("/" + job.id + "/stage", { stage, rev: job.rev }, "PATCH");
+      return saved.rev;
+    }, money);
+    return;
+  }
   const jobs = state.jobs.filter((j) => !!j.archived === (tab === "bin"));
   const active = jobs.filter((j) => j.stage !== 5);
   screenEl.innerHTML =

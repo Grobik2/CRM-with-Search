@@ -54,6 +54,23 @@ class ProjectTests(unittest.TestCase):
         )
         self.j = p.create(self.data, self.u)["id"]
 
+    def test_stage_change(self):
+        before = p.snapshot(self.j, self.u)
+        move = p.StageChange(stage=4, rev=before["rev"])
+        for actor in (self.tech, self.other):
+            with self.assertRaises(HTTPException) as denied:
+                p.change_stage(self.j, move, actor)
+            self.assertEqual(denied.exception.status_code, 403)
+        result = p.change_stage(self.j, move, self.u)
+        self.assertEqual(result["rev"], before["rev"] + 1)
+        self.assertEqual(p.snapshot(self.j, self.u), {**before, "rev":result["rev"], "stage":4})
+        self.assertEqual(p.overview(self.tech)["jobs"][0]["stage"],4)
+        self.assertNotIn("total",p.overview(self.tech)["jobs"][0])
+        with self.assertRaises(HTTPException) as stale:
+            p.change_stage(self.j, p.StageChange(stage=1,rev=move.rev), self.u)
+        self.assertEqual(stale.exception.status_code,409)
+        self.assertEqual(p.snapshot(self.j,self.u)["stage"],4)
+
     def test_costs(self):
         f = p.detail(self.j, self.u)["finance"]
         self.assertEqual((f["total"], f["profit"], f["work"]), (315, 75, 75))

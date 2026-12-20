@@ -2,7 +2,7 @@
   "name": "cvit-dashboard",
   "private": true,
   "scripts": {
-    "build": "tsc --noEmit --strict --target es2020 --moduleResolution bundler --module esnext dashboard.ts && esbuild dashboard.ts --bundle --format=iife --target=es2020 --minify --define:__VUE_OPTIONS_API__=false --define:__VUE_PROD_DEVTOOLS__=false --define:__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false --outfile=../crm/static/dashboard.js"
+    "build": "tsc --noEmit --strict --target es2020 --moduleResolution bundler --module esnext dashboard.ts kanban.ts && esbuild dashboard.ts kanban.ts --bundle --format=iife --target=es2020 --minify --define:__VUE_OPTIONS_API__=false --define:__VUE_PROD_DEVTOOLS__=false --define:__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false --outdir=../crm/static"
   },
   "dependencies": {
     "vue": "3.5.48"

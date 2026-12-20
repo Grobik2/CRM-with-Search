@@ -270,6 +270,23 @@ def update(jid: int, data: Estimate, u=user):
         return write(c, u, data, jid)
 
 
+class StageChange(BaseModel):
+    rev: int = Field(ge=1)
+    stage: int = Field(ge=0, lt=len(STAGES))
+
+
+@router.patch("/{jid:int}/stage")
+def change_stage(jid: int, data: StageChange, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        _, payload = read(c, jid, u)
+        # Keep the estimate on the server and use the same revision check,
+        # history and team notifications as a full project edit.
+        estimate = Estimate(**{**payload, "stage": data.stage, "rev": data.rev})
+        return write(c, u, estimate, jid)
+
+
 @router.post("/{jid:int}/copy")
 def copy_job(jid: int, rev: int, files: bool = False, u=user):
     manager(u)
