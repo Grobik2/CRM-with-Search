@@ -45,7 +45,12 @@ services:
       - logos:/app/static/kp_logos
 volumes:
   postgres:
+    name: ${CVIT_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_postgres
   state:
+    name: ${CVIT_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_state
   portals:
+    name: ${CVIT_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_portals
   prices:
+    name: ${CVIT_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_prices
   logos:
+    name: ${CVIT_VOLUME_PREFIX:-${COMPOSE_PROJECT_NAME}}_logos
