@@ -23,7 +23,7 @@ class LicenseTest(unittest.TestCase):
                     shutil.copyfile(src, dest / src.relative_to(root))
             env = {k: v for k, v in os.environ.items() if k.upper() in {
                 "PATH", "SYSTEMROOT", "HOME", "USERPROFILE", "TEMP", "TMP", "LOCALAPPDATA", "LANG"}}
-            env.update(CRM_COMPANY_ID="sample", CRM_ADMIN_PASSWORD=secrets.token_urlsafe(),
+            env.update(CRM_COMPANY_ID="sample", CRM_ADMIN_LOGIN="office-admin", CRM_ADMIN_PASSWORD=secrets.token_urlsafe(),
                        SYNC_INTERVAL_HOURS="0", PYTHONUTF8="1", PYTHON_DOTENV_DISABLED="1")
             public = subprocess.check_output(
                 [sys.executable, "issue_license.py", "--key", "../issuer", "--init"],
@@ -38,6 +38,7 @@ def exercise():
     from fastapi.testclient import TestClient
     from app import app
     from crm import licensing as lic
+    from crm.first_run import verify
     check = unittest.TestCase()
     now = lic.today()
 
@@ -48,8 +49,12 @@ def exercise():
             "--modules", "finance"], text=True).strip()
 
     endpoint = "/crm/api/manage/license"
-    login = dict(login="admin", password=os.environ["CRM_ADMIN_PASSWORD"])
+    login = dict(login=os.environ["CRM_ADMIN_LOGIN"], password=os.environ["CRM_ADMIN_PASSWORD"])
     with TestClient(app) as client:
+        trial = verify(client, company="sample", code="", **login)
+        check.assertEqual(trial["plan"], "Пробна")
+        check.assertFalse(trial["warning"])
+        check.assertEqual(client.get("/crm/api/me").status_code, 401)
         client.post("/crm/api/login", json=login).raise_for_status()
         check.assertEqual(client.get(endpoint).json()["days"], 14)
         with patch.object(lic, "today", return_value=now + timedelta(days=13)):
@@ -59,7 +64,15 @@ def exercise():
             check.assertEqual(client.post("/api/projects", json={"name": "test"}).status_code, 403)
         check.assertEqual(client.put(endpoint, json={"code": issue("other")}).status_code, 422)
         code = issue()
-        info = client.put(endpoint, json={"code": code}).raise_for_status().json()
+        wrong = verify(client, company="sample", code=issue("other"), **login)
+        check.assertTrue(wrong["warning"])
+        check.assertEqual(wrong["plan"], "Пробна")
+        paid = verify(client, company="sample", code=code, **login)
+        check.assertEqual(paid["plan"], "Team")
+        check.assertFalse(paid["warning"])
+        check.assertEqual(client.get("/crm/api/me").status_code, 401)
+        client.post("/crm/api/login", json=login).raise_for_status()
+        info = client.get(endpoint).raise_for_status().json()
         check.assertEqual(info["modules"], ["finance"])
         for section in ("chat", "groups", "warehouse", "orders", "dashboard"):
             check.assertEqual(client.get("/api/projects/" + section).status_code, 403)
