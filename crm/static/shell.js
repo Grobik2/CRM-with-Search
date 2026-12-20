@@ -5,7 +5,117 @@
   ios.rel="apple-touch-icon";ios.href="/static/cvit-192.png";document.head.append(ios);
   const link = document.createElement("link");
   link.rel="manifest"; link.href="/static/cvit.webmanifest"; document.head.append(link);
-  if (window.isSecureContext && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(()=>{});
+  if (window.isSecureContext && "serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js",{updateViaCache:"none"}).catch(()=>{});
+  // Register before the profile request finishes so the install event is not lost.
+  const standalone=matchMedia("(display-mode: standalone)");
+  const runningAsApp=()=>standalone.matches || navigator.standalone===true;
+  let installEvent=null,installed=false;
+  const iosDevice=/iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform==="MacIntel" && navigator.maxTouchPoints>1);
+  function updateInstall(){
+    const entry=document.querySelector(".sb-install");
+    if(entry)entry.hidden=installed||runningAsApp();
+    const prompt=document.querySelector(".cv-install [data-prompt]");
+    if(prompt)prompt.hidden=!installEvent||!window.isSecureContext;
+  }
+  window.addEventListener("beforeinstallprompt",event=>{
+    event.preventDefault();
+    installEvent=event;
+    updateInstall();
+  });
+  window.addEventListener("appinstalled",()=>{
+    installed=true;
+    installEvent=null;
+    updateInstall();
+    document.querySelector(".cv-install")?.close();
+    window.cvitUI?.notify("CRM встановлено","success");
+  });
+  standalone.addEventListener?.("change",updateInstall);
+  function installHelp(){
+    if(runningAsApp()||installed)return;
+    const dlg=document.createElement("dialog");
+    dlg.className="cv-work cv-install";
+    dlg.setAttribute("aria-labelledby","cv-install-title");
+    const apple=`<h3>iPhone та iPad</h3>
+      <p>Відкрийте CRM у Safari. Натисніть «Поширити» → «На Початковий екран». Якщо є перемикач «Відкрити як вебпрограму», увімкніть його. Натисніть «Додати».</p>`;
+    const android=`<h3>Android</h3>
+      <p>У Chrome відкрийте меню ⋮ та виберіть «Установити й створити ярлик» → «Установити». Назва пункту залежить від версії браузера.</p>`;
+    dlg.innerHTML=`<div class="cv-head"><strong id="cv-install-title">Застосунок CVIT CRM</strong>
+        <button type="button" aria-label="Закрити">×</button></div>
+      ${!window.isSecureContext?'<p class="cv-insecure">Ви підключені через HTTP. Для повної версії застосунку на телефоні відкрийте HTTPS-адресу CRM з довіреним сертифікатом. За цією адресою офлайн-сторінка недоступна.</p>':""}
+      <button type="button" class="primary" data-prompt hidden>Встановити CRM</button>
+      ${iosDevice?apple+android:android+apple}
+      <h3>Комп’ютер</h3><p>У Chrome або Edge скористайтеся значком встановлення в адресному рядку, якщо він доступний.</p>
+      <small>Для перегляду й збереження даних потрібен зв’язок із сервером компанії.</small>
+      <p role="status"></p>`;
+    dlg.querySelector("[aria-label]").onclick=()=>dlg.close();
+    const button=dlg.querySelector("[data-prompt]");
+    button.onclick=async()=>{
+      const event=installEvent;
+      if(!event)return;
+      installEvent=null;
+      button.hidden=true;
+      try{
+        await event.prompt();
+        const choice=await event.userChoice;
+        if(choice.outcome==="accepted")dlg.close();
+      }catch{
+        dlg.querySelector("[role=status]").textContent="Скористайтеся меню браузера для встановлення.";
+      }
+    };
+    dlg.onclose=()=>dlg.remove();
+    document.body.append(dlg);
+    updateInstall();
+    dlg.showModal();
+  }
+
+  // The server may still be reachable over the office LAN when the OS reports offline.
+  let probe, retryTimer;
+  function reachable(){
+    clearTimeout(retryTimer);
+    probe?.abort();
+    probe=null;
+    const banner=document.querySelector(".cv-connection");
+    if(!banner)return;
+    banner.remove();
+    window.cvitUI?.notify("Зв’язок із CRM відновлено. Перевірте останні зміни.","success");
+    if(!document.querySelector(".cvit-sb"))load();
+    else {
+      refreshUnread();
+      listenInbox();
+      window.dispatchEvent(new Event("cvit:inbox"));
+    }
+  }
+  async function checkConnection(){
+    clearTimeout(retryTimer);
+    probe?.abort();
+    const controller=probe=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),5000);
+    const retry=document.querySelector(".cv-connection button");
+    if(retry)retry.disabled=true;
+    try{
+      const r=await fetch("/sw.js",{cache:"no-store",signal:controller.signal,redirect:"error"});
+      if(probe!==controller)return;
+      if(r.ok && /javascript/i.test(r.headers.get("content-type")||""))return reachable();
+    }catch{
+      if(probe!==controller)return;
+    }finally{clearTimeout(timer);}
+    probe=null;
+    if(!retry){
+      const banner=document.createElement("div");
+      banner.className="cv-connection";
+      banner.setAttribute("role","status");
+      banner.innerHTML='<span>Немає зв’язку з CRM. Зміни можуть не зберегтися.</span><button type="button">Перевірити</button>';
+      banner.querySelector("button").onclick=checkConnection;
+      document.body.append(banner);
+    }else retry.disabled=false;
+    if(!document.hidden)retryTimer=setTimeout(checkConnection,15000);
+  }
+  window.addEventListener("offline",checkConnection);
+  window.addEventListener("online",checkConnection);
+  document.addEventListener("visibilitychange",()=>{
+    if(!document.hidden && document.querySelector(".cv-connection"))checkConnection();
+  });
   const paths = [
     "M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z",
     "M4 4h16v16H4z M8 9l2 2 5-5 M8 16h8",
@@ -698,6 +808,7 @@
         if (!response.ok) throw Error();
         const next=await response.json();
         if (version!==seq || !sb.isConnected) return;
+        if(document.querySelector(".cv-connection"))reachable();
         if (next.account!==me.id) {dialog?.close();hide();return;}
         const changed = !data || JSON.stringify(data)!==JSON.stringify(next);
         if (data && next.options.sound && next.unread &&
@@ -710,8 +821,9 @@
           if (feedback.dataset.offline) {feedback.textContent=""; delete feedback.dataset.offline;}
           if (changed || !list.childNodes.length) renderFeed();
         }
-      } catch {
+      } catch (e) {
         if (seq!==version || !sb.isConnected) return;
+        if(e instanceof TypeError && !probe&&!document.querySelector(".cv-connection"))checkConnection();
         if (dialog?.open) {
           feedback.dataset.offline="true";
           feedback.textContent="Не вдалося оновити сповіщення. Спробуйте ще раз.";
@@ -846,6 +958,7 @@
     sb.className = "cvit-sb";
     sb.innerHTML = `
       <a class="sb-brand" href="/crm/"><div class="sb-logo">C</div><div><div class="sb-name">CVIT <span>CRM</span></div><div class="sb-sub">Робочий простір</div></div></a>
+      <button type="button" class="sb-close" aria-label="Закрити меню">×</button>
       <button class="sb-fold" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4h18v16H3z M9 4v16 M16 9l-3 3 3 3"/></svg></button>
       <button type="button" class="cv-bell sb-theme" title="Сповіщення" aria-label="Сповіщення">
         <span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 6-3 8h18c0-2-3-2-3-8M10 20a2.5 2.5 0 0 0 4 0M12 2v1"/></svg></span>
@@ -866,6 +979,9 @@
         ${tech?"":'<div class="sb-sec">Інструменти</div>'+item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
       </nav>
+      <button type="button" class="sb-theme sb-install" title="Встановити CRM" aria-label="Встановити CRM" hidden>
+        <span class="ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span><span>Встановити CRM</span>
+      </button>
       <button type="button" class="sb-theme sb-preferences" title="Мій простір" aria-label="Мій простір"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg></span><span>Мій простір</span></button>
       <button type="button" class="sb-theme sb-palette" title="Перемкнути світлу / темну тему"></button>
       <div class="sb-user" title="Мій профіль і фото">${av}
@@ -893,7 +1009,13 @@
       compact(flag);
       try{localStorage.setItem(pref,flag?"1":"0")}catch{}
     };
+    sb.id="cv-sidebar";
+    sb.querySelector(".sb-install").onclick=()=>{
+      sb.classList.remove("open");
+      installHelp();
+    };
     document.body.prepend(sb);
+    updateInstall();
     const selected=sb.querySelector(".sb-item.active");
     if(selected)selected.scrollIntoView({block:"nearest",inline:"nearest"});
     const bd = document.createElement("div");
@@ -903,15 +1025,43 @@
 
     const tb = document.createElement("div");
     tb.className = "cvit-tabbar";
-    tb.innerHTML = nav.filter(x => !["/excel","/proposal","/projects"].includes(x.href)).map(x => `<a href="${x.href}" class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
+    tb.setAttribute("role","navigation");
+    tb.setAttribute("aria-label","Швидкі переходи");
+    tb.innerHTML = nav.filter(x => !["/excel","/proposal"].includes(x.href)).map(x => `<a href="${x.href}" ${current(x)?'aria-current="page"':""} class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
         ${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`).join("") +
-      `<button type="button" data-more><span class="ic">☰</span>Ще</button>`;
+      `<button type="button" data-more aria-controls="cv-sidebar" aria-expanded="false"><span class="ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span>Ще</button>`;
     document.body.appendChild(tb);
-    tb.querySelector("[data-more]").onclick = () => {
+    sb.querySelector(".sb-close").onclick=()=>bd.click();
+    const moreButton=tb.querySelector("[data-more]");
+    new MutationObserver(()=>{
+      moreButton.setAttribute("aria-expanded",String(sb.classList.contains("open")));
+    }).observe(sb,{attributes:true,attributeFilter:["class"]});
+    let swipe;
+    sb.addEventListener("touchstart",e=>{
+      swipe=e.touches.length===1?e.touches[0]:null;
+    },{passive:true});
+    sb.addEventListener("touchend",e=>{
+      if(!swipe||!sb.classList.contains("open"))return;
+      const end=e.changedTouches[0], dx=swipe.clientX-end.clientX;
+      if(dx>65 && dx>2*Math.abs(swipe.clientY-end.clientY))bd.click();
+      swipe=null;
+    },{passive:true});
+    moreButton.onclick = () => {
       sb.classList.add("open");
-      (selected||sb.querySelector(".sb-brand")).focus();
+      const active=selected||sb.querySelector(".sb-item");
+      active.focus({preventScroll:true});
+      active.scrollIntoView({block:"nearest"});
     };
-    sb.onkeydown=e=>{if(e.key==="Escape"&&sb.classList.contains("open"))bd.click()};
+    sb.onkeydown=e=>{
+      if(!sb.classList.contains("open") || !matchMedia("(max-width:900px)").matches)return;
+      if(e.key==="Escape")bd.click();
+      if(e.key==="Tab"){
+        const entries=[...sb.querySelectorAll("button:not(:disabled),a[href]")].filter(el=>el.getClientRects().length);
+        const first=entries[0],last=entries[entries.length-1];
+        if(e.shiftKey && e.target===first){e.preventDefault();last.focus();}
+        else if(!e.shiftKey && e.target===last){e.preventDefault();first.focus();}
+      }
+    };
 
     const themeBtn = sb.querySelector(".sb-palette");
     const themeLabel = () => {
@@ -1012,10 +1162,17 @@
       if (version !== requestVersion) return;
       render(me);
       company.then(brand);
-    } catch (e) { if (version === requestVersion) hide(); }
+    } catch (e) {
+      if (version === requestVersion && !probe && !document.querySelector(".cv-connection"))checkConnection();
+    }
   }
   function hide() {
     requestVersion++;
+    document.querySelector(".cv-install")?.close();
+    clearTimeout(retryTimer);
+    probe?.abort();
+    probe=null;
+    document.querySelector(".cv-connection")?.remove();
     refreshBell=null;
     soundOn=false;
     document.querySelector(".cv-inbox")?.remove();

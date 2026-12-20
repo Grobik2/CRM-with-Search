@@ -455,7 +455,9 @@ class FrontendViews(unittest.TestCase):
         self.assertEqual(profile["workspace"]["widgets"][0], "actions")
         mount()
         self.assertEqual(widgets.first.get_attribute("data-widget"), "actions")
-        self.assertEqual(widgets.first.bounding_box()["y"], widgets.nth(1).bounding_box()["y"])
+        # Compare the same layout frame, even during the page entrance animation.
+        self.assertTrue(widgets.evaluate_all(
+            "nodes=>nodes[0].getBoundingClientRect().top===nodes[1].getBoundingClientRect().top"))
         self.assertEqual(page.locator(".dash-metrics").count(), 0)
         self.assertEqual(page.locator(".dash-row").count(), 3)
         page.locator(".dash-more").click()
@@ -478,3 +480,89 @@ class FrontendViews(unittest.TestCase):
         self.assertEqual(widgets.first.get_attribute("data-widget"), "greeting")
         self.assertEqual(page.locator(".dash-metrics").count(), 1)
         self.assertEqual(page.locator('.dash a[href="/search"], .dash a[href*="chat"]').count(), 0)
+
+    def test_mobile_install_and_reconnect(self):
+        page = self.page
+        page.set_viewport_size({"width": 320, "height": 660})
+        profile = dict(id=11, name="Ірина", role="member", rights={"chat": True}, workspace={})
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html", body="<textarea></textarea>"))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json=profile))
+        page.route("https://crm.test/api/projects/notifications", lambda r: r.fulfill(status=503))
+        page.goto("https://crm.test/crm/")
+        for name in ("shell.css", "theme.css"):
+            page.add_style_tag(path=ASSETS / name)
+        for name in ("theme.js", "shell.js"):
+            page.add_script_tag(path=ASSETS / name)
+        page.locator('textarea').fill("Незбережена чернетка")
+        bar = page.locator(".cvit-tabbar")
+        bar.wait_for()
+        self.assertTrue(bar.evaluate("b=>b.scrollWidth<=b.clientWidth"))
+        self.assertTrue(bar.evaluate("b=>[...b.children].every(x=>x.clientHeight>=44 && x.clientWidth>=44)"))
+        self.assertEqual(bar.locator('[href="/projects"]').count(), 1)
+        self.assertEqual(bar.locator('[aria-current="page"]').get_attribute("href"), "/crm/")
+        page.evaluate("""() => {
+          const e=new Event('beforeinstallprompt',{cancelable:true});
+          e.prompt=async()=>window.asked=true;
+          e.userChoice=Promise.resolve({outcome:'accepted'});
+          window.dispatchEvent(e);
+        }""")
+        page.locator("[data-more]").click()
+        page.locator(".sb-install").click()
+        page.locator(".cv-install [data-prompt]").click()
+        page.locator(".cv-install").wait_for(state="detached")
+        self.assertTrue(page.evaluate("window.asked"))
+        page.evaluate("dispatchEvent(new Event('appinstalled'))")
+        page.locator("[data-more]").click()
+        self.assertFalse(page.locator(".sb-install").is_visible())
+        self.assertEqual(page.locator("[data-more]").get_attribute("aria-expanded"), "true")
+        page.keyboard.press("Escape")
+        page.locator(".cvit-sb.open").wait_for(state="detached")
+        page.route("https://crm.test/sw.js", lambda r: r.abort())
+        page.evaluate("dispatchEvent(new Event('offline'))")
+        page.locator(".cv-connection").wait_for()
+        page.route("https://crm.test/sw.js", lambda r: r.fulfill(content_type="application/javascript", body="// OK"))
+        page.locator(".cv-connection button").click()
+        page.locator(".cv-connection").wait_for(state="detached")
+        self.assertEqual(page.locator("textarea").input_value(), "Незбережена чернетка")
+        page.evaluate("window.cvitShell.refresh()")
+        self.assertEqual(bar.locator("button[data-more]").count(), 1)
+
+    def test_service_worker_offline_navigation(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+
+        worker = (ASSETS.parents[1] / "static" / "sw.js").read_bytes()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                script = self.path == "/sw.js"
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript" if script else "text/html")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(worker if script else b"<main>CRM</main>")
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}"
+        page = self.page
+        page.goto(base + "/crm/")
+        page.evaluate("navigator.serviceWorker.register('/sw.js').then(()=>true)")
+        page.wait_for_function("!!navigator.serviceWorker.controller")
+        page.context.set_offline(True)
+        response = page.goto(base + "/projects?job=7")
+        self.assertEqual(response.status, 503)
+        self.assertEqual(page.locator("h1").inner_text(), "Сервер недоступний")
+        self.assertFalse(page.evaluate("fetch('/api/projects').then(()=>true,()=>false)"))
+        self.assertFalse(page.evaluate("fetch('/api/projects',{method:'POST'}).then(()=>true,()=>false)"))
+        self.assertEqual(page.evaluate("caches.keys()"), [])
+        page.context.set_offline(False)
+        page.get_by_role("button", name="Спробувати знову").click()
+        page.locator("main").get_by_text("CRM", exact=True).wait_for()
+        self.assertEqual(page.url, base + "/projects?job=7")

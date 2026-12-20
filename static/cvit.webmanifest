@@ -2,6 +2,13 @@
   "name": "CVIT CRM",
   "short_name": "CVIT",
   "lang": "uk",
+  "id": "/projects",
+  "description": "Проєкти, задачі й робота команди CVIT",
+  "shortcuts": [
+    {"name": "Головна", "url": "/crm/"},
+    {"name": "Мої задачі", "url": "/crm/?view=board"},
+    {"name": "Проєкти", "url": "/projects"}
+  ],
   "start_url": "/projects",
   "scope": "/",
   "display": "standalone",
