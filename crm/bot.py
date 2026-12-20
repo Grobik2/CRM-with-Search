@@ -175,9 +175,15 @@ class TelegramBot:
         offset = int(project_store.kv_get("tg_offset", 0))
         while not self._stop:
             try:
+                from . import licensing
+                if not await asyncio.to_thread(licensing.writable):
+                    await asyncio.sleep(60)
+                    continue
                 updates = await self.api("getUpdates", offset=offset, timeout=30,
                                          allowed_updates=["message"])
                 for upd in updates:
+                    if not await asyncio.to_thread(licensing.writable):
+                        break
                     offset = upd["update_id"] + 1
                     try:
                         await self.handle_update(upd)

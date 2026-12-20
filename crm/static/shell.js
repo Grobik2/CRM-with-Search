@@ -974,7 +974,8 @@
     const n = tech ? 0 : pickCount();
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
-    const section=(key,label,d)=>`<a class="sb-item ${path==="/projects"&&new URLSearchParams(location.search).get("section")===key?"active":""}" href="/projects?section=${key}"><span class="ic"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></span><span>${label}</span></a>`;
+    const section=(key,label,d)=>me.license && key!=="manage" &&
+      !me.license.modules.includes(["orders","warehouse"].includes(key)?"supply":key) ? "" : `<a class="sb-item ${path==="/projects"&&new URLSearchParams(location.search).get("section")===key?"active":""}" href="/projects?section=${key}"><span class="ic"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></span><span>${label}</span></a>`;
     const av = me.avatar_url
       ? `<img class="sb-av" src="/crm/${esc(me.avatar_url)}" alt="">`
       : `<span class="sb-av">${esc(initials(me.name))}</span>`;
@@ -1012,6 +1013,15 @@
         <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.profile_name ? esc(me.profile_name) : me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
       </div>`;
+    if (me.license?.notice) {
+      const notice = document.createElement(me.role==="admin" ? "a" : "div");
+      if (me.role==="admin") notice.href="/crm/manage#license";
+      notice.className="cv-license";
+      notice.textContent=me.license.notice;
+      notice.style.cssText="padding:8px 12px;margin:4px 10px;border-radius:10px;font-size:13px;white-space:normal;overflow-wrap:anywhere;background:var(--cv-soft);color:var(--cv-accent)";
+      sb.querySelector(".sb-nav").before(notice);
+      if (me.license.readonly) window.cvitUI?.notify?.(me.license.notice);
+    }
     sb.querySelectorAll("[data-cvwork]").forEach(b=>b.onclick=()=>{sb.classList.remove("open");workspace(b.dataset.cvwork,me)});
     sb.querySelectorAll(".sb-item").forEach(el=>{
       const label=el.querySelector("span:not(.ic)")?.textContent;

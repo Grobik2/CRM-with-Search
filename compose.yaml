@@ -20,6 +20,7 @@ services:
         condition: service_healthy
     environment:
       CVIT_INSTANCE: ${COMPOSE_PROJECT_NAME:?Set a Compose project name}
+      CRM_LICENSE_PUBLIC_KEY: ${CRM_LICENSE_PUBLIC_KEY:-}
       CRM_COMPANY_ID: ${CRM_COMPANY_ID:?Set CRM_COMPANY_ID}
       CRM_COMPANY_NAME: ${CRM_COMPANY_NAME:?Set CRM_COMPANY_NAME}
       CRM_ADMIN_PASSWORD: ${CRM_ADMIN_PASSWORD:?Set CRM_ADMIN_PASSWORD}

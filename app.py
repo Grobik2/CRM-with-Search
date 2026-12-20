@@ -46,6 +46,7 @@ os.chdir(APP_DIR)
 from urllib.parse import quote
 from fastapi import Form
 from fastapi.responses import RedirectResponse
+from crm import licensing
 from crm.main import app as crm_app, crm_startup, crm_shutdown
 from crm.auth import user_from_request as crm_user_from_request
 from crm.access import can as crm_can
@@ -219,6 +220,8 @@ async def require_crm_login(request: Request, call_next):
     return await call_next(request)
 
 
+app.middleware("http")(licensing.guard)
+
 @app.get("/", include_in_schema=False)
 async def root():
     return RedirectResponse("/crm/")
@@ -253,6 +256,8 @@ _sync_stop = threading.Event()
 
 def run_sync(source: str = "manual") -> dict:
     global last_sync_info
+    if not licensing.writable():
+        return {"ok": False, "message": "Лише перегляд"}
     if not _sync_lock.acquire(blocking=False):
         return {
             "ok": False,
@@ -1593,12 +1598,14 @@ async def api_export_kp(request: Request):
             pdf = await asyncio.wait_for(kp_export.to_pdf(html), timeout=45)
         except Exception:
             return JSONResponse(status_code=503, content={"message": "PDF недоступний. Скористайтеся друком у браузері."})
-        await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "PDF", me)
+        if not me.get("license", {}).get("readonly"):
+            await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "PDF", me)
         headers["Content-Disposition"] = 'inline; filename="proposal.pdf"'
         return Response(pdf, media_type="application/pdf", headers=headers)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     workbook = kp_export.to_xlsx(model)
-    await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "Excel", me)
+    if not me.get("license", {}).get("readonly"):
+        await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "Excel", me)
     return StreamingResponse(
         BytesIO(workbook),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

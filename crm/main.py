@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
-from . import administration, recovery, project_store as work
+from . import administration, recovery, licensing, project_store as work
 from datetime import datetime, timedelta, date
 from .config import settings
 from .profile_schema import AVATAR_NAME_RE, AVATAR_MAX
@@ -44,6 +44,7 @@ async def crm_startup():
     import projects
     projects.init()
     pw = auth.ensure_admin()
+    licensing.initialize()
     if pw and not settings.ADMIN_PASSWORD:
         log.warning("CRM: створено адміністратора: логін '%s', пароль '%s'. Змініть пароль після входу",
                     settings.ADMIN_LOGIN, pw)
@@ -76,6 +77,8 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="CVIT CRM", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+app.middleware("http")(licensing.guard)
+app.include_router(licensing.router)
 app.include_router(administration.router)
 app.include_router(recovery.router)
 
@@ -181,7 +184,7 @@ def me(u=Depends(auth.current_user)):
         workspace = Workspace.model_validate_json(work.kv_get(workspace_key(u), "{}"))
     except ValueError:
         workspace = Workspace()
-    return {**auth.public_user(u), "workspace": workspace, "rights":u["rights"], "profile_name":u.get("profile_name"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
+    return {**auth.public_user(u), "license": u["license"], "workspace": workspace, "rights":u["rights"], "profile_name":u.get("profile_name"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
             "bot_username": (bot.me.get("username") if bot else None)}
 
 
@@ -264,6 +267,7 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
         if any(r["login"].strip().lower() == data.login.strip().lower()
                for r in c.execute("SELECT login FROM users")):
             raise HTTPException(400, "Такий логін уже є")
+        licensing.require_seat(c)
         uid = c.execute("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
                         "VALUES(?,?,?,?,?,?,?)",
                         (data.login.strip(), data.name.strip(), hashed, data.role,
@@ -311,6 +315,9 @@ def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
         sets.append("active=?"); params.append(1 if f["active"] else 0)
     if sets:
         with work.connect() as c:
+            if f.get("active"):
+                c.execute("BEGIN IMMEDIATE")
+                licensing.require_seat(c, uid)
             c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
             administration.audit(c,admin["id"],"Оновлено працівника №"+str(uid))
     user = work.q1("SELECT * FROM users WHERE id=?", (uid,))

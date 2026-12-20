@@ -17,6 +17,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--id", default="demo")
     parser.add_argument("--name", default="CVIT")
+    parser.add_argument("--license-public-key", help="Issuer public key, 64 hex characters")
     parser.add_argument("--port", type=int, default=8010)
     parser.add_argument(
         "--restore", type=Path, help="Local folder prepared in the CRM recovery tab"
@@ -31,6 +32,8 @@ def main():
         ch in args.name for ch in "'\r\n\\"
     ):
         parser.error("Invalid company name")
+    if args.license_public_key and not re.fullmatch("[a-fA-F0-9]{64}", args.license_public_key):
+        parser.error("Invalid license public key")
     if not shutil.which("docker"):
         parser.error("Install Docker with Compose first")
     root = Path(__file__).resolve().parent
@@ -62,6 +65,8 @@ def main():
             "w",
             encoding="utf8",
         ) as f:
+            if args.license_public_key:
+                f.write(f"CRM_LICENSE_PUBLIC_KEY={args.license_public_key}\n")
             f.write(
                 f"CRM_COMPANY_ID={args.id}\nCRM_COMPANY_NAME='{args.name.strip()}'\nCRM_PORT={args.port}\nCRM_ADMIN_PASSWORD={secrets.token_urlsafe(24)}\nPOSTGRES_PASSWORD={secrets.token_urlsafe(32)}\n"
             )
@@ -74,6 +79,7 @@ def main():
         if (
             options.get("CRM_PORT") != str(args.port)
             or options.get("CRM_COMPANY_ID") != args.id
+            or (args.license_public_key and options.get("CRM_LICENSE_PUBLIC_KEY") != args.license_public_key)
             or args.restore
         ):
             parser.error("Deployment settings already exist. Check " + env.name)

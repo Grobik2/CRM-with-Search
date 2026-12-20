@@ -62,21 +62,23 @@ async function api(path = "", body, method) {
     );
   return d;
 }
+const included = key => !state?.license || state.license.modules.includes(key);
 async function reload() {
   state = await api();
   tech = state.role === "installer";
   admin = state.role === "admin";
-  $("#create").hidden = tech;
+  $("#create").hidden = tech || !!state.license?.readonly;
   const tabs = [
     ["list", "Проєкти"],
-    ["chat", "Чати"],
+    ...(included("chat") ? [["chat", "Чати"]] : []),
     ["stock", "Каталог"],
     ["alerts", "Сповіщення · " + state.alerts.filter((a) => !a.seen).length],
   ];
   if (!tech) tabs.push(["assistant", "ШІ-інженер"], ["bin", "Кошик"]);
-  tabs.push(["warehouse", "Склад"]);
-  if (!tech) tabs.push(["orders", "Закупівлі"]);
-  if (admin) tabs.push(["finance", "Фінанси"], ["dashboard", "Аналітика"]);
+  if (included("supply")) tabs.push(["warehouse", "Склад"]);
+  if (!tech && included("supply")) tabs.push(["orders", "Закупівлі"]);
+  if (admin && included("finance")) tabs.push(["finance", "Фінанси"]);
+  if (admin && included("dashboard")) tabs.push(["dashboard", "Аналітика"]);
   if (admin) tabs.push(["manage", "Налаштування"]);
   // A chat opening below requests the preview itself once its rooms exist.
   if (tab !== "chat") setTimeout(() => refreshCounts().catch(() => {}), 0);
@@ -390,8 +392,8 @@ async function show(which, ready = false, orderId = 0) {
       btn("← Проєкти", "tab:list") +
       (tab === "warehouse" && !tech ? btn("Закупівлі", "tab:orders") : "") +
       (tab === "orders" ? btn("Склад", "tab:warehouse") : "") +
-      (tab === "dashboard" ? btn("Фінанси", "tab:finance") : "") +
-      (tab === "finance" ? btn("Аналітика", "tab:dashboard") : "");
+      (tab === "dashboard" && included("finance") ? btn("Фінанси", "tab:finance") : "") +
+      (tab === "finance" && included("dashboard") ? btn("Аналітика", "tab:dashboard") : "");
   }
   if (tab === "finance") {
     await loadSection("finance");
@@ -749,7 +751,7 @@ function sharedChatTotal() {
 }
 let updatingCounts = false, countsPending = false;
 async function refreshCounts() {
-  if (document.hidden || !state || sharedChatTotal()) return;
+  if (document.hidden || !state || !included("chat") || sharedChatTotal()) return;
   if (updatingCounts) {
     countsPending = true;
     return;
@@ -1256,7 +1258,7 @@ async function openChat(room = "team/0", initial = false) {
           ? ""
           : "Прокрутіть донизу для останніх повідомлень";
       if (log.clientHeight && last > seen && bottom() && !document.hidden) {
-        await api(path + "/seen?upto=" + last, {});
+        if (!state.license?.readonly) await api(path + "/seen?upto=" + last, {});
         seen = last;
         await refreshCounts();
       }

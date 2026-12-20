@@ -759,6 +759,10 @@ def start_auto_sync():
     def loop():
         time.sleep(30)
         while True:
+            from crm import licensing
+            if not licensing.writable():
+                time.sleep(300)
+                continue
             res = sync()
             print(f"[1С] {res.get('message')}")
             time.sleep(sec)

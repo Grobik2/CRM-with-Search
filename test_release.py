@@ -167,13 +167,16 @@ def exercise(action):
     volumes(initialize=True)
     from fastapi.testclient import TestClient
     import app, projects, onec
-    from crm import db, recovery, check_install
+    from crm import db, recovery, check_install, licensing
+    from datetime import timedelta
     from unittest.mock import patch
 
     check = unittest.TestCase()
     company = os.environ["CRM_COMPANY_ID"]
     state = Path(os.environ["CRM_DB_PATH"]).parent
-    with TestClient(app.app) as client:
+    # Start alpha's trial three days earlier so a reset during recovery is visible.
+    when = licensing.today() - timedelta(days=3 if action == "save" else 0)
+    with patch.object(licensing, "today", return_value=when), TestClient(app.app) as client:
         check.assertEqual(client.get("/crm/api/company").json()["name"], company)
         check.assertEqual(
             client.post(
@@ -183,6 +186,12 @@ def exercise(action):
             200,
         )
         check.assertEqual(client.get("/crm/api/me").status_code, 200)
+        plan = client.get("/crm/api/manage/license").raise_for_status().json()
+        check.assertEqual(plan["kind"], "trial")
+        if action == "restore":
+            check.assertIn(plan["days"], (10, 11))  # may cross UTC midnight
+        else:
+            check.assertIn(plan["days"], (10, 11, 13, 14))
         check.assertEqual(check_install.verify_storage(catalog=True), 35)
         if action in ("save", "seed"):
             check.assertIsNone(db.get_task(1))

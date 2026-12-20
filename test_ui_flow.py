@@ -49,6 +49,9 @@ class WorkspaceFlow(unittest.TestCase):
                     shutil.copyfile(src, dest)
         env = {k: v for k, v in os.environ.items() if k.upper() in {
             "PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "LOCALAPPDATA", "TEMP", "TMP", "LANG"}}
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        cls.issuer = Ed25519PrivateKey.generate()
+        env["CRM_LICENSE_PUBLIC_KEY"] = cls.issuer.public_key().public_bytes_raw().hex()
         cls.password = secrets.token_urlsafe()
         env.update(CRM_ADMIN_PASSWORD=cls.password, ADMIN_PASSWORD=cls.password,
                    SYNC_INTERVAL_HOURS="0", PYTHONUTF8="1")
@@ -86,6 +89,23 @@ class WorkspaceFlow(unittest.TestCase):
 
     def tearDown(self):
         self.assertEqual(self.errors, [])
+
+    def test_license_panel(self):
+        from datetime import datetime, timedelta, timezone
+        import json
+
+        page = self.page
+        page.locator(".cv-license").click()
+        expect(page.locator("#panel h2")).to_contain_text("Пробна")
+        page.set_viewport_size({"width": 320, "height": 812})
+        end = datetime.now(timezone.utc).date() + timedelta(days=90)
+        raw = json.dumps(dict(company="cvit", plan="Standard", seats=20, until=str(end),
+                              modules=["chat", "supply", "finance", "dashboard"])).encode()
+        page.locator("#activateLicense input").fill(raw.hex() + "." + self.issuer.sign(raw).hex())
+        page.locator("#activateLicense button").click()
+        expect(page.locator("#panel h2")).to_contain_text("Standard")
+        expect(page.locator("#panel")).to_contain_text("1 / 20")
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
     def test_navigation_and_layout(self):
         page = self.page

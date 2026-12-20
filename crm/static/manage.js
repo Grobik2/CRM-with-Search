@@ -13,6 +13,7 @@
     "Сеанси",
     "Журнал",
     "Копії",
+    "Ліцензія",
   ];
   const escape = (s) =>
     String(s ?? "").replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
@@ -223,6 +224,35 @@
       notify("Доступ оновлено");
     });
   }
+  function license(info) {
+    const end = info.until ? info.until.split("-").reverse().join(".") : "Безстроково";
+    const state = info.readonly ? "Лише перегляд" : "Активна";
+    const modules = Object.entries(info.options).map(([key, name]) =>
+      `<div class="line"><strong>${escape(name)}</strong>
+       <span>${info.modules.includes(key) ? "Включено" : "Не включено"}</span></div>`).join("");
+    panel.innerHTML = `<h2>Ліцензія · ${escape(info.plan)}</h2>
+      <p>Компанія <strong>${escape(info.company)}</strong> · ${state}</p>
+      <div class="grid">
+        <div class="muted">Термін дії<br><strong>${end}</strong>
+          ${info.days == null ? "" : "<small> · Залишилось днів — "+info.days+"</small>"}</div>
+        <div class="muted">Активні працівники<br><strong>${info.active} / ${info.seats ?? "без ліміту"}</strong></div>
+      </div>
+      <p>Адміністратори також займають місця. Вимкнені облікові записи не враховуються.</p>
+      ${info.notice ? '<p role="status">'+escape(info.notice)+'</p>' : ""}
+      <h3>Модулі тарифу</h3>${modules}
+      ${info.configured ? `<form id="activateLicense">
+        <label>Код ліцензії<input name="code" required maxlength="4096" autocomplete="off" spellcheck="false"></label>
+        <button class="save" type="submit">Активувати ліцензію</button>
+      </form>` : info.kind === "internal" ? "" :
+        "<p>Для активації налаштуйте на сервері відкритий ключ видавця CRM_LICENSE_PUBLIC_KEY.</p>"}`;
+    const form = $("#activateLicense");
+    if (form) form.onsubmit = handle(async () => {
+      await api("/license", "PUT", { code: form.elements.code.value.trim() });
+      await show(6);
+      window.cvitShell?.refresh();
+      notify("Ліцензію активовано. Оновіть інші відкриті вкладки.");
+    });
+  }
   async function show(index, key) {
     const seq = ++version;
     active = index;
@@ -231,6 +261,11 @@
       .forEach((b, i) => b.classList.toggle("on", i === index));
     panel.textContent = "Завантаження…";
     try {
+      if (index === 6) {
+        const info = await api("/license");
+        if (seq === version) license(info);
+        return;
+      }
       if (index === 5) {
         const copies = await api("/backups");
         if (seq !== version) return;
@@ -338,5 +373,6 @@
     b.onclick = () => show(i);
     tabs.append(b);
   });
-  show(0);
+  window.addEventListener("hashchange", () => show(location.hash === "#license" ? 6 : 0));
+  show(location.hash === "#license" ? 6 : 0);
 })();

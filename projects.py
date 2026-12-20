@@ -3,7 +3,7 @@
 import asyncio
 from typing import Literal
 import project_views
-from crm import activity, notifications
+from crm import activity, notifications, licensing
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
@@ -430,6 +430,7 @@ def overview(u=user):
             obj.pop("team")
             rows.append(obj)
     return dict(
+        license=u.get("license"),
         jobs=rows,
         today=date.today().isoformat(),
         stages=STAGES,
@@ -902,8 +903,12 @@ async def maintain():
         except Exception as exc:
             health["error"] = type(exc).__name__
         try:
+            if not await asyncio.to_thread(licensing.writable):
+                await asyncio.sleep(300)
+                continue
             await asyncio.to_thread(poll_deadlines)
-            await asyncio.to_thread(track_shipments)
+            if await asyncio.to_thread(licensing.writable, "supply"):
+                await asyncio.to_thread(track_shipments)
             if main.bot:
                 for row in db.q(
                     """SELECT u.id,u.tg_user_id,d.last_id FROM users u JOIN dispatch d
@@ -1432,7 +1437,7 @@ def workspace(q: str = "", u=user):
             jobs.append(dict(id=jid, name=row["name"], expires=row["expires"], customer=customer))
         if not term:
             return dict(tasks=tasks, jobs=jobs)
-        orders = workspace_orders(c, term, visible) if not tech else []
+        orders = workspace_orders(c, term, visible) if not tech and "supply" in u.get("license", {}).get("modules", ["supply"]) else []
     for rows in (tasks, jobs):
         rows.sort(key=lambda r: str(r["id"]) != term.lstrip("#№ "))
     return dict(tasks=tasks[:20], jobs=jobs[:20], orders=orders)
