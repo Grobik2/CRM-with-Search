@@ -55,6 +55,27 @@ class ProjectTests(unittest.TestCase):
         )
         self.j = p.create(self.data, self.u)["id"]
 
+    def test_individual_action_limits(self):
+        purchase = p.Purchase(vendor="Brain", keys=["a"], rev=1)
+        oid = p.purchase(self.j, purchase, self.u)["id"]
+        for key, action, args in [
+            ("project_create", p.create, (self.data,)),
+            ("project_edit", p.update, (self.j, self.data)),
+            ("project_archive", p.archive, (self.j, True, 1)),
+            ("project_files", p.upload, (self.j, None)),
+            ("order_create", p.prepare_orders, (self.j, 1)),
+            ("order_create", p.purchase, (self.j, purchase)),
+            ("order_edit", p.delivery, (oid, p.Delivery(version=1, status=2))),
+            ("receive", p.delivery, (oid, p.Delivery(version=1, status=3, post_all=True))),
+            ("receive", p.delivery, (oid, p.Delivery(version=1, status=3))),
+            ("receive", p.receive, (oid, 1)),
+            ("stock_edit", p.move, (1, None)),
+        ]:
+            with self.subTest(key=key), self.assertRaises(HTTPException) as denied:
+                action(*args, u=dict(self.u, rights={key: False}))
+            self.assertEqual(denied.exception.status_code, 403)
+        p.delivery(oid, p.Delivery(version=1, status=2), dict(self.u, rights={"receive": False}))
+
     def test_project_card(self):
         before = p.snapshot(self.j, self.u)
         card = p.CardChange(rev=1, stage=2, name="Офіс", lead=2,

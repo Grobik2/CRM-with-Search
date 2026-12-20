@@ -5,7 +5,7 @@ from typing import Literal
 import project_views
 from crm import activity, notifications, licensing, project_assistant, service_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
-from crm.access import allowed, manager, can_delete_task
+from crm.access import allowed, manager, can_delete_task, require_action
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
 import re
@@ -191,6 +191,7 @@ def financial(p):
 
 def write(c, u, data, jid=None):
     manager(u)
+    require_action(u, "project_create" if jid is None else "project_edit")
     p = data.model_dump(mode="json", exclude={"rev"})
     p["name"] = p["name"].strip()
     if not p["name"]:
@@ -276,7 +277,7 @@ def write(c, u, data, jid=None):
             "stage"
         ):
             alert(c, uid, f'Проєкт №{jid} · {STAGES[p["stage"]]}', f"share:{jid}:{rev}")
-    if p["stage"] == 3 and old.get("stage") != 3:
+    if p["stage"] == 3 and old.get("stage") != 3 and u.get("rights", {}).get("order_create", True):
         draft_groups(c, u, jid, rev, p)
     return dict(id=jid, rev=rev)
 
@@ -392,6 +393,7 @@ def copy_job(jid: int, rev: int, files: bool = False, u=user):
         )
         result = write(c, u, Estimate(**p))
         if files:
+            require_action(u, "project_files")
             c.execute(
                 "INSERT INTO docs(job,author,stamp,name,data) SELECT ?,?,?,name,data FROM docs WHERE job=?",
                 (result["id"], u["id"], db.now(), jid),
@@ -440,6 +442,7 @@ def overview(u=user) -> dict:
             rows.append(obj)
     return dict(
         license=u.get("license"),
+        rights=u.get("rights", {}),
         jobs=rows,
         today=date.today().isoformat(),
         stages=STAGES,
@@ -519,6 +522,7 @@ def rollback(jid: int, rev: int, current: int, u=user):
 
 @router.post("/{jid:int}/archive")
 def archive(jid: int, value: bool, rev: int, u=user):
+    require_action(u, "project_archive")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -534,6 +538,7 @@ def archive(jid: int, value: bool, rev: int, u=user):
 
 @router.post("/{jid:int}/files")
 def upload(jid: int, file: UploadFile, u=user):
+    require_action(u, "project_files")
     data = file.file.read(20 * 1024 * 1024 + 1)
     if len(data) > 20 * 1024 * 1024:
         raise HTTPException(413, "Ліміт файлу 20 МБ")
@@ -1545,6 +1550,7 @@ def goods(p):
 
 
 def insert_draft(c, u, job, rev, vendor, lines):
+    require_action(u, "order_create")
     oid = c.execute(
         "INSERT INTO supplier_orders(job,source_rev,vendor,lines,status,version,updated,actor) VALUES(?,?,?,?,0,1,?,?)",
         (job, rev, vendor, json.dumps(lines), db.now(), u["id"]),
@@ -1576,6 +1582,7 @@ def draft_groups(c, u, job, rev, project):
 
 @router.post("/orders/{job:int}/prepare")
 def prepare_orders(job: int, rev: int, u=user):
+    require_action(u, "order_create")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -1653,6 +1660,7 @@ def procurement(job: int = 0, u=user) -> dict:
 
 @router.post("/orders/{job:int}")
 def purchase(job: int, data: Purchase, u=user):
+    require_action(u, "order_create")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -1678,6 +1686,9 @@ def purchase(job: int, data: Purchase, u=user):
 
 @router.put("/orders/{oid:int}")
 def delivery(oid: int, data: Delivery, u=user):
+    require_action(u, "order_edit")
+    if data.post_all:
+        require_action(u, "receive")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -1685,6 +1696,8 @@ def delivery(oid: int, data: Delivery, u=user):
         if not r:
             raise HTTPException(404)
         _, p = read(c, r["job"], u, True)
+        if data.status == 3 and r["status"] != 3:
+            require_action(u, "receive")
         if (
             data.status in (3, 4)
             or re.sub(r"\s", "", data.tracking)
@@ -1961,6 +1974,7 @@ def order_prices(oid: int, request: Request, u=user):
 
 @router.post("/barcodes/{oid:int}")
 def barcodes(oid: int, data: Binding | None = None, u=user):
+    require_action(u, "receive")
     manager(u)
     with db.connect() as c:
         if data:
@@ -2023,6 +2037,7 @@ def check_counts(o, data, left):
 
 @router.put("/receive/{oid:int}/draft")
 def save_count(oid: int, version: int, data: Receipt, u=user):
+    require_action(u, "receive")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -2055,6 +2070,7 @@ def stock_in(c, oid, counts, u):
 
 @router.post("/receive/{oid:int}")
 def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
+    require_action(u, "receive")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -2130,6 +2146,7 @@ def warehouse_overview(u=user) -> dict:
 
 @router.post("/warehouse/places")
 def add_place(data: wh.Place, u=user):
+    require_action(u, "stock_edit")
     manager(u)
     name = " ".join(data.name.split())
     if not name:
@@ -2145,6 +2162,7 @@ def add_place(data: wh.Place, u=user):
 
 @router.put("/warehouse/{aid:int}/minimum")
 def set_minimum(aid: int, data: wh.Minimum, u=user):
+    require_action(u, "stock_edit")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -2168,6 +2186,7 @@ def set_minimum(aid: int, data: wh.Minimum, u=user):
 
 @router.post("/warehouse/count")
 def count_inventory(data: wh.Stocktake, u=user):
+    require_action(u, "stock_edit")
     manager(u)
     counts = {x.asset: x for x in data.counts}
     if len(counts) != len(data.counts):
@@ -2209,6 +2228,7 @@ class Move(BaseModel):
 
 @router.post("/warehouse/{aid:int}")
 def move(aid: int, data: Move, u=user):
+    require_action(u, "stock_edit")
     manager(u)
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
@@ -2298,6 +2318,7 @@ class TrackingScan(BaseModel):
 
 @router.post("/orders/{oid:int}/scan")
 def scan_tracking(oid: int, data: TrackingScan, u=user):
+    require_action(u, "order_edit")
     manager(u)
     number = re.sub(r"\s", "", data.number)
     if not re.fullmatch(r"[0-9]{14}", number):

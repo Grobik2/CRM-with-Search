@@ -116,28 +116,41 @@
       location.reload();
     });
   }
-  const rights = {
-    chat: "Командні чати",
-    customers: "Історія клієнтів і продажі",
-    costs: "Закупівельні ціни та прибуток",
-  };
-  function checks(v, cap = null) {
-    return (
-      Object.entries(rights)
-        .map(
-          ([k, label]) =>
-            '<label class="tick"><input type="checkbox" name="' +
-            k +
-            '" ' +
-            (v[k] !== false && cap?.[k] !== false ? "checked " : "") +
-            (cap?.[k] === false ? "disabled " : "") +
-            ">" +
-            label +
-            "</label>",
-        )
-        .join("") +
-      (cap ? "" : '<p class="muted">Без доступу до цін працівник працює в режимі монтажника. Редагування кошторисів, закупівлі та історія клієнтів недоступні. Вміст вкладених файлів не змінюється.</p>')
-    );
+  const groups = [
+    ["Спілкування та дані", {
+      chat: "Командні чати",
+      customers: "Історія клієнтів і продажі",
+      costs: "Закупівельні ціни та прибуток",
+    }],
+    ["Задачі", {
+      task_create: "Створювати задачі в CRM та календарі",
+      task_assign: "Призначати й передавати задачі іншим",
+      task_delete: "Видаляти створені для себе задачі",
+    }],
+    ["Проєкти й кошториси", {
+      project_create: "Створювати й копіювати проєкти",
+      project_edit: "Редагувати проєкти, етапи й КП",
+      project_archive: "Переміщати в кошик і відновлювати",
+      project_files: "Додавати файли та фото",
+    }],
+    ["Закупівлі та склад", {
+      order_create: "Створювати замовлення й чернетки",
+      order_edit: "Змінювати замовлення та ТТН",
+      receive: "Приймати товар і прив’язувати штрихкоди",
+      stock_edit: "Переміщати товар, коригувати залишки й місця зберігання",
+    }],
+  ];
+  const rights = Object.assign({}, ...groups.map(([, items]) => items));
+  function checks(v, cap = {}) {
+    if (cap.costs === false || v.costs === false) {
+      for (const k of ["customers", "project_create", "project_edit", "project_archive",
+                       "order_create", "order_edit", "receive", "stock_edit"]) cap[k] = false;
+    }
+    return `<div class="permissions">${groups.map(([title, items]) =>
+      `<fieldset><legend>${title}</legend>${Object.entries(items).map(([k, label]) =>
+        `<label class="tick"><input type="checkbox" name="${k}" ${
+          cap[k] === false ? "disabled" : v[k] === false ? "" : "checked"
+        }>${label}</label>`).join("")}</fieldset>`).join("")}</div>`;
   }
   function permissions(form, prior = {}) {
     return Object.fromEntries(
@@ -156,9 +169,11 @@
       '</select><form id="edit" style="margin-top:16px"></form>';
     const select = $("#role"),
       form = $("#edit");
+    let roleDraft;
     select.value = key;
     select.onchange = () => {
       const r = data.roles[select.value] || {};
+      roleDraft = {...r};
       form.innerHTML =
         '<label>Назва ролі<input name="title" required maxlength="48" placeholder="Наприклад, координатор" value="' +
         escape(r.name) +
@@ -166,8 +181,14 @@
         '<label>Меню за посадою<select name="menu">' +
         options([["auto","За базовою роллю"], ...Object.values(data.positions).map(p=>[p.menu,p.name])]) +
         '</select></label><p class="muted">Визначає перші розділи й нижню панель на телефоні. Права доступу задаються нижче. У режимі монтажника діє меню монтажника. Фінанси доступні лише адміністраторам.</p>' +
-        checks(r) +
+        '<div id="roleChecks">' + checks(r) + '</div><p>Без доступу до цін діє режим монтажника. Вміст вкладених файлів не змінюється.</p>' +
         '<button class="save">Зберегти роль</button>';
+      form.onchange = event => {
+        if (event.target.name !== "costs") return;
+        roleDraft = permissions(form, roleDraft);
+        $("#roleChecks").innerHTML = checks(roleDraft);
+        form.elements.costs.focus();
+      };
       const {menu, title} = form.elements;
       menu.value = r.menu || "auto";
       let suggested = "";
@@ -182,7 +203,7 @@
       const r = await api("/roles?key=" + select.value, "PUT", {
         name: form.elements.title.value,
         menu: form.elements.menu.value,
-        ...permissions(form),
+        ...permissions(form, roleDraft),
       });
       await show(1, r.key);
       notify("Роль збережено");
@@ -217,14 +238,13 @@
       const cap = {...profiles[role.value]};
       if (user().role === "installer") cap.costs = false;
       const limited = cap.costs === false || draft.costs === false;
-      if (limited) cap.customers = false;
       form.innerHTML = checks(draft, cap) +
         '<p id="effective" role="status"></p><button class="save">Зберегти доступ</button>';
       const reason = user().role === "installer" ? "Базові права монтажника" :
         cap.costs === false ? "Обмеження профілю" : "Вимкнено доступ до закупівельних цін";
       $("#effective").textContent = limited
         ? reason + ". Діє режим монтажника. Закупівлі та історія клієнтів недоступні."
-        : "Базові права менеджера. Фінанси доступні лише адміністраторам.";
+        : "Сірі опції обмежені профілем. Фінанси доступні лише адміністраторам.";
       form.onchange = event => {
         draft = permissions(form, draft);
         if (event.target.name === "costs") {

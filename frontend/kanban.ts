@@ -26,6 +26,7 @@ type State = {
   uid: number;
   today: string;
   role: string;
+  rights?: { project_edit?: boolean };
   jobs: Job[];
   people: { id: number; name: string; role: string }[];
   stages: string[];
@@ -69,6 +70,7 @@ function mountProjects(
   const host = new Board();
   root.replaceChildren(host);
   const tech = state.role === "installer";
+  const readOnly = tech || state.rights?.project_edit === false;
   const people = new Map(state.people.map((p) => [p.id, p.name]));
   const lead = (j: Job) => people.get(j.lead) || "Без менеджера";
   const jobs = shallowRef(state.jobs.filter((j) => !j.archived));
@@ -156,7 +158,7 @@ function mountProjects(
     if (stage !== j.stage) return persist(j, stage);
   }
   async function persist(j: Job, stage: number, changes?: Changes) {
-    if (tech || saving.value) return;
+    if (readOnly || saving.value) return;
     updated.value = 0;
     saving.value = j.id;
     error.value = "";
@@ -407,9 +409,9 @@ function mountProjects(
         "data-job": j.id,
         key: j.id,
         "data-stage": j.stage,
-        draggable: !tech && !saving.value,
+        draggable: !readOnly && !saving.value,
         onDragstart: (e: DragEvent) => {
-          if (tech || saving.value) return e.preventDefault();
+          if (readOnly || saving.value) return e.preventDefault();
           if ((e.target as Element).closest("select, input")) return e.preventDefault();
           dragging.value = j;
           if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
@@ -460,7 +462,7 @@ function mountProjects(
           ],
         ),
         h("div", { class: "kb-state" }, [
-          !tech
+          !readOnly
             ? h(
                 "button",
                 {
@@ -476,7 +478,7 @@ function mountProjects(
                 "Редагувати",
               )
             : null,
-          !tech && j.stage < last
+          !readOnly && j.stage < last
             ? h("button", {
                 class: "kb-next", disabled: !!saving.value,
                 title: j.stage === 2 ? "Погодження може створити чернетки закупівель" : "Наступний етап",
@@ -501,7 +503,7 @@ function mountProjects(
               h("i", { class: i <= j.stage ? "filled" : "" }),
             ),
           ),
-          tech
+          readOnly
             ? h("span", state.stages[j.stage])
             : selector(String(j.stage), "Етап проєкту №" + j.id, (v) =>
                 move(j, Number(v)),
@@ -579,7 +581,7 @@ function mountProjects(
         ? null
         : active.value.reduce((n, j) => n + j.total!, 0);
       return h("div", { class: "kb" }, [
-        tech ? null : editor(),
+        readOnly ? null : editor(),
         h("div", { class: "kb-summary" }, [
           ...scopes.map((s) =>
             h(

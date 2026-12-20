@@ -1419,7 +1419,11 @@ async def excel_page(request: Request):
 @app.get("/proposal", response_class=HTMLResponse)
 def proposal_page(request: Request, project: int | None = None):
     data = projects.snapshot(project, projects.auth.current_user(request)) if project else None
-    response = templates.TemplateResponse(request, "proposal.html", {"product_count": _count_safe(), "project":data})
+    rights = (getattr(request.state, "crm_user", None) or {}).get("rights", {})
+    if project and not rights.get("project_edit", True):
+        return RedirectResponse("/projects?job=" + str(project))
+    response = templates.TemplateResponse(request, "proposal.html", {
+        "product_count": _count_safe(), "project": data, "can_create": rights.get("project_create", True)})
     response.headers["Cache-Control"]="no-store"
     return response
 

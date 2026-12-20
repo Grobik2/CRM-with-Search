@@ -48,8 +48,8 @@ def current_user(request: Request) -> dict:
     u = identity.resolve(token)
     if not u or not access.can(u, "view_projects"):
         raise HTTPException(401, "Сесія завершилась")
-    from .administration import assigned_profile, get
-    rights = {"chat": True, "customers": True, "costs": True}
+    from .administration import Rights, assigned_profile, get
+    rights = Rights().model_dump()
     if u["role"] != "admin":
         if "assignment_json" in u:
             assignment = json.loads(u.pop("assignment_json") or "{}")
@@ -63,7 +63,9 @@ def current_user(request: Request) -> dict:
         if not rights["costs"]:
             u["role"] = "installer"
         if u["role"] == "installer":
-            rights.update(costs=False, customers=False)
+            rights.update(costs=False, customers=False, project_create=False, project_edit=False,
+                          project_archive=False, order_create=False, order_edit=False,
+                          receive=False, stock_edit=False)
         u["profile_name"] = role.get("name")
         u["menu"] = role.get("menu", "auto")
     from . import licensing

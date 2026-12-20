@@ -39,6 +39,8 @@ type Stock = {
 };
 type Tools = {
   tech: boolean;
+  canEdit?: boolean;
+  canReceive?: boolean;
   people: { id: number; role: string; name: string }[];
   byId: (id: number) => string;
   api: (path: string, data?: unknown, method?: string) => Promise<any>;
@@ -420,10 +422,10 @@ function mountWarehouse(host: Warehouse, initial: Stock, t: Tools) {
       open
         ? [
             h("p", "Закупівля №" + x.oid + " · " + tag(x)),
-            !t.tech ? editor(x) : null,
+            !t.tech && t.canEdit !== false ? editor(x) : null,
             h("div", { class: "wh-bar" }, [
               btn("Друк етикетки", () => run(() => t.print(x))),
-              t.tech
+              t.tech || t.canEdit === false
                 ? null
                 : minimum(
                     x.id,
@@ -501,7 +503,7 @@ function mountWarehouse(host: Warehouse, initial: Stock, t: Tools) {
             ...places.map((s) => h("option", { value: s }, s)),
           ],
         ),
-        t.tech
+        t.tech || t.canEdit === false
           ? null
           : [
               btn("＋ Склад", () =>
@@ -519,8 +521,8 @@ function mountWarehouse(host: Warehouse, initial: Stock, t: Tools) {
                 counting.value = true;
                 error.value = notice.value = code.value = "";
               }),
-              btn("＋ Приймання за ТТН", () => t.receive(), "primary"),
             ],
+        !t.tech && t.canReceive !== false ? btn("＋ Приймання за ТТН", () => t.receive(), "primary") : null,
       ]),
       h(
         "div",

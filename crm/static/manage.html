@@ -126,7 +126,23 @@
         justify-self: start;
         padding: 12px 24px;
       }
+      .permissions {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 16px;
+      }
+      .permissions fieldset {
+        margin: 0;
+        min-width: 0;
+        border: 1px solid var(--edge, #ddd);
+        border-radius: 14px;
+        padding: 8px 14px 12px;
+      }
+      .permissions legend { font-weight: 700; padding: 0 6px; }
+      .permissions .tick:has(:disabled) { opacity: .62; }
+      .permissions .tick input { flex-shrink: 0; }
       main .tick {
+        min-height: 44px;
         display: flex;
         align-items: center;
         gap: 12px;
@@ -198,7 +214,7 @@
       .health-notes {border-radius:14px; padding:12px 12px 12px 32px}
     </style>
     <script defer src="/crm/static/shell.js"></script>
-    <script defer src="/crm/static/manage.js?v=821"></script>
+    <script defer src="/crm/static/manage.js?v=822"></script>
   </head>
   <body>
     <main>
