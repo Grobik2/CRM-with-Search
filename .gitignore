@@ -26,3 +26,6 @@ prices/
 .cvit-staging-*/
 .cvit-preserved-*/
 .cvit-updates/
+
+*.cvit
+*.cvit.partial

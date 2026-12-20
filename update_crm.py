@@ -162,6 +162,9 @@ class Update:
         self.docker("tag", image, self.default)
         write(self.env, (base + PREFIX + prefix + "\n").encode())
         self.docker(*self.compose, "up", "-d", "--no-build", "--pull", "never", "--force-recreate")
+        self.ready(prefix, image)
+
+    def ready(self, prefix, image):
         for attempt in range(30):
             try:
                 self.get(*self.compose, "exec", "-T", "app", "python", "-c",
