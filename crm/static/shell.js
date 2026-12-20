@@ -178,6 +178,48 @@
     return ((p[0] || "?")[0] + (p[1] ? p[1][0] : "")).toUpperCase();
   }
 
+  const trashIcon = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M6 6l1 14h10l1-14M10 10v6m4-6v6"/></svg>';
+  function trash(t) {
+    return t.can_delete ? `<button class="cv-trash" type="button" data-trash="${t.id}" title="Видалити задачу" aria-label="Видалити задачу №${t.id}">${trashIcon}</button>` : "";
+  }
+  function changedTasks() {
+    window.dispatchEvent(new Event("cvit-tasks-changed"));
+    refreshBell?.();
+  }
+  function removeTask(t) {
+    return new Promise(resolve=>{
+      const dlg=document.createElement("dialog");
+      dlg.className="cv-confirm-task";
+      dlg.setAttribute("aria-labelledby","cv-remove-title");
+      dlg.innerHTML=`<h2 id="cv-remove-title">Видалити задачу №${t.id}?</h2>
+        <strong>${esc(t.title)}</strong><p>Задачу, її коментарі та історію буде видалено назавжди.</p>
+        <div role="alert"></div><footer><button type="button" autofocus>Скасувати</button>
+        <button type="button" data-confirm>Видалити</button></footer>`;
+      const [cancel,confirm]=dlg.querySelectorAll("button");
+      cancel.onclick=()=>dlg.close();
+      dlg.onkeydown=e=>e.stopPropagation();
+      dlg.oncancel=e=>{if(confirm.disabled)e.preventDefault()};
+      dlg.onclose=()=>{dlg.remove();resolve(dlg.returnValue==="deleted")};
+      confirm.onclick=async()=>{
+        confirm.disabled=cancel.disabled=true;
+        try {
+          const r=await fetch("/crm/api/tasks/"+t.id,{method:"DELETE"});
+          const data=await r.json();
+          if(!r.ok || !data.ok)throw Error(data.detail || "Не вдалося видалити задачу");
+          dlg.close("deleted");
+          changedTasks();
+          window.cvitUI?.notify("Задачу видалено","success");
+        } catch(err) {
+          dlg.querySelector('[role="alert"]').textContent=err.message;
+          confirm.disabled=cancel.disabled=false;
+        }
+      };
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+  window.cvitTasks={trash,remove:removeTask};
+
   function workspace(mode,me){
     document.querySelector(".cv-work")?.remove();
     const dialog=document.createElement("dialog");
@@ -413,25 +455,103 @@
       more.onclick=()=>loadPage(true);
       loadPage();
     }
-    async function calendar(selected=new Date()){
+    async function calendar(){
+      dialog.classList.add("cv-calendar");
       title("Календар");
-      const data=await request("/api/projects/workspace");
-      const events=[...data.tasks.map(t=>({day:t.due_date,html:task(t)})),...data.jobs.map(j=>({day:j.expires,html:job({...j,name:"Строк КП · "+j.name})}))];
-      function draw(d){
-        const y=d.getFullYear(),m=d.getMonth(),first=new Date(y,m,1),start=(first.getDay()+6)%7,key=dateKey(d);
-        const cells=Array.from({length:42},(_,i)=>{
-          const day=new Date(y,m,i-start+1),k=dateKey(day),count=events.filter(x=>x.day===k).length;
-          return `<button data-day="${k}" aria-pressed="${k===key}" class="${day.getMonth()===m?"":"other"}">${day.getDate()}${count?"<i>"+count+"</i>":""}</button>`
-        });
-        body.innerHTML=`<div class="cv-head"><button data-month="-1">‹</button><b>${d.toLocaleDateString("uk-UA",{month:"long",year:"numeric"})}</b><button data-month="1">›</button><button data-today>Сьогодні</button></div>
-        <div class="cv-days">${"Пн Вт Ср Чт Пт Сб Нд".split(" ").map(x=>"<small>"+x+"</small>").join("")+cells.join("")}</div>
-        <h3>${d.toLocaleDateString("uk-UA",{weekday:"long",day:"numeric",month:"long"})}</h3>
-        ${events.filter(x=>x.day===key).map(x=>x.html).join("")||"Подій немає"}
-        <form><select name="type"><option>Зустріч</option><option>Монтаж</option><option>Задача</option></select><input type="time" name="time"><input required maxlength="250" name="title" placeholder="Що запланувати для себе?"><button class="primary">Додати в календар</button></form>`;
-        body.onclick=e=>{const t=e.target.dataset;if(t.day)draw(new Date(t.day+"T12:00"));if(t.month)draw(new Date(y,m+Number(t.month),1));if(t.today!==undefined)draw(new Date())};
-        find("form").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));if(!f.title.trim())return;const btn=e.target.querySelector("button");btn.disabled=true;try{await request("/crm/api/tasks",{title:[f.time,f.type,"·",f.title.trim()].filter(Boolean).join(" "),due_date:key,assignee_id:me.id});await calendar(d)}catch(err){btn.disabled=false;error(err)}}
+      body.textContent="Завантаження подій…";
+      const {tasks,jobs}=await request("/api/projects/workspace");
+      if(!dialog.open)return;
+      let selected=new Date();
+      const today=dateKey(selected), events=new Map();
+      const categories={task:"Задачі",meeting:"Зустрічі",install:"Монтаж",quote:"Строк КП",done:"Виконано"};
+      function add(day,event){
+        if(!events.has(day))events.set(day,[]);
+        events.get(day).push(event);
       }
-      draw(selected)
+      function addTask(t){
+        const parts=/^(?:(\d\d:\d\d) )?(Зустріч|Монтаж|Задача) · (.+)$/u.exec(t.title);
+        const kind=t.status==="done"?"done":({"Зустріч":"meeting","Монтаж":"install"})[parts?.[2]] || "task";
+        add(t.due_date,{kind,t,time:parts?.[1],name:parts?.[3]||t.title,
+          href:"/crm/?view=board#task-"+t.id,meta:[t.assignee,t.status==="in_progress"?"У роботі":"",t.priority==="high"?"Терміново":""].filter(Boolean).join(" · ")});
+      }
+      tasks.forEach(addTask);
+      jobs.forEach(j=>add(j.expires,{kind:"quote",name:j.name,meta:j.customer,href:"/projects?job="+j.id}));
+      body.innerHTML=`<section class="cal-month">
+          <div class="cal-nav"><button data-month="-1" aria-label="Попередній місяць">‹</button><strong></strong>
+          <button data-month="1" aria-label="Наступний місяць">›</button><button data-today>Сьогодні</button></div>
+          <div id="cv-month-days" class="cv-days"></div>
+          <div class="cal-key">${Object.entries(categories).map(([k,label])=>`<span><i class="cal-dot ${k}"></i>${label}</span>`).join("")}</div>
+        </section>
+        <section class="cal-agenda"><div class="cal-summary" aria-live="polite"></div>
+          <div class="cal-events"></div>
+          ${me.license?.readonly?"":`<form class="cal-add">
+            <label>Тип<select name="type"><option>Зустріч</option><option>Монтаж</option><option>Задача</option></select></label>
+            <label>Час<input type="time" name="time"></label>
+            <input aria-label="Назва події" required maxlength="250" name="title" placeholder="Що запланувати для себе?">
+            <button class="primary">＋ Додати в календар</button></form>`}
+        </section>`;
+      const grid=find(".cv-days"),list=find(".cal-events"),form=find(".cal-add");
+      const dateLabel=d=>d.toLocaleDateString("uk-UA",{day:"numeric",month:"long",year:"numeric"});
+      function draw(d){
+        selected=d;
+        const y=d.getFullYear(),m=d.getMonth(),key=dateKey(d);
+        const start=(new Date(y,m,1).getDay()+6)%7;
+        find(".cal-nav strong").textContent=d.toLocaleDateString("uk-UA",{month:"long",year:"numeric"}).replace(/\s*р\.$/,"");
+        const cells=Array.from({length:42},(_,i)=>{
+          const day=new Date(y,m,i-start+1),k=dateKey(day),items=events.get(k)||[];
+          const dots=[...new Set(items.map(e=>e.kind))].slice(0,3);
+          return `<button type="button" data-day="${k}" aria-label="${dateLabel(day)}, подій — ${items.length}"
+            aria-pressed="${k===key}" ${k===today?'aria-current="date"':""} class="${day.getMonth()===m?"":"other"}">
+            ${day.getDate()}<span>${dots.map(kind=>`<i class="cal-dot ${kind}"></i>`).join("")}</span></button>`;
+        });
+        grid.innerHTML="Пн Вт Ср Чт Пт Сб Нд".split(" ").map(x=>`<small>${x}</small>`).join("")+cells.join("");
+        const items=events.get(key)||[];
+        items.sort((a,b)=>(a.time||"99").localeCompare(b.time||"99"));
+        find(".cal-summary").innerHTML=`<small>${d.toLocaleDateString("uk-UA",{weekday:"long"})} · Подій ${items.length}</small>
+          <h3>${d.toLocaleDateString("uk-UA",{day:"numeric",month:"long"})}</h3>`;
+        list.innerHTML=items.map(e=>`<div class="cal-event">
+          <a href="${e.href}"><small><i class="cal-dot ${e.kind}"></i>${e.time||""} ${e.kind==="quote"?"Строк КП":e.kind==="done"?"Виконано":({meeting:"Зустріч",install:"Монтаж",task:"Задача"})[e.kind]}</small>
+          <strong>${esc(e.name)}</strong>${e.meta?`<small>${esc(e.meta)}</small>`:""}</a>
+          ${e.t?trash(e.t):""}</div>`).join("") || '<p class="cal-empty">На цей день нічого не заплановано</p>';
+        list.scrollTop=0;
+      }
+      body.onclick=async e=>{
+        const button=e.target.closest("button");
+        if(!button)return;
+        const t=button.dataset;
+        if(t.day){
+          draw(new Date(t.day+"T12:00"));
+          grid.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+        }
+        if(t.month)draw(new Date(selected.getFullYear(),selected.getMonth()+Number(t.month),1));
+        if(t.today!==undefined)draw(new Date());
+        if(t.trash){
+          const day=events.get(dateKey(selected));
+          const index=day.findIndex(x=>x.t?.id===Number(t.trash));
+          if(index>=0 && await removeTask(day[index].t)){
+            day.splice(index,1);
+            draw(selected);
+          }
+        }
+      };
+      if(form)form.onsubmit=async e=>{
+        e.preventDefault();
+        const btn=form.querySelector("button"),f=Object.fromEntries(new FormData(form));
+        if(btn.disabled||!f.title.trim())return;
+        btn.disabled=true;
+        body.inert=true;
+        find('[role="alert"]').textContent="";
+        try {
+          const t=await request("/crm/api/tasks",{title:[f.time,f.type,"·",f.title.trim()].filter(Boolean).join(" "),due_date:dateKey(selected),assignee_id:me.id});
+          changedTasks();
+          addTask({...t,assignee:me.name});
+          form.reset();
+          draw(selected);
+          list.querySelector(`a[href$="#task-${t.id}"]`)?.scrollIntoView({block:"nearest"});
+        }catch(err){error(err)}
+        finally{btn.disabled=false;body.inert=false}
+      };
+      draw(selected);
     }
     async function help(){
       title("Центр допомоги");
@@ -1279,6 +1399,8 @@
   async function load() {
     const version = ++requestVersion;
     loadingMenu=true;
+    const calendarLink=document.getElementById("boardCalendar");
+    if(calendarLink)calendarLink.disabled=true;
     try {
       const r = await fetch("/crm/api/me", { credentials: "same-origin" });
       if (version !== requestVersion) return;
@@ -1286,6 +1408,7 @@
       const me = await r.json();
       if (version !== requestVersion) return;
       render(me);
+      if(calendarLink)calendarLink.disabled=false;
       company.then(brand);
       if(helpRequested)document.querySelector('[data-cvwork="help"]')?.click();
     } catch (e) {

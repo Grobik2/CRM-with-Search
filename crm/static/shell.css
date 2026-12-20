@@ -640,3 +640,119 @@ dialog.cv-work.cv-help {
 @media (max-height:570px) {
   .cv-help .help-topics {overflow:visible; max-height:none}
 }
+
+/* Task planner shared by the sidebar and task board */
+dialog.cv-work.cv-calendar {
+  width:min(890px,96vw); max-height:94dvh; padding:0; overflow:auto; box-sizing:border-box;
+  --cal-line:1px solid var(--edge); font:14px/1.45 system-ui;
+}
+.cv-calendar *,.cv-confirm-task * {box-sizing:border-box}
+dialog.cv-calendar>.cv-head {padding:14px 22px; margin:0; border-bottom:var(--cal-line);font-size:20px}
+dialog.cv-calendar>.cv-head button {font-size:22px; padding:0; height:36px;width:36px}
+dialog.cv-calendar .cv-content {display:grid;grid-template-columns:1.15fr 1fr}
+dialog.cv-calendar :is(.cal-month,.cal-agenda) {min-width:0;padding:22px}
+dialog.cv-calendar .cal-month {background:linear-gradient(155deg,var(--cv-tint),var(--surface) 62%)}
+.cal-nav,.cal-key,.cal-event,.cal-event small {display:flex;align-items:center;gap:8px}
+.cal-nav strong {flex:1;font-size:17px;letter-spacing:-.025em}
+.cal-nav strong:first-letter,.cal-summary small:first-letter {text-transform:uppercase}
+dialog.cv-calendar .cal-nav button {min-width:36px; padding:0 9px;height:36px;color:var(--link);font-weight:600}
+dialog.cv-calendar .cal-nav [data-month] {font-size:21px}
+dialog.cv-calendar .cv-days {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin:16px 0}
+dialog.cv-calendar .cv-days small {font-size:12px;font-weight:600;padding:6px 0}
+dialog.cv-calendar .cv-days button {
+  height:48px; padding:4px 0 0; min-width:0; background:transparent;border:1px solid transparent;
+  font:550 15px/1.4 system-ui;border-radius:13px; color:var(--ink);
+}
+dialog.cv-calendar .cv-days button.other {color:var(--secondary);opacity:.65}
+dialog.cv-calendar .cv-days button:nth-child(7n+6),dialog.cv-calendar .cv-days button:nth-child(7n) {background:var(--well)}
+dialog.cv-calendar .cv-days button[aria-current] {border-color:var(--cv-accent);color:var(--cv-accent)}
+html[data-theme] body #cv-month-days button[aria-pressed=true] {
+  background:var(--cv-action); color:white; opacity:1;box-shadow:0 4px 12px #483ab832;
+}
+dialog.cv-calendar .cv-days button span {display:flex;gap:3px;justify-content:center;height:10px;align-items:center}
+.cal-key {flex-wrap:wrap;gap:8px 14px;padding-top:15px;border-top:var(--cal-line);font-size:12px;color:var(--secondary)}
+.cal-key span {display:inline-flex;gap:6px;align-items:center}
+dialog.cv-calendar i.cal-dot {display:inline-block;position:static;flex:none;width:7px;height:7px;border-radius:50%;background:#598de2;padding:0}
+dialog.cv-calendar i.meeting {background:#a380e8}
+dialog.cv-calendar i.install {background:#e89432}
+dialog.cv-calendar i.quote {background:#e05b84}
+dialog.cv-calendar i.done {background:#24ad88}
+dialog.cv-calendar .cv-days i.cal-dot {width:5px;height:5px}
+dialog.cv-calendar .cv-days [aria-pressed=true] i.cal-dot {background:white}
+dialog.cv-calendar .cal-agenda {border-left:var(--cal-line);display:flex;flex-direction:column;gap:14px;background:var(--well)}
+.cal-summary small {display:block;color:var(--secondary);font-size:13px}
+html[data-theme] body .cal-summary h3 {font-size:26px;margin:3px 0;color:var(--ink);letter-spacing:-.035em}
+.cal-events {display:grid;gap:8px;max-height:225px;overflow:auto;overscroll-behavior:contain}
+.cal-event {border:var(--cal-line);background:var(--surface);border-radius:14px;padding:4px 8px 4px 14px}
+.cal-event a {text-decoration:none;color:var(--ink);flex:1;min-width:0;padding:8px 0;overflow-wrap:anywhere}
+.cal-event a:hover {color:var(--link)}
+.cal-event small {color:var(--secondary);font-size:12px}
+.cal-event strong {display:block;margin:3px 0}
+.cal-empty {margin:0;border:1px dashed var(--edge);color:var(--secondary);text-align:center;padding:22px 12px;border-radius:14px}
+dialog.cv-calendar .cal-add {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border-top:var(--cal-line);margin-top:auto;padding-top:14px}
+dialog.cv-calendar .cal-add label {margin:0;color:var(--secondary);font-size:13px;min-width:0}
+dialog.cv-calendar .cal-add :is(input,select,button) {width:100%;min-height:42px;min-width:0;font-size:15px}
+dialog.cv-calendar .cal-add label>* {display:block;margin-top:4px}
+dialog.cv-calendar .cal-add> :is(input,button) {grid-column:1/-1}
+dialog.cv-calendar>[role=alert]:empty {display:none}
+dialog.cv-calendar>[role=alert] {padding:0 14px;color:var(--danger)}
+html[data-theme] body button.cv-trash {
+  display:grid;place-items:center;flex:none;width:34px;height:34px;min-height:0;
+  padding:0;border:0;border-radius:10px;color:var(--secondary);background:transparent;cursor:pointer
+}
+html[data-theme] body button.cv-trash:is(:hover,:focus-visible) {color:var(--danger);background:color-mix(in srgb,var(--danger) 12%,var(--surface))}
+dialog.cv-confirm-task {width:min(410px,94vw);padding:22px;overflow-wrap:anywhere;font:15px/1.5 system-ui;box-sizing:border-box}
+dialog.cv-confirm-task h2 {margin:0 0 14px}
+.cv-confirm-task p {color:var(--secondary)}
+.cv-confirm-task footer {display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap}
+.cv-confirm-task button {background:var(--well);color:var(--ink);font:inherit;border:0;border-radius:12px;min-height:44px;padding:8px 16px;cursor:pointer}
+.cv-confirm-task [data-confirm] {color:white;background:#b72f50}
+.cv-confirm-task [role=alert] {color:var(--danger);margin-bottom:10px}
+
+/* Tasks */
+#view-board #board {grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+#view-board #board .col {min-width:0;--tone:#5487d9;padding:11px;border:1px solid var(--edge);background:color-mix(in srgb,var(--tone) 5%,var(--surface));border-radius:20px}
+#view-board #board .col[data-status=in_progress] {--tone:#9467d6}
+#view-board #board .col[data-status=done] {--tone:#16a384}
+#view-board #board .col.drop {border-color:var(--cv-accent)}
+#board .col:before {display:none}
+#view-board #board .col h3 {letter-spacing:-.01em;text-transform:none;color:var(--ink);font-size:16px;margin:0 0 9px;padding:10px 8px;background:transparent}
+#board .col h3 .dot {background:var(--tone);box-shadow:0 0 0 4px color-mix(in srgb,var(--tone) 13%,transparent)}
+#board .col h3 .cnt {font-size:13px;color:var(--ink);padding:3px 10px;background:color-mix(in srgb,var(--tone) 14%,var(--surface))}
+#board .col .empty {border-color:var(--edge);color:var(--secondary)}
+#view-board #board .card {border-radius:15px;border:1px solid var(--edge);background:var(--surface);color:var(--ink);box-shadow:var(--cv-shadow);padding:12px 15px}
+#view-board #board .card:hover {border-color:var(--tone)}
+#board .task-top,#board .task-person,#board .task-bottom {display:flex;align-items:center;gap:8px;font-size:12px;color:var(--secondary);flex-wrap:wrap}
+#board .task-top {min-height:34px}
+#board .task-top .cv-trash {margin-left:auto}
+#board .task-priority,#board .task-date {padding:4px 8px;border-radius:8px;background:var(--well);font-weight:550}
+#board .task-date.soon {background:var(--cv-soft);color:var(--cv-accent)}
+#board .p-high .task-priority,#board .task-date.over {color:var(--danger);background:color-mix(in srgb,var(--danger) 9%,var(--surface))}
+#board .task-open {display:block;padding:0;border:0;background:transparent;color:var(--ink);font-size:16px;text-align:left;margin:7px 0;letter-spacing:-.015em;cursor:pointer}
+#board .task-note {display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;color:var(--secondary);font-size:13px}
+#board .task-bottom {margin-top:14px;padding-top:11px;border-top:1px solid var(--edge);justify-content:space-between}
+#board .task-person {min-width:0;flex-wrap:nowrap}
+#board .task-person span:last-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#board .task-person .av {width:25px;height:25px;flex:none}
+#taskForm .comments {border-color:var(--edge)}
+#taskForm .row {flex-wrap:wrap}
+@media(max-width:1020px) {
+  #view-board #board {grid-template-columns:1fr}
+  #view-board #board .col {min-height:0}
+}
+@media(max-width:760px) {
+  dialog.cv-work.cv-calendar {width:min(460px,96vw);max-height:94dvh}
+  dialog.cv-calendar .cv-content {grid-template-columns:1fr}
+  dialog.cv-calendar :is(.cal-month,.cal-agenda) {padding:12px}
+  dialog.cv-calendar .cal-agenda {border:0;border-top:var(--cal-line);gap:10px}
+  dialog.cv-calendar .cv-days {gap:2px;margin:8px 0}
+  dialog.cv-calendar .cv-days button {height:38px}
+  dialog.cv-calendar .cal-nav {gap:4px}
+  dialog.cv-calendar .cal-nav button {padding:0 6px;min-width:32px;font-size:13px}
+  dialog.cv-calendar .cal-nav strong {font-size:14px}
+  dialog.cv-calendar .cal-key {gap:5px 9px;padding-top:8px}
+  dialog.cv-calendar .cal-add :is(input,select) {font-size:16px}
+  html[data-theme] body button.cv-trash {width:44px;height:44px}
+  #view-board .toolbar #fAssignee {min-width:0;flex:1 1 140px}
+  #view-board .toolbar #boardCalendar {flex:1}
+}

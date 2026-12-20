@@ -455,7 +455,10 @@ async def list_tasks(assignee: str = "me", status: str = "", q: str = "", done_d
     sql = db.TASK_SELECT + (" WHERE " + " AND ".join(where) if where else "")
     sql += """ ORDER BY CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
                COALESCE(t.due_date,'9999-12-31'), t.id DESC"""
-    return work.q(sql, params)
+    rows = work.q(sql, params)
+    for row in rows:
+        row["can_delete"] = access.can_delete_task(u, row)
+    return rows
 
 
 @app.get("/api/tasks/counts")
@@ -501,6 +504,7 @@ async def create_task(data: TaskIn, u=Depends(auth.current_user)):
                          due_date=data.due_date or None, author_id=u["id"], author_name=u["name"],
                          source="web", done_at=db.now() if data.status == "done" else None)
     task = db.get_task(tid)
+    task["can_delete"] = access.can_delete_task(u, task)
     if bot and task["assignee_id"] and task["assignee_id"] != u["id"]:
         fire(bot.notify_assigned(task, u["name"]))
     return task
@@ -510,7 +514,7 @@ async def create_task(data: TaskIn, u=Depends(auth.current_user)):
 async def get_task(tid: int, u=Depends(auth.current_user)):
     task = load_task_for(u, tid)
     task["comments"] = work.q("SELECT * FROM comments WHERE task_id=? ORDER BY id", (tid,))
-    task["can_delete"] = is_admin(u)
+    task["can_delete"] = access.can_delete_task(u, task)
     return task
 
 
@@ -598,6 +602,7 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
         else:
             task = do_transfer(task, active_user(new_assignee), u)
 
+    task["can_delete"] = access.can_delete_task(u, task)
     task["accessible"] = can_access(u, task)
     return task
 
@@ -627,8 +632,21 @@ async def transfer_tasks(data: TransferIn, u=Depends(auth.current_user)):
 
 
 @app.delete("/api/tasks/{tid}")
-async def delete_task(tid: int, admin=Depends(auth.admin_user)):
-    work.ex("DELETE FROM tasks WHERE id=?", (tid,))
+def delete_task(tid: int, u=Depends(auth.current_user)):
+    with work.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT author_id,assignee_id FROM tasks WHERE id=?", (tid,)).fetchone()
+        if not row or not can_access(u, row):
+            raise HTTPException(404, "Задачу не знайдено")
+        if not access.can_delete_task(u, row):
+            raise HTTPException(403, "Можна видалити лише створену й призначену собі задачу")
+        # Repeat the ownership check at deletion in case of a concurrent transfer.
+        condition = "" if is_admin(u) else " AND author_id=? AND assignee_id=?"
+        args = (tid,) if is_admin(u) else (tid, u["id"], u["id"])
+        if c.execute("DELETE FROM tasks WHERE id=?" + condition, args).rowcount != 1:
+            raise HTTPException(409, "Задача змінилася. Оновіть список")
+        c.execute("DELETE FROM alerts WHERE token LIKE ? OR token LIKE ?",
+                  (f"assigned:{tid}:%", f"task:{tid}:%"))
     return {"ok": True}
 
 

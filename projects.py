@@ -5,7 +5,7 @@ from typing import Literal
 import project_views
 from crm import activity, notifications, licensing, project_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
-from crm.access import allowed, manager
+from crm.access import allowed, manager, can_delete_task
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
 import re
@@ -1423,7 +1423,7 @@ def workspace(q: str = "", u=user):
     uid = u["id"]
     tech = u["role"] == "installer"
     tasks = db.q(
-        """SELECT t.id,t.title,t.due_date,t.status,u.name assignee FROM tasks t
+        """SELECT t.id,t.title,t.due_date,t.status,t.priority,t.author_id,t.assignee_id,u.name assignee FROM tasks t
       LEFT JOIN users u ON u.id=t.assignee_id
       WHERE (? OR t.assignee_id=? OR t.author_id=?) ORDER BY t.id DESC""",
         (u["role"] == "admin", uid, uid),
@@ -1437,6 +1437,10 @@ def workspace(q: str = "", u=user):
         if term
         else [t for t in tasks if t["due_date"]]
     )
+    for task in tasks:
+        task["can_delete"] = can_delete_task(u, task)
+        task.pop("author_id")
+        task.pop("assignee_id")
     jobs = []
     with db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")

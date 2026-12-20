@@ -22,3 +22,9 @@ def allowed(u, row, p):
         or u["id"] in (row["owner"], p.get("lead"))
         or u["id"] in p["team"]
     )
+
+
+def can_delete_task(u, task):
+    if u.get("license", {}).get("readonly"):
+        return False
+    return can(u, "administer") or task["author_id"] == task["assignee_id"] == u["id"]

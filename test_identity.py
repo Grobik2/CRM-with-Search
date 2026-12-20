@@ -181,6 +181,8 @@ def exercise_tasks(case, admin, worker, uid):
         case.assertTrue(any(a["href"].endswith(f"#task-{tid}") for a in center["items"]))
         notifications.acknowledge(notifications.Receipt(upto=center["upto"],chat=center["chat"]),actor)
         case.assertEqual(notifications.center(actor)["unread"],0)
+    case.assertFalse(worker.get(path).json()["can_delete"])
+    case.assertEqual(worker.delete(path).status_code, 403)
     case.assertEqual(worker.get("/api/tasks?q=ST4000").json()[0]["id"], tid)
     case.assertGreaterEqual(worker.get("/api/tasks/counts").json()["overdue"], 1)
     case.assertTrue(
@@ -200,6 +202,19 @@ def exercise_tasks(case, admin, worker, uid):
         any(r["id"] == tid for r in admin.get("/api/tasks?status=done").json())
     )
     case.assertEqual(admin.delete(path).status_code, 200)
+    case.assertEqual(admin.delete(path).status_code, 404)
+    own = worker.post("/api/tasks", json={"title": "Personal", "due_date":"2025-01-02"}).json()["id"]
+    personal = f"/api/tasks/{own}"
+    case.assertTrue(worker.get(personal).json()["can_delete"])
+    case.assertTrue(worker.get("/api/tasks?q=Personal").json()[0]["can_delete"])
+    actor = {"id":uid, "role":"member"}
+    if sales_store.DSN:
+        case.assertTrue(next(r for r in projects.workspace("", actor)["tasks"] if r["id"] == own)["can_delete"])
+    case.assertEqual(worker.delete(personal).status_code, 200)
+    case.assertFalse(project_store.q("SELECT id FROM alerts WHERE token LIKE ?", (f"assigned:{own}:%",)))
+    shared = worker.post("/api/tasks", json={"title":"Shared", "assignee_id":owner}).json()["id"]
+    case.assertEqual(worker.delete(f"/api/tasks/{shared}").status_code, 403)
+    case.assertEqual(admin.delete(f"/api/tasks/{shared}").status_code, 200)
     case.assertFalse(project_store.q("SELECT * FROM comments WHERE task_id=?", (tid,)))
     pending = db.create_task(
         title="З Telegram",

@@ -286,6 +286,7 @@ body{background:#0b1321}
         <input id="fSearch" type="search" aria-label="Пошук задач" placeholder="Назва задачі або #номер">
       </div>
       <select id="fAssignee" aria-label="Фільтр за виконавцем"></select>
+      <button class="btn" type="button" id="boardCalendar" disabled>Календар</button>
       <button class="btn" id="passAllBtn" title="Передати свої задачі іншій людині">Передати мої задачі</button>
       <div class="stats" id="counts"></div>
     </div>
@@ -545,19 +546,25 @@ function renderOverview(tasks, offline=false){
     $('#draft-size').textContent = Object.keys(items).length + ' поз. →';
   } catch { $('#draft-size').textContent = '→'; }
 }
+window.addEventListener("cvit-tasks-changed", () => {
+  if(S.me)refresh().catch(err=>toast(err.message,"error"));
+});
+let taskRequest=0;
 async function refresh(){
+  const seq=++taskRequest;
   if (!onBoard) {
     const owner = S.me;
     try {
       const tasks = await api('/tasks?assignee=me');
-      if (owner === S.me && !$('#app').classList.contains('hidden')) renderOverview(tasks);
+      if (seq===taskRequest && owner === S.me && !$('#app').classList.contains('hidden')) renderOverview(tasks);
     } catch {
-      if (owner === S.me && !$('#app').classList.contains('hidden')) renderOverview([], true);
+      if (seq===taskRequest && owner === S.me && !$('#app').classList.contains('hidden')) renderOverview([], true);
     }
     return;
   }
   const qs = new URLSearchParams({assignee:S.filter, q:$('#fSearch').value});
   const [tasks, counts] = await Promise.all([api('/tasks?'+qs), api('/tasks/counts')]);
+  if(seq!==taskRequest)return;
   S.tasks = tasks; renderBoard(); renderCounts(counts);
 }
 function renderCounts(c){
@@ -566,21 +573,22 @@ function renderCounts(c){
     (c.overdue ? `<div class="stat warn"><span class="dot" style="background:var(--red)"></span>Прострочено <b>${c.overdue}</b></div>` : '')+
     (c.unassigned ? `<div class="stat click" onclick="setFilter('none')"><span class="dot" style="background:var(--amber)"></span>Без виконавця <b>${c.unassigned}</b></div>` : '');
 }
+$("#boardCalendar").onclick=()=>document.querySelector('.cvit-sb [data-cvwork="calendar"]')?.click();
 function setFilter(v){ S.filter=v; $('#fAssignee').value=v; localStorage.setItem('crm_filter',v); refresh(); }
 
 function cardHTML(t){
-  const today = todayISO();
-  let due = '';
-  if (t.due_date) {
-    const cls = t.status!=='done' && t.due_date < today ? 'over' : (t.status!=='done' && t.due_date === today ? 'soon' : '');
-    due = `<span class="tag ${cls}">${fmtDate(t.due_date)}</span>`;
-  }
-  const pend = !t.assignee_name ? `<span class="tag pending">${esc(t.pending_label || 'без виконавця')}</span>` : '';
-  return `<div class="card p-${t.priority} ${t.status==='done'?'done':''}" role="button" tabindex="0" draggable="true" data-id="${t.id}">
-    <div class="t">${esc(t.title)}</div>
-    <div class="meta"><span class="id">#${t.id}</span>${t.priority==='high'?'<span class="tag hot">Терміново</span>':''}${due}${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}${pend}
-      ${avatar(t.assignee_name, t.assignee_id)}</div>
-  </div>`;
+  const today=todayISO(), active=t.status!=="done";
+  const late=active && t.due_date && t.due_date<today, now=active && t.due_date===today;
+  const due=now?"Сьогодні":t.due_date?fmtDate(t.due_date):"Без дати";
+  const priority={high:"Високий",normal:"Звичайний",low:"Низький"}[t.priority];
+  return `<article class="card p-${t.priority} ${active?"":"done"}" draggable="true" data-id="${t.id}">
+    <div class="task-top"><span>№${t.id}</span><span class="task-priority">${priority}</span>
+      ${t.source==="telegram"?'<span class="tag tg">Telegram</span>':""}${window.cvitTasks?.trash(t) || ""}</div>
+    <button type="button" class="t task-open">${esc(t.title)}</button>
+    ${t.description?`<div class="task-note">${esc(t.description)}</div>`:""}
+    <div class="task-bottom"><span class="task-person">${avatar(t.assignee_name,t.assignee_id)}<span>${esc(t.assignee_name||t.pending_label||"Без виконавця")}</span></span>
+    <span class="task-date ${late?"over":now?"soon":""}">${late?"Прострочено · ":""}${esc(due)}</span></div>
+  </article>`;
 }
 function renderBoard(){
   $('#board').innerHTML = STATUS.map(([k,label]) => {
@@ -589,11 +597,13 @@ function renderBoard(){
     return `<div class="col" data-status="${k}"><h3><span class="dot"></span>${label}<span class="cnt">${list.length}</span></h3>
       ${list.map(cardHTML).join('') || `<div class="empty">${empty}</div>`}</div>`;
   }).join('');
-  document.querySelectorAll('.card').forEach(c => {
-    c.onkeydown = e => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); c.click(); }
+  document.querySelectorAll('#board .card').forEach(c => {
+    c.onclick = e => {
+      const task=S.tasks.find(t=>t.id===Number(c.dataset.id));
+      if(!task)return;
+      if(e.target.closest("[data-trash]"))return window.cvitTasks.remove(task);
+      openTask(task.id);
     };
-    c.onclick = () => openTask(+c.dataset.id);
     c.ondragstart = e => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); };
     c.ondragend = () => c.classList.remove('dragging');
   });
@@ -653,7 +663,7 @@ $('#newTaskBtn').onclick = async () => {
   // адміністратор обирає виконавця сам (крім фільтра по конкретній людині); співробітник — собі
   const preset = /^\d+$/.test(S.filter) ? +S.filter : (S.me.role==='admin' ? null : S.me.id);
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="taskForm">
-    <h2>✨ Нова задача</h2>${taskForm({assignee_id:preset,status:'new'})}
+    <h2>Нова задача</h2>${taskForm({assignee_id:preset,status:'new'})}
     <div class="row"><button type="button" class="btn" id="cancel">Скасувати</button><button class="btn primary">Створити задачу</button></div>
   </form></div>`;
   bindOverlay();
@@ -684,7 +694,7 @@ async function openTask(id){
   const pending = !t.assignee_id && t.pending_label
     ? `<div class="notice">⚠️ У Telegram відмічено <b>${esc(t.pending_label)}</b>, але цей акаунт ще не прив'язаний до CRM. Прив'яжіть його на вкладці «Команда» або оберіть виконавця тут.</div>` : '';
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="taskForm">
-    <h2><span class="num">#${t.id}</span>${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}</h2>
+    <h2>Задача <span class="num">№${t.id}</span>${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}</h2>
     <div class="src">${src} · ${fmtDT(t.created_at)}</div>${pending}
     ${taskForm(t)}
     <div class="row">
@@ -718,8 +728,7 @@ async function openTask(id){
   };
   if ($('#passBtn')) $('#passBtn').onclick = () => openTransfer([t], t.assignee_id);
   if ($('#delBtn')) $('#delBtn').onclick = async () => {
-    if (!confirm(`Видалити задачу #${id} назавжди?`)) return;
-    await api('/tasks/'+id,{method:'DELETE'}); closeModal(); refresh();
+    if (await window.cvitTasks.remove(t)) closeModal();
   };
 }
 // ---------- передача задач ----------
@@ -765,7 +774,7 @@ $('#passAllBtn').onclick = async () => {
 function openFromHash(){ if (location.hash === '#profile') { history.replaceState(null,'',location.pathname+location.search); openProfile(S.me); return; }
   const m = location.hash.match(/^#task-(\d+)$/); if (m) openTask(+m[1]); }
 window.addEventListener('hashchange', openFromHash);
-document.addEventListener('keydown', e => { if (e.key==='Escape') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key==='Escape' && !document.querySelector('dialog[open]')) closeModal(); });
 
 // ---------- зміна пароля ----------
 $('#pwBtn').onclick = () => {
