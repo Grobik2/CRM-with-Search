@@ -100,6 +100,13 @@ def exercise_accounts(case):
     case.assertEqual(limited["role"], "installer")
     case.assertFalse(limited["rights"]["customers"])
     case.assertEqual(limited["profile_name"], "Проджект-менеджер")
+    field = admin.put("/api/manage/roles", json={
+        "name": "Бригада", "menu": "installer", "costs": True,
+    }).json()["key"]
+    case.assertEqual(admin.put(endpoint, json={"role": field, "restrict": {"costs": True}}).status_code, 200)
+    crew = worker.get("/api/me").json()
+    case.assertEqual(crew["role"], "installer")
+    case.assertFalse(crew["rights"]["costs"])
     role = admin.put(
         "/api/manage/roles", json={"name": "Виїзд", "costs": False}
     ).json()["key"]

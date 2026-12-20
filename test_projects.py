@@ -76,6 +76,19 @@ class ProjectTests(unittest.TestCase):
             self.assertEqual(denied.exception.status_code, 403)
         p.delivery(oid, p.Delivery(version=1, status=2), dict(self.u, rights={"receive": False}))
 
+    def test_installer_project_prices(self):
+        with db.connect() as c:
+            for board in (False, True):
+                job = p.project_views.visible(c, self.tech, board=board)[self.j]
+                self.assertTrue({"total", "profit"}.isdisjoint(job))
+        view = p.detail(self.j, self.tech)
+        self.assertEqual(set(view), {"files", "lines"})
+        self.assertEqual({line["name"]: line["qty"] for line in view["lines"]},
+                         {"Camera": 2, "Install": 1.5})
+        for line in view["lines"]:
+            self.assertEqual(set(line), {"name", "qty", "unit", "section", "code"})
+        self.assertEqual(p.detail(self.j, self.u)["items"]["b"]["client_price"], 50)
+
     def test_project_card(self):
         before = p.snapshot(self.j, self.u)
         card = p.CardChange(rev=1, stage=2, name="Офіс", lead=2,

@@ -116,11 +116,12 @@
       location.reload();
     });
   }
+  const installerNotice = "Режим монтажника приховує ціни обладнання й робіт, суми КП та прибуток. Вкладення доступні команді в оригіналі. Додавайте документи без цін.";
   const groups = [
     ["Спілкування та дані", {
       chat: "Командні чати",
       customers: "Історія клієнтів і продажі",
-      costs: "Закупівельні ціни та прибуток",
+      costs: "Ціни закупівлі й продажу, вартість робіт та прибуток",
     }],
     ["Задачі", {
       task_create: "Створювати задачі в CRM та календарі",
@@ -142,6 +143,7 @@
   ];
   const rights = Object.assign({}, ...groups.map(([, items]) => items));
   function checks(v, cap = {}) {
+    if (cap.menu === "installer") cap.costs = false;
     if (cap.costs === false || v.costs === false) {
       for (const k of ["customers", "project_create", "project_edit", "project_archive",
                        "order_create", "order_edit", "receive", "stock_edit"]) cap[k] = false;
@@ -180,14 +182,14 @@
         '"></label>' +
         '<label>Меню за посадою<select name="menu">' +
         options([["auto","За базовою роллю"], ...Object.values(data.positions).map(p=>[p.menu,p.name])]) +
-        '</select></label><p class="muted">Визначає перші розділи й нижню панель на телефоні. Права доступу задаються нижче. У режимі монтажника діє меню монтажника. Фінанси доступні лише адміністраторам.</p>' +
-        '<div id="roleChecks">' + checks(r) + '</div><p>Без доступу до цін діє режим монтажника. Вміст вкладених файлів не змінюється.</p>' +
+        '</select></label><p class="muted">Визначає перші розділи й нижню панель на телефоні. Права доступу задаються нижче. Меню «Монтажник» завжди вмикає обмеження монтажника. Фінанси доступні лише адміністраторам.</p>' +
+        '<div id="roleChecks">' + checks(r, {menu: r.menu}) + '</div><p>' + installerNotice + '</p>' +
         '<button class="save">Зберегти роль</button>';
       form.onchange = event => {
-        if (event.target.name !== "costs") return;
+        if (!["costs", "menu"].includes(event.target.name)) return;
         roleDraft = permissions(form, roleDraft);
-        $("#roleChecks").innerHTML = checks(roleDraft);
-        form.elements.costs.focus();
+        $("#roleChecks").innerHTML = checks(roleDraft, {menu: menu.value});
+        if (event.target.name === "costs") form.elements.costs.focus();
       };
       const {menu, title} = form.elements;
       menu.value = r.menu || "auto";
@@ -236,14 +238,14 @@
     let draft;
     function draw() {
       const cap = {...profiles[role.value]};
-      if (user().role === "installer") cap.costs = false;
+      if (user().role === "installer" || cap.menu === "installer") cap.costs = false;
       const limited = cap.costs === false || draft.costs === false;
       form.innerHTML = checks(draft, cap) +
         '<p id="effective" role="status"></p><button class="save">Зберегти доступ</button>';
       const reason = user().role === "installer" ? "Базові права монтажника" :
         cap.costs === false ? "Обмеження профілю" : "Вимкнено доступ до закупівельних цін";
       $("#effective").textContent = limited
-        ? reason + ". Діє режим монтажника. Закупівлі та історія клієнтів недоступні."
+        ? reason + ". " + installerNotice
         : "Сірі опції обмежені профілем. Фінанси доступні лише адміністраторам.";
       form.onchange = event => {
         draft = permissions(form, draft);

@@ -60,7 +60,7 @@ def current_user(request: Request) -> dict:
         role = assigned_profile(profiles, assignment.get("role"))
         for key in rights:
             rights[key] = role.get(key, True) and assignment.get("restrict", {}).get(key, True)
-        if not rights["costs"]:
+        if role.get("menu") == "installer" or not rights["costs"]:
             u["role"] = "installer"
         if u["role"] == "installer":
             rights.update(costs=False, customers=False, project_create=False, project_edit=False,

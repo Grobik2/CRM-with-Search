@@ -189,6 +189,47 @@ class WorkspaceFlow(unittest.TestCase):
         text = "".join(p.extract_text() for p in pdf.pages)
         self.assertIn("Seagate", text)
 
+    def test_installer_project_without_prices(self):
+        page = self.page
+        password = secrets.token_urlsafe()
+        worker = page.request.post("/crm/api/users", data=dict(
+            login="crew-prices", name="Бригада", password=password, role="member"))
+        self.assertTrue(worker.ok)
+        uid = worker.json()["id"]
+        self.addCleanup(page.request.patch, f"/crm/api/users/{uid}", data={"active": False})
+        page.goto("/crm/manage")
+        page.locator("#tabs button", has_text="Ролі").click()
+        page.locator('#edit [name="menu"]').select_option("installer")
+        costs = page.locator('#edit [name="costs"]')
+        expect(costs).to_be_disabled()
+        expect(costs).not_to_be_checked()
+        page.locator('#edit [name="title"]').fill("Виїзна команда")
+        page.locator("#edit .save").click()
+        expect(page.locator("#status")).to_contain_text("Роль збережено")
+        key = page.locator("#role").input_value()
+        self.assertTrue(page.request.put(f"/crm/api/manage/users/{uid}", data={"role": key}).ok)
+        job = page.request.post("/api/projects", data=dict(name="Об’єкт бригади", team=[uid], items={
+            "a": dict(name="Відеокамера", qty=2, price=1234, client_price=5432),
+            "b": dict(name="Прокладання кабелю", qty=5, is_work=True, price=321, client_price=789),
+        })).json()["id"]
+        self.assertTrue(page.request.post("/crm/api/logout").ok)
+        page.goto("/crm/")
+        page.locator("#loginForm [name=login]").fill("crew-prices")
+        page.locator("#loginForm [name=password]").fill(password)
+        page.locator("#loginForm [name=password]").press("Enter")
+        expect(page.locator(".sb-nav")).to_be_visible()
+        page.goto(f"/projects?job={job}")
+        screen = page.locator("#screen")
+        expect(screen).to_contain_text("Відеокамера")
+        expect(screen).to_contain_text("Прокладання кабелю")
+        for text in ("₴", "грн", "5432", "789", "1234", "321", "Сума КП"):
+            expect(screen).not_to_contain_text(text)
+        self.assertEqual(page.request.get(f"/proposal?project={job}").status, 403)
+        data = page.request.get(f"/api/projects/{job}").json()
+        self.assertEqual(set(data), {"lines", "files"})
+        for line in data["lines"]:
+            self.assertTrue({"price", "client_price", "retail", "markup"}.isdisjoint(line))
+
     def test_assign_position_and_reload(self):
         page = self.page
         response = page.request.post("/crm/api/users", data=dict(
@@ -212,7 +253,7 @@ class WorkspaceFlow(unittest.TestCase):
         page.locator('[name="task_assign"]').uncheck()
         page.locator('[name="costs"]').uncheck()
         expect(page.locator('[name="order_edit"]')).to_be_disabled()
-        expect(page.locator("#effective")).to_contain_text("режим монтажника")
+        expect(page.locator("#effective")).to_contain_text("Режим монтажника")
         expect(page.locator('[name="customers"]')).to_be_disabled()
         page.locator("#edit .save").click()
         expect(page.locator("#person option:checked")).to_have_text("Denis · Проджект-менеджер")
