@@ -224,6 +224,8 @@ async def root():
 @app.on_event("startup")
 async def _crm_start():
     await crm_startup()
+    from crm import catalog_store
+    await asyncio.to_thread(catalog_store.init, engine)
     onec.start_auto_sync()
     app.state.catalog = engine
     app.state.maintenance = asyncio.create_task(projects.maintain())

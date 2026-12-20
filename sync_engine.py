@@ -141,6 +141,14 @@ class PartnerSyncEngine:
                 print(f"Пошуковий індекс побудовано: {n} товарів")
         conn.close()
 
+    pg_catalog = False
+
+    def _reindex(self, live):
+        if self.fts:
+            catalog_search.rebuild_index(live, atomic=True)
+            if self.model_indexed:
+                model_index.rebuild(live)
+
     async def sync_all_sites(self):
         import asyncio
         await asyncio.to_thread(self._load_all_prices)
@@ -199,10 +207,11 @@ class PartnerSyncEngine:
                             replaced.update(sites)
                             live.executemany(f"INSERT INTO products({fields}) VALUES(?,?,?,?,?,?,?,?)",
                                              source.execute(f"SELECT {fields} FROM products"))
-                if self.fts and replaced:
-                    catalog_search.rebuild_index(live, atomic=True)
-                    if self.model_indexed:
-                        model_index.rebuild(live)
+                if replaced:
+                    self._reindex(live)
+                    if self.pg_catalog:
+                        from crm import catalog_store
+                        catalog_store.update(live, replaced)
         if not replaced:
             raise RuntimeError("Не оновлено жодного прайсу. Збережено попередні ціни.")
         self.refreshed_sites = replaced
@@ -787,24 +796,28 @@ class PartnerSyncEngine:
 
     def get_product(self, sku: str = "", name: str = "", site: str = ""):
         """Повна картка товару за артикулом або назвою."""
-        conn = self._connect()
-        row = None
-        if sku:
-            row = conn.execute(
-                "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category "
-                "FROM products WHERE PYLOWER(sku)=PYLOWER(?) "
-                "AND (? = '' OR PYLOWER(site_name)=PYLOWER(?)) LIMIT 1",
-                (sku, site or "", site or ""),
-            ).fetchone()
-        if not row and name:
-            params = [name]
-            sql = "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category FROM products WHERE name=?"
-            if site:
-                sql += " AND site_name=?"
-                params.append(site)
-            sql += " LIMIT 1"
-            row = conn.execute(sql, params).fetchone()
-        conn.close()
+        if self.pg_catalog:
+            from crm import catalog_store
+            row = catalog_store.product(sku, name, site)
+        else:
+            conn = self._connect()
+            row = None
+            if sku:
+                row = conn.execute(
+                    "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category "
+                    "FROM products WHERE PYLOWER(sku)=PYLOWER(?) "
+                    "AND (? = '' OR PYLOWER(site_name)=PYLOWER(?)) LIMIT 1",
+                    (sku, site or "", site or ""),
+                ).fetchone()
+            if not row and name:
+                params = [name]
+                sql = "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category FROM products WHERE name=?"
+                if site:
+                    sql += " AND site_name=?"
+                    params.append(site)
+                sql += " LIMIT 1"
+                row = conn.execute(sql, params).fetchone()
+            conn.close()
         if not row:
             return None
         return {
@@ -822,23 +835,27 @@ class PartnerSyncEngine:
 
     def list_nomenclature(self, q: str = "", site: str = None, limit: int = 50, offset: int = 0):
         """Пагінований перегляд номенклатури (каталог з БД)."""
-        conn = self._connect()
-        where = ["1=1"]
-        params = []
-        if q:
-            where.append("(PYLOWER(name) LIKE PYLOWER(?) OR PYLOWER(IFNULL(sku,'')) LIKE PYLOWER(?))")
-            params.extend([f"%{q}%", f"%{q}%"])
-        if site:
-            where.append("PYLOWER(site_name) LIKE PYLOWER(?)")
-            params.append(f"%{site}%")
-        wsql = " AND ".join(where)
-        total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {wsql}", params).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-            f"FROM products WHERE {wsql} ORDER BY name LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        ).fetchall()
-        conn.close()
+        if self.pg_catalog:
+            from crm import catalog_store
+            total, rows = catalog_store.browse(q, site, limit, offset)
+        else:
+            conn = self._connect()
+            where = ["1=1"]
+            params = []
+            if q:
+                where.append("(PYLOWER(name) LIKE PYLOWER(?) OR PYLOWER(IFNULL(sku,'')) LIKE PYLOWER(?))")
+                params.extend([f"%{q}%", f"%{q}%"])
+            if site:
+                where.append("PYLOWER(site_name) LIKE PYLOWER(?)")
+                params.append(f"%{site}%")
+            wsql = " AND ".join(where)
+            total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {wsql}", params).fetchone()[0]
+            rows = conn.execute(
+                f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                f"FROM products WHERE {wsql} ORDER BY name LIMIT ? OFFSET ?",
+                (*params, limit, offset),
+            ).fetchall()
+            conn.close()
         items = []
         for r in rows:
             items.append({

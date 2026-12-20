@@ -99,6 +99,8 @@ def build(folder):
                             template_store.KEY,
                         ),
                     )
+                if name == "catalog":
+                    c.execute("DROP TABLE IF EXISTS catalog_cache")
                 if name == "onec":
                     c.execute(
                         "DELETE FROM onec_meta WHERE key=?", (partner_index.BINDING,)
