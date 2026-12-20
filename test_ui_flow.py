@@ -172,6 +172,8 @@ class WorkspaceFlow(unittest.TestCase):
         page = self.page
         page.goto("/crm/manage#monitor")
         expect(page.locator(".health-stat")).to_have_count(3)
+        from crm.version import VERSION
+        expect(page.locator(".health")).to_contain_text("CVIT CRM " + VERSION)
         expect(page.locator(".health")).to_contain_text("Demo")
         page.set_viewport_size({"width": 320, "height": 800})
         page.locator(".health summary").click()

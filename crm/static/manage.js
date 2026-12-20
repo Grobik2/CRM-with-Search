@@ -298,7 +298,7 @@
       panel.innerHTML = `<div class="health">
         <div class="health-title"><h2>Стан сервера</h2>
         ${alerts.length ? badge("error","Потрібна увага") : badge("ok","Сервер працює")}</div>
-        <p>Перевірено о ${time} · CRM працює ${uptime}</p>
+        <p>CVIT CRM ${escape(s.version || "—")} · Перевірено о ${time} · CRM працює ${uptime}</p>
         ${alerts.length ? '<ul class="health-notes">'+alerts.map(a=>"<li>"+escape(a)+"</li>").join("")+'</ul>' : ""}
         <div class="health-stats">
           ${metric("Процесор",r.cpu,"Завантаження")}

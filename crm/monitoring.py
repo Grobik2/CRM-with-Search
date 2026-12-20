@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from . import auth, sales_store, recovery
 from .company import COMPANY
 from .monitor_alerts import Alerts, ISSUES
+from .version import VERSION
 from .config import settings
 
 router = APIRouter()
@@ -175,4 +176,4 @@ def status(request: Request, response: Response):
     monitor = getattr(request.app.state, "monitor", None)
     if not monitor:
         raise HTTPException(503, "Моніторинг потребує запуску основного сервера CRM.")
-    return dict(monitor.report or {}, telegram=monitor.alerts.state)
+    return dict(monitor.report or {}, telegram=monitor.alerts.state, version=VERSION)
