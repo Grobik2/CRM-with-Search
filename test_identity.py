@@ -33,11 +33,15 @@ def exercise_accounts(case):
     for client in (worker, second):
         login(client, "manager", "first-test")
     workspace = "/api/me/workspace?account=" + str(created.json()["id"])
-    prefs = dict(accent="teal", compact=True, favorites=["/projects"], order=["/search","/crm/"], actions=False)
+    prefs = dict(accent="teal", compact=True, favorites=["/projects"], order=["/search","/crm/"], actions=False,
+                 widgets=["tasks","metrics","actions","greeting"], widths={"metrics":3,"tasks":6},
+                 metrics=False, task_rows=10)
     case.assertEqual(worker.put(workspace, json=prefs).status_code, 200)
     case.assertEqual(admin.put(workspace, json={}).status_code, 409)
     for invalid in ({"accent":"orange"}, {"favorites":["https://example.org"]},
-                    {"tasks":False,"actions":False}, {"order":["/crm/","/crm/"]}, {"id":1}):
+                    {"tasks":False,"actions":False}, {"order":["/crm/","/crm/"]}, {"id":1},
+                    {"widgets":["tasks","tasks","metrics","actions"]}, {"widgets":["actions"]},
+                    {"widths":{"tasks":5}}, {"widths":{"unknown":3}}, {"task_rows":-1}):
         case.assertEqual(worker.put(workspace, json=invalid).status_code, 422)
     restored = second.get("/api/me").json()["workspace"]
     for key, value in prefs.items():

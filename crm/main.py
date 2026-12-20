@@ -133,18 +133,28 @@ MenuItem = Literal[
 ]
 
 
+Widget = Literal["greeting", "metrics", "tasks", "actions"]
+WIDGETS = ("greeting", "metrics", "tasks", "actions")
+
+
 class Workspace(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     accent: Literal["indigo", "blue", "teal", "berry"] = "indigo"
     compact: bool = False
     order: list[MenuItem] = Field(default_factory=list, max_length=32)
     favorites: list[MenuItem] = Field(default_factory=list, max_length=32)
+    widgets: list[Widget] = Field(default_factory=lambda: list(WIDGETS), min_length=4, max_length=4)
+    widths: dict[Widget, Literal[2, 3, 4, 6]] = Field(default_factory=dict)
+    task_rows: Literal[3, 6, 10, 15] = 6
+    metrics: bool = True
     greeting: bool = True
     tasks: bool = True
     actions: bool = True
 
     @model_validator(mode="after")
     def valid_layout(self):
+        if set(self.widgets) != set(WIDGETS):
+            raise ValueError("Перевірте порядок віджетів")
         if not self.tasks and not self.actions:
             raise ValueError("Залиште задачі або швидкі дії")
         if any(len(keys) != len(set(keys)) for keys in (self.order, self.favorites)):

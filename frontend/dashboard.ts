@@ -6,7 +6,26 @@ type Task = {
   priority: string;
   status: string;
 };
+const widgets = ["greeting", "metrics", "tasks", "actions"] as const;
+type Widget = typeof widgets[number];
+type Layout = {
+  widgets?: Widget[];
+  widths?: Partial<Record<Widget, number>>;
+  task_rows?: number;
+} & Partial<Record<Widget, boolean>>;
+const layout = shallowRef<Layout>({});
+const pageSize = () => layout.value.task_rows || 6;
+function applyLayout(settings: Layout) {
+  const old = layout.value;
+  layout.value = settings;
+  if (old.task_rows !== settings.task_rows) limit.value = pageSize();
+  if (settings.metrics === false && filter.value) {
+    filter.value = 0;
+    limit.value = pageSize();
+  }
+}
 type User = {
+  workspace?: Layout;
   id: number;
   name: string;
   role: string;
@@ -30,7 +49,7 @@ function resetFilters() {
   filter.value = 0;
   selectedDay.value = search.value = "";
   urgent.value = false;
-  limit.value = 6;
+  limit.value = pageSize();
 }
 const icons = [
   "M4 5h16v15H4z M8 10l2 2 5-5 M8 16h8",
@@ -125,8 +144,9 @@ function render() {
     ).length;
   } catch {}
   const now = new Date(today + "T12:00:00");
-  return h("div", { class: "dash" }, [
-    h("div", { class: "dash-hero" }, [
+  const prefs = layout.value;
+  const blocks = {
+    greeting: h("div", { class: "dash-hero" }, [
       h(
         "div",
         now.toLocaleDateString("uk-UA", {
@@ -138,8 +158,7 @@ function render() {
       h("h1", "Вітаю, " + (me.name.trim().split(/\s+/)[0] || "колего") + "!"),
       h("a", { href: "/crm/?view=board" }, ["Відкрити дошку", icon(9)]),
     ]),
-    error,
-    h(
+    metrics: h(
       "div",
       {
         class: "dash-metrics",
@@ -155,15 +174,14 @@ function render() {
             onClick: () => {
               selectedDay.value = "";
               filter.value = i;
-              limit.value = 6;
+              limit.value = pageSize();
             },
           },
           [h("i", [icon(i)]), h("span", label), h("strong", groups[i].length)],
         ),
       ),
     ),
-    h("div", { class: "dash-grid" }, [
-      h("section", [
+    tasks: h("section", [
         h("div", { class: "dash-head" }, [
           h("h2", "Мої задачі"),
           h(
@@ -190,7 +208,7 @@ function render() {
                 onClick: () => {
                   filter.value = 0;
                   selectedDay.value = selectedDay.value === d.iso ? "" : d.iso;
-                  limit.value = 6;
+                  limit.value = pageSize();
                 },
               },
               [
@@ -209,7 +227,7 @@ function render() {
             value: search.value,
             onInput: (event: Event) => {
               search.value = (event.target as HTMLInputElement).value;
-              limit.value = 6;
+              limit.value = pageSize();
             },
           }),
           h(
@@ -218,7 +236,7 @@ function render() {
               "aria-pressed": urgent.value,
               onClick: () => {
                 urgent.value = !urgent.value;
-                limit.value = 6;
+                limit.value = pageSize();
               },
             },
             "Термінові",
@@ -282,12 +300,12 @@ function render() {
         displayed.length > limit.value
           ? h(
               "button",
-              { class: "dash-more", onClick: () => (limit.value += 6) },
+              { class: "dash-more", onClick: () => (limit.value += pageSize()) },
               "Показати ще",
             )
           : null,
       ]),
-      h("section", [
+    actions: h("section", [
         h("h2", "Швидкі дії"),
         ...actions.map(([name, href], i) =>
           (i === 1 && me.rights?.chat === false) ||
@@ -301,20 +319,53 @@ function render() {
               ]),
         ),
       ]),
+  };
+  const active = (prefs.widgets || widgets).filter(k =>
+    prefs[k] !== false && (k !== "metrics" || prefs.tasks !== false));
+  const span = (key: Widget) => {
+    if (prefs.widths?.[key]) return prefs.widths[key];
+    if (active.includes("tasks") && active.includes("actions") &&
+        Math.abs(active.indexOf("tasks") - active.indexOf("actions")) === 1) {
+      if (key === "tasks" || key === "actions") {
+        const other = prefs.widths?.[key === "tasks" ? "actions" : "tasks"];
+        if (other) return other === 6 ? 6 : 6 - other;
+        return key === "tasks" ? 4 : 2;
+      }
+    }
+    return 6;
+  };
+  return h("div", { class: "dash" }, [
+    h("div", { class: "dash-toolbar" }, [
+      h("button", { type: "button", onClick: () => {
+        document.querySelector<HTMLElement>(".sb-preferences")?.click();
+        document.querySelector(".cv-settings .cv-layout")?.scrollIntoView({ block: "start" });
+      } }, "Налаштувати віджети"),
     ]),
+    error,
+    h("div", { class: "dash-grid" }, active.map(key =>
+      h("div", { key, class: "dash-widget", "data-widget": key,
+        style: { "--span": span(key) } }, [blocks[key]]))),
   ]);
 }
 const root = document.getElementById("overview");
 if (root) {
   createApp({ render }).mount(root);
+  let current: { account: number; prefs: Layout } | undefined;
+  window.addEventListener("cvit:layout", (event) => {
+    current = (event as CustomEvent).detail;
+    if (current && data.value?.me.id === current.account) applyLayout(current.prefs);
+  });
   Object.assign(window, {
     resetDashboard: () => {
+      current = undefined;
+      layout.value = {};
       data.value = undefined;
       failed.value = false;
     },
     updateDashboard: (next: Data, offline = false) => {
       const same = data.value?.me.id === next.me.id;
       if (!same) {
+        applyLayout(current?.account === next.me.id ? current.prefs : next.me.workspace || {});
         resetFilters();
       }
       if (selectedDay.value && selectedDay.value < next.today)

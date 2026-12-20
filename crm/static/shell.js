@@ -328,9 +328,11 @@
   });
   const defaults = {
     accent:"indigo", compact:false, order:[], favorites:[],
-    greeting:true, tasks:true, actions:true,
+    greeting:true, metrics:true, tasks:true, actions:true,
+    widgets:["greeting","metrics","tasks","actions"],widths:{},task_rows:6,
   };
-  function appearance(p) {
+  function appearance(p,account) {
+    window.dispatchEvent(new CustomEvent("cvit:layout",{detail:account?{account,prefs:{...p}}:null}));
     const body = document.body;
     body.dataset.accent = p.accent;
     body.classList.toggle("cv-dense", p.compact);
@@ -348,7 +350,7 @@
     const label = key => nodes.get(key).getAttribute("aria-label");
     const sorted = p => [...new Set([...p.order,...nodes.keys()])].filter(k=>nodes.has(k));
     function arrange(p) {
-      appearance(p);
+      appearance(p,me.id);
       if (!p.order.length && !p.favorites.length) {
         nav.replaceChildren(...original);
         return;
@@ -381,10 +383,15 @@
           <div class="cv-options">
             <fieldset><legend>Колір акценту</legend><div class="cv-colors"></div></fieldset>
             <label class="cv-check"><input type="checkbox" name="compact">Компактний режим</label>
-            <fieldset><legend>Головна сторінка</legend>
-              <label class="cv-check"><input type="checkbox" name="greeting">Привітання</label>
-              <label class="cv-check"><input type="checkbox" name="tasks">Мої задачі та показники</label>
-              <label class="cv-check"><input type="checkbox" name="actions">Швидкі дії</label>
+            <fieldset class="cv-layout"><legend>Віджети головної сторінки</legend>
+              <p>Перетягуйте за ⠿ або натискайте стрілки. Схема показує вигляд на комп’ютері. На телефоні віджети йдуть в одну колонку.</p>
+              <div class="cv-layout-preview" aria-hidden="true"></div>
+              <div class="cv-widgets"></div>
+              <label class="cv-task-count">Задач за один раз
+                <select name="task_rows"><option>3</option><option>6</option><option>10</option><option>15</option></select>
+              </label>
+              <p>Показники фільтрують «Мої задачі» й доступні разом із ними.</p>
+              <button type="button" data-reset-layout>Відновити віджети</button>
             </fieldset>
             <fieldset><legend>Бічне меню</legend>
               <p>Зірочка закріплює розділ угорі. Стрілки змінюють порядок усередині групи.</p>
@@ -460,30 +467,130 @@
         option.append(text);
         form.querySelector(".cv-colors").append(option);
       }
-      const checks = ["compact","greeting","tasks","actions"];
+      const container=form.querySelector(".cv-widgets");
+      const preview=form.querySelector(".cv-layout-preview");
+      const labels={greeting:"Привітання",metrics:"Показники",tasks:"Мої задачі",actions:"Швидкі дії"};
+      let moving="";
+      function showLayout(){
+        const enabled=k=>draft[k] && (k!=="metrics" || draft.tasks);
+        const visible=draft.widgets.filter(enabled);
+        const paired=Math.abs(visible.indexOf("tasks")-visible.indexOf("actions"))===1 && draft.tasks && draft.actions;
+        preview.replaceChildren();
+        for(const key of draft.widgets){
+          const row=container.querySelector('[data-block="'+key+'"]');
+          const disabled=key==="metrics" && !draft.tasks;
+          row.classList.toggle("inactive",!enabled(key));
+          row.querySelector("input").disabled=disabled;
+          row.querySelector("select").disabled=!enabled(key);
+          if(!enabled(key))continue;
+          const block=document.createElement("span");
+          let auto=6;
+          if(paired && (key==="tasks"||key==="actions")){
+            const other=draft.widths[key==="tasks"?"actions":"tasks"];
+            auto=other ? (other===6?6:6-other) : (key==="tasks"?4:2);
+          }
+          block.style.gridColumn="span "+(draft.widths[key]||auto);
+          block.textContent=labels[key];
+          preview.append(block);
+        }
+        form.elements.task_rows.disabled=!draft.tasks;
+      }
+      function moveWidget(key,to){
+        if(busy||!key)return;
+        const next=[...draft.widgets];
+        next.splice(next.indexOf(key),1);
+        next.splice(to,0,key);
+        draft.widgets=next;
+        drawWidgets();
+        container.querySelector('[data-block="'+key+'"] input').focus();
+        appearance(draft,me.id);
+      }
+      function drawWidgets(){
+        container.replaceChildren();
+        draft.widgets.forEach((key,i)=>{
+          const row=document.createElement("div");
+          row.dataset.block=key;
+          row.innerHTML=`<span draggable="true" title="Перетягніть віджет" aria-hidden="true">⠿</span>
+            <label class="cv-check"><input type="checkbox" name="${key}">${labels[key]}</label>
+            <select aria-label="Ширина · ${labels[key]}">
+              <option value="">Авто</option><option value="2">Третина</option>
+              <option value="3">Половина</option><option value="4">Дві третини</option>
+              <option value="6">Повна</option>
+            </select>`;
+          row.querySelector("input").checked=draft[key];
+          const size=row.querySelector("select");
+          size.value=draft.widths[key]||"";
+          size.onchange=()=>{
+            const widths={...draft.widths};
+            if(size.value)widths[key]=Number(size.value);
+            else delete widths[key];
+            draft.widths=widths;
+          };
+          for(const step of [-1,1]){
+            const b=document.createElement("button");
+            b.type="button";
+            b.disabled=!draft.widgets[i+step];
+            b.textContent=step<0?"↑":"↓";
+            b.setAttribute("aria-label",(step<0?"Вище":"Нижче")+" · віджет "+labels[key]);
+            b.onclick=()=>moveWidget(key,i+step);
+            row.append(b);
+          }
+          row.ondragstart=e=>{
+            moving=key;
+            e.dataTransfer.effectAllowed="move";
+            e.dataTransfer.setData("text/plain",key);
+          };
+          row.ondragover=e=>{
+            if(!moving||key===moving)return;
+            e.preventDefault();
+            row.classList.add("drop");
+          };
+          row.ondragleave=e=>{if(!row.contains(e.relatedTarget))row.classList.remove("drop")};
+          row.ondragend=()=>{
+            moving="";
+            container.querySelectorAll(".drop").forEach(el=>el.classList.remove("drop"));
+          };
+          row.ondrop=e=>{
+            e.preventDefault();
+            moveWidget(moving,i);
+            moving="";
+          };
+          container.append(row);
+        });
+        showLayout();
+      }
+      const checks = ["compact","greeting","metrics","tasks","actions"];
       function reset() {
         form.elements.accent.value = draft.accent;
+        form.elements.task_rows.value = draft.task_rows;
+        drawWidgets();
         for (const k of checks) form.elements.namedItem(k).checked = draft[k];
         error.textContent = "";
-        appearance(draft);
+        appearance(draft,me.id);
         drawMenu();
       }
       reset();
       form.onchange = () => {
         draft.accent = form.elements.accent.value;
+        draft.task_rows = Number(form.elements.task_rows.value);
         for (const k of checks) draft[k] = form.elements.namedItem(k).checked;
+        showLayout();
         if (!draft.tasks && !draft.actions) {
           error.textContent = "Залиште задачі або швидкі дії.";
           return;
         }
         error.textContent = "";
-        appearance(draft);
+        appearance(draft,me.id);
+      };
+      form.querySelector("[data-reset-layout]").onclick = () => {
+        for(const key of [...defaults.widgets,"widgets","widths","task_rows"])draft[key]=defaults[key];
+        reset();
       };
       form.querySelector("[data-defaults]").onclick = () => {draft={...defaults};reset()};
       form.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>dlg.close());
       dlg.oncancel = e=>{if(busy)e.preventDefault()};
       dlg.onclose = () => {
-        if (sb.isConnected) appearance(saved);
+        if (sb.isConnected) appearance(saved,me.id);
         dlg.remove();
       };
       form.onsubmit = async e=>{

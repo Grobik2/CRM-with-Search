@@ -411,3 +411,70 @@ class FrontendViews(unittest.TestCase):
         page.get_by_role("button", name="+3 дні", exact=True).click()
         page.locator(".kb-editor [type=submit]").click()
         self.assertEqual(page.evaluate("saved.deadline"), "2027-01-02")
+
+    def test_personal_dashboard(self):
+        page = self.page
+        page.set_viewport_size({"width": 1460, "height": 950})
+        profile = dict(id=11, name="Ірина", role="member", rights={"chat": False}, workspace={})
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html",
+                   body='<style>*{box-sizing:border-box}</style><section id="overview"></section>'))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json=profile))
+        page.route("https://crm.test/api/projects/notifications", lambda r: r.fulfill(status=503))
+
+        def save(route):
+            profile["workspace"] = route.request.post_data_json
+            route.fulfill(json=profile["workspace"])
+
+        def mount():
+            page.goto("https://crm.test/crm/")
+            for name in ("shell.css", "theme.css", "dashboard.css"):
+                page.add_style_tag(path=ASSETS / name)
+            for name in ("theme.js", "dashboard.js", "shell.js"):
+                page.add_script_tag(path=ASSETS / name)
+            page.locator(".sb-preferences").wait_for(state="attached")
+            page.evaluate("""() => {
+              window.sample={me:{id:11,name:'Ірина',role:'member',rights:{chat:false}},today:'2026-12-20',
+                tasks:Array.from({length:8},(_,i)=>({id:i+1,title:'Монтаж '+i,priority:'normal'}))};
+              updateDashboard(sample);
+            }""")
+
+        page.route("https://crm.test/crm/api/me/workspace?account=11", save)
+        mount()
+        widgets = page.locator(".dash-widget")
+        self.assertEqual(widgets.first.get_attribute("data-widget"), "greeting")
+        page.locator(".dash-toolbar button").click()
+        page.locator('[data-block=actions] [draggable]').drag_to(page.locator('[data-block=greeting]'))
+        self.assertEqual(widgets.first.get_attribute("data-widget"), "actions")
+        page.get_by_label("Ширина · Швидкі дії").select_option("3")
+        page.get_by_label("Ширина · Привітання").select_option("3")
+        page.locator("[name=task_rows]").select_option("3")
+        page.locator("[name=metrics]").uncheck()
+        page.locator(".cv-settings .primary").click()
+        page.locator(".cv-settings").wait_for(state="detached")
+        self.assertEqual(profile["workspace"]["widgets"][0], "actions")
+        mount()
+        self.assertEqual(widgets.first.get_attribute("data-widget"), "actions")
+        self.assertEqual(widgets.first.bounding_box()["y"], widgets.nth(1).bounding_box()["y"])
+        self.assertEqual(page.locator(".dash-metrics").count(), 0)
+        self.assertEqual(page.locator(".dash-row").count(), 3)
+        page.locator(".dash-more").click()
+        self.assertEqual(page.locator(".dash-row").count(), 6)
+        page.evaluate("updateDashboard(sample)")
+        self.assertEqual(page.locator(".dash-row").count(), 6)
+        page.set_viewport_size({"width": 375, "height": 812})
+        self.assertGreater(widgets.nth(1).bounding_box()["y"], widgets.first.bounding_box()["y"])
+        page.locator(".dash-toolbar button").click()
+        page.get_by_label("Вище · віджет Привітання").click()
+        self.assertEqual(widgets.first.get_attribute("data-widget"), "greeting")
+        page.locator("[data-reset-layout]").click()
+        self.assertEqual(page.locator(".dash-metrics").count(), 1)
+        self.assertTrue(page.locator(".cv-options").evaluate("d=>d.scrollWidth<=d.clientWidth"))
+        page.get_by_role("button", name="Скасувати", exact=True).click()
+        page.locator(".cv-settings").wait_for(state="detached")
+        self.assertEqual(widgets.first.get_attribute("data-widget"), "actions")
+        self.assertEqual(page.locator(".dash-metrics").count(), 0)
+        page.evaluate("updateDashboard({...sample,me:{id:12,role:'installer',name:'Юрій',rights:{chat:false}}})")
+        self.assertEqual(widgets.first.get_attribute("data-widget"), "greeting")
+        self.assertEqual(page.locator(".dash-metrics").count(), 1)
+        self.assertEqual(page.locator('.dash a[href="/search"], .dash a[href*="chat"]').count(), 0)
