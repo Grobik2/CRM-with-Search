@@ -20,7 +20,8 @@ import xml.etree.ElementTree as ET
 import httpx
 from dotenv import load_dotenv
 
-load_dotenv()
+if not os.getenv("CVIT_PRIMARY_ENV"):
+    load_dotenv()
 logger = logging.getLogger(__name__)
 
 DB_PATH = os.getenv("CATALOG_DB_PATH", "partner_prices.db")

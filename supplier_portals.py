@@ -100,7 +100,7 @@ def has_session(key: str) -> bool:
 
 
 def enabled(key: str) -> bool:
-    return _env(key, "ENABLED") not in ("0", "false", "no", "ні")
+    return _env(key, "ENABLED").lower() not in ("0", "false", "no", "ні")
 
 
 def effective_needs_login(p: dict) -> bool:

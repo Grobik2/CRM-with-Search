@@ -34,7 +34,8 @@ from bulk_text import parse_product_lines, search_bulk, bulk_rows_to_excel
 from order_import import parse_1c_pdf, parse_1c_xlsx
 import kp_export
 
-load_dotenv()
+if not os.getenv("CVIT_PRIMARY_ENV"):
+    load_dotenv()
 
 APP_DIR = Path(__file__).resolve().parent
 os.chdir(APP_DIR)

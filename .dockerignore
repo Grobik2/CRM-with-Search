@@ -19,3 +19,5 @@ static/kp_logos/
 **/*.xlsx
 **/*.patch
 **/*backup*.py
+**/*.pfx
+**/*.p12

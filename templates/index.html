@@ -1318,7 +1318,7 @@
 
     // ---- Пошук у кабінетах постачальників ----
     const btnPortals = document.getElementById("btn-portals");
-    const PT_KEY = "cvit_portals_sel";
+    const PT_KEY = "cvit_commercial_portals_sel";
     let ptList = null, ptJob = null, ptTimer = null;
     function ptSel() { try { return JSON.parse(localStorage.getItem(PT_KEY) || "null"); } catch (e) { return null; } }
     function ptPicker() {
@@ -1326,11 +1326,24 @@
       const av = (ptList || []).filter(p => p.available);
       if (!av.length) return `<div class="pt-pick">Жоден кабінет ще не підключено — <a href="/portals" style="color:#7dd3fc">налаштувати</a></div>`;
       return `<details class="pt-pick"><summary>Де шукати (${sel ? av.filter(p => sel.includes(p.key)).length : av.length} з ${av.length}) · <a href="/portals" style="color:#7dd3fc">налаштування кабінетів</a></summary>
+        <button type="button" data-pt-all>Усі доступні</button>
         ${av.map(p => `<label><input type="checkbox" data-pt="${p.key}" ${!sel || sel.includes(p.key) ? "checked" : ""}>${escH(p.name)}</label>`).join("")}</details>`;
     }
+    function refreshPicker(picker) {
+      picker.outerHTML = ptPicker().replace("<details ", "<details open ");
+    }
+    document.addEventListener("click", e => {
+      if (!e.target.matches("[data-pt-all]")) return;
+      localStorage.removeItem(PT_KEY);
+      refreshPicker(e.target.closest(".pt-pick"));
+    });
     document.addEventListener("change", e => {
       if (!e.target.matches("[data-pt]")) return;
-      localStorage.setItem(PT_KEY, JSON.stringify([...document.querySelectorAll("[data-pt]:checked")].map(x => x.dataset.pt)));
+      const picker = e.target.closest(".pt-pick");
+      const keys = [...picker.querySelectorAll("[data-pt]:checked")].map(x => x.dataset.pt);
+      if (keys.length === picker.querySelectorAll("[data-pt]").length) localStorage.removeItem(PT_KEY);
+      else localStorage.setItem(PT_KEY, JSON.stringify(keys));
+      refreshPicker(picker);
     });
     function ptRender(d) {
       const chips = (d.results || []).map(r => {
@@ -1368,6 +1381,13 @@
       try {
         if (!ptList) { const r = await fetch("/api/portals"); ptList = (await r.json()).portals || []; }
         const sel = ptSel();
+        if (sel && !ptList.some(p => p.available && sel.includes(p.key))) {
+          status.textContent = "Оберіть хоча б один доступний кабінет";
+          webBox.innerHTML = ptPicker();
+          webBox.classList.add("show");
+          btnPortals.disabled = false;
+          return;
+        }
         const res = await fetch("/api/portal-search", { method: "POST", headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ q, portals: sel || null }) });
         const d = await res.json();

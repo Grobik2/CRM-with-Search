@@ -14,3 +14,11 @@ data/portals/
 
 .env.cvit-*
 recovered-*/
+
+# Local Windows installation
+.cvit-primary.json
+.env.*
+*.db-*
+*.pfx
+*.p12
+prices/
