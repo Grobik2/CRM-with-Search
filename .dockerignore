@@ -21,3 +21,6 @@ static/kp_logos/
 **/*backup*.py
 **/*.pfx
 **/*.p12
+
+.cvit-staging-*/
+.cvit-preserved-*/

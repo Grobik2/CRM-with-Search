@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import socket
 import sqlite3
+import tempfile
 
 from dotenv import load_dotenv
 
@@ -76,16 +77,80 @@ def inspect_source(paths):
             print(key, "not present in source")
 
 
+def installation_plan(source, target, paths):
+    folders = {
+        "prices": source / "prices",
+        "static/kp_logos": source / "static/kp_logos",
+        "crm/data/avatars": paths["CRM_DB_PATH"].parent / "avatars",
+    }
+    for name in [MARKER, *DBS.values(), *folders]:
+        dest = target / name
+        if dest.is_symlink() or dest.resolve() != dest:
+            raise SystemExit(f"Unexpected link in destination: {name}")
+        if name not in folders:
+            if dest.exists() or any(Path(str(dest) + ext).exists()
+                                    for ext in ("-wal", "-shm", "-journal")):
+                raise SystemExit(f"Destination already initialized: {name}. No files overwritten.")
+            continue
+        if dest.exists():
+            if not dest.is_dir():
+                raise SystemExit(f"Expected a directory: {name}")
+            if any(dest.iterdir()):
+                print(f"{name}: existing directory will be saved separately")
+        if folders[name].exists() and not folders[name].is_dir():
+            raise SystemExit(f"Invalid source directory for {name}")
+    return folders
+
+
+def stage_installation(stage, source, paths, folders, port):
+    databases = []
+    for key, src in paths.items():
+        if not src.exists() and key not in ("CRM_DB_PATH", "CATALOG_DB_PATH"):
+            continue
+        dest = stage / DBS[key]
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)) as old, \
+                closing(sqlite3.connect(dest)) as new:
+            old.backup(new)
+        inspect_db(dest, key)
+        databases.append(key)
+    for name, src in folders.items():
+        if src.is_dir():
+            shutil.copytree(src, stage / name)
+        else:
+            (stage / name).mkdir(parents=True)
+    with (stage / MARKER).open("x", encoding="utf8") as handle:
+        json.dump(dict(source=str(source), port=port, databases=databases), handle)
+    return [*folders, *(DBS[key] for key in databases), MARKER]
+
+
+def publish_installation(stage, target, names, folders):
+    saved = None
+    moves = []
+    try:
+        for name in names:
+            dest = target / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if dest.exists():
+                if name not in folders:
+                    raise SystemExit(f"Destination changed: {name}")
+                if saved is None:
+                    saved = Path(tempfile.mkdtemp(prefix=".cvit-preserved-", dir=target))
+                    print("Previous destination folders saved in", saved)
+                previous = saved / name
+                previous.parent.mkdir(parents=True, exist_ok=True)
+                dest.rename(previous)
+                moves.append((previous, dest))
+            (stage / name).rename(dest)
+            moves.append((dest, stage / name))
+    except BaseException:
+        for current, original in reversed(moves):
+            current.rename(original)
+        raise
+
+
 def copy_installation(source, target, paths, port):
-    marker = target / MARKER
-    folders = [(source / "prices", target / "prices"),
-               (source / "static/kp_logos", target / "static/kp_logos"),
-               (paths["CRM_DB_PATH"].parent / "avatars", target / "crm/data/avatars")]
-    if marker.exists() or any((target / name).exists() for name in DBS.values()):
-        raise SystemExit("Destination already initialized. No files overwritten.")
-    for _, dest in folders:
-        if dest.exists() and any(p.name not in (".gitkeep", ".gitignore") for p in dest.iterdir()):
-            raise SystemExit("Use a clean destination for prices, logos and avatars")
+    folders = installation_plan(source, target, paths)
     with socket.socket() as guard:
         if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             guard.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -94,22 +159,10 @@ def copy_installation(source, target, paths, port):
         except OSError:
             raise SystemExit("Port unavailable. Stop the previous CRM first.")
         inspect_source(paths)
-        for key, src in paths.items():
-            if not src.exists():
-                continue
-            dest = target / DBS[key]
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.touch(exist_ok=False)
-            with closing(sqlite3.connect(src.as_uri() + "?mode=ro", uri=True)) as old, \
-                    closing(sqlite3.connect(dest)) as new:
-                old.backup(new)
-            inspect_db(dest, key)
-        for src, dest in folders:
-            if src.is_dir():
-                shutil.copytree(src, dest, dirs_exist_ok=True)
-        with marker.open("x", encoding="utf8") as handle:
-            json.dump(dict(source=str(source), port=port,
-                           databases=[k for k,p in paths.items() if p.exists()]), handle)
+        with tempfile.TemporaryDirectory(prefix=".cvit-staging-", dir=target) as tmp:
+            stage = Path(tmp)
+            names = stage_installation(stage, source, paths, folders, port)
+            publish_installation(stage, target, names, folders)
 
 
 def supplier_report(prices):
@@ -162,6 +215,7 @@ def main():
         paths = configure(source, ROOT)
         supplier_report(source / "prices")
         if args.check:
+            installation_plan(source, ROOT, paths)
             inspect_source(paths)
             return
         copy_installation(source, ROOT, paths, port)

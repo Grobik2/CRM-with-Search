@@ -80,3 +80,37 @@ class PrimaryTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.prepare()
         self.assertFalse((self.new / primary.MARKER).exists())
+
+    def test_preserve_preexisting_assets(self):
+        for folder in ("prices", "static/kp_logos", "crm/data/avatars"):
+            dest = self.new / folder
+            dest.mkdir(parents=True)
+            (dest / "test.xml").write_text("existing")
+        primary.installation_plan(self.old, self.new, self.paths)
+        self.assertFalse(list(self.new.glob(".cvit-preserved-*")))
+        self.prepare()
+        saved, = self.new.glob(".cvit-preserved-*")
+        for folder in ("prices", "static/kp_logos", "crm/data/avatars"):
+            self.assertEqual((saved / folder / "test.xml").read_text(), "existing")
+        self.assertEqual((self.new / "prices/test.xml").read_text(), "test")
+        self.assertEqual((self.old / "prices/test.xml").read_text(), "test")
+        self.assertFalse((self.new / "static/kp_logos/test.xml").exists())
+
+    def test_interrupted_publish_can_retry(self):
+        prices = self.new / "prices"
+        prices.mkdir()
+        (prices / "old.xml").write_text("original")
+        rename = Path.rename
+
+        def fail_once(src, dest):
+            if dest == self.new / primary.MARKER:
+                raise PermissionError("simulated")
+            return rename(src, dest)
+
+        with patch.object(Path, "rename", fail_once), self.assertRaises(PermissionError):
+            self.prepare()
+        self.assertEqual((prices / "old.xml").read_text(), "original")
+        self.assertFalse((self.new / primary.MARKER).exists())
+        self.assertFalse((self.new / "partner_prices.db").exists())
+        self.prepare()
+        self.assertTrue((self.new / primary.MARKER).exists())

@@ -22,3 +22,6 @@ recovered-*/
 *.pfx
 *.p12
 prices/
+
+.cvit-staging-*/
+.cvit-preserved-*/
