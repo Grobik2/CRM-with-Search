@@ -363,6 +363,41 @@ class MigrationTest(unittest.TestCase):
                 ],
                 2,
             )
+        wb = openpyxl.Workbook()
+        wb.active.append(["Код", "Найменування", "Од. вим.", "Тариф", "Артикул"])
+        wb.active.append(["R101", "Монтаж камери", "год", "1 200,50 грн", "AB-100"])
+        buf = io.BytesIO()
+        wb.save(buf)
+        self.assertTrue(onec.import_excel(buf.getvalue(), "items")["ok"])
+        self.assertEqual(onec.search_items("МО")[0]["rate"], 1200.5)
+        self.assertEqual(onec.search_items("ab100")[0]["unit"], "год")
+        self.assertEqual(onec.match_items([{"sku": "AB100"}])[0]["status"], "sku")
+        with store.connect() as pg:
+            before = pg.execute(
+                "SELECT items_generation FROM partner_generation"
+            ).fetchone()
+        self.assertTrue(onec.link_item("Brain", "local", "code:R101")["ok"])
+        product = {"site": "Brain", "sku": "local"}
+        self.assertEqual(onec.match_items([product])[0]["status"], "linked")
+        with store.connect() as pg:
+            self.assertEqual(
+                before,
+                pg.execute(
+                    "SELECT items_generation FROM partner_generation"
+                ).fetchone(),
+            )
+            self.assertEqual(
+                pg.execute("SELECT rate FROM bas_rates").fetchone()["rate"], 1200.5
+            )
+        items = [
+            dict(
+                Ref_Key="work",
+                Code="R101",
+                Description="Монтаж камери",
+                Price=1400,
+                Unit="шт",
+            )
+        ]
         partners = [
             dict(Ref_Key="new", Code="N1", Description="Тестовий клієнт"),
             dict(
@@ -375,12 +410,18 @@ class MigrationTest(unittest.TestCase):
                 Ref_Key="folder", Code="F1", Description="Тестова група", IsFolder=True
             ),
         ]
-        with patch.object(onec, "fetch_all", side_effect=[[], partners]), patch.object(
-            store, "connect", side_effect=OSError("offline")
-        ):
+        with patch.object(
+            onec, "fetch_all", side_effect=[items, partners]
+        ), patch.object(store, "connect", side_effect=OSError("offline")):
             self.assertTrue(onec.sync()["ok"])
             with self.assertRaises(OSError):
                 onec.search_partners("Камелія")
+        with store.connect() as pg:
+            self.assertEqual(
+                pg.execute("SELECT rate FROM bas_rates").fetchone()["rate"], 1200.5
+            )
+        self.assertEqual(onec.search_items("R101")[0]["rate"], 1400)
+        self.assertEqual(onec.match_items([product])[0]["onec"]["ref_key"], "work")
         self.assertFalse(onec.search_partners("Камелія"))
         self.assertEqual([r["code"] for r in onec.search_partners("ТЕСТ")], ["N1"])
         self.assertEqual(onec.get_partner("new")["details"]["Code"], "N1")

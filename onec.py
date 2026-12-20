@@ -316,6 +316,9 @@ def sync(client: httpx.Client | None = None) -> dict:
                        WHERE i.code = substr(onec_links.ref_key, 6) AND i.ref_key NOT LIKE 'code:%' LIMIT 1)
                    WHERE ref_key LIKE 'code:%' AND EXISTS (SELECT 1 FROM onec_items i
                        WHERE i.code = substr(onec_links.ref_key, 6) AND i.ref_key NOT LIKE 'code:%')""")
+            conn.execute("DELETE FROM onec_item_rates WHERE ref_key IN "
+                         "(SELECT ref_key FROM onec_items WHERE ref_key LIKE 'code:%' AND code IN "
+                         "(SELECT code FROM onec_items WHERE ref_key NOT LIKE 'code:%'))")
             conn.execute("DELETE FROM onec_items WHERE ref_key LIKE 'code:%' AND code IN "
                          "(SELECT code FROM onec_items WHERE ref_key NOT LIKE 'code:%')")
             conn.execute("DELETE FROM onec_partners WHERE ref_key LIKE 'code:%' AND code IN "
@@ -560,11 +563,9 @@ def import_excel(data: bytes, kind: str) -> dict:
         last.update({"ok": True, "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "error": None,
                      "source": "файл"})
         _meta_set(conn, "last_sync", last)
-        if kind == "partners":
-            partner_index.mark_changed(conn)
+        partner_index.mark_changed(conn, partner_index.ITEMS if kind == "items" else partner_index.REVISION)
         conn.commit()
-        if kind == "partners":
-            partner_index.after_import(conn)
+        partner_index.after_import(conn)
     finally:
         conn.close()
     what = "товарів" if kind == "items" else "контрагентів"
@@ -606,12 +607,11 @@ def match_items(items: list[dict]) -> list[dict]:
       onec:   {ref_key, code, name, sku} або None
       candidates: до 5 варіантів, якщо збіг неоднозначний
     """
-    conn = connect()
-    try:
+    with partner_index.items() as conn:
         out = []
         for p in items:
             if p.get("onec_ref"):  # позицію додано прямо з номенклатури 1С
-                row = conn.execute(f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = ?",
+                row = conn.execute(f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = ? AND {_ALIVE}",
                                    (p["onec_ref"],)).fetchone()
                 if row:
                     out.append({"status": "linked", "onec": _item(row), "candidates": []})
@@ -623,7 +623,7 @@ def match_items(items: list[dict]) -> list[dict]:
             if sku_n:
                 link = conn.execute(
                     f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = "
-                    f"(SELECT ref_key FROM onec_links WHERE supplier = ? AND sku_norm = ?) AND deleted = 0",
+                    f"(SELECT ref_key FROM onec_links WHERE supplier = ? AND sku_norm = ?) AND {_ALIVE}",
                     (site, sku_n),
                 ).fetchone()
                 if link:
@@ -647,8 +647,6 @@ def match_items(items: list[dict]) -> list[dict]:
                     res = {"status": "ambiguous", "onec": None, "candidates": [_item(r) for r in rows[:5]]}
             out.append(res)
         return out
-    finally:
-        conn.close()
 
 
 def search_items(q: str, limit: int = 20) -> list[dict]:
@@ -659,9 +657,8 @@ def search_items(q: str, limit: int = 20) -> list[dict]:
     sku_n = norm_sku(q)
     words = [w for w in norm_name(q).split() if len(w) >= 2] or [norm_name(q)]
     name_cond = " AND ".join(["name_norm LIKE ?"] * len(words))
-    params = [q, sku_n, f"%{sku_n}%" if len(sku_n) >= 3 else "\x00", *[f"%{w}%" for w in words]]
-    conn = connect()
-    try:
+    params = [q, sku_n, f"%{sku_n}%" if len(sku_n) >= 3 else None, *[f"%{w}%" for w in words]]
+    with partner_index.items() as conn:
         rows = conn.execute(
             f"""SELECT {_ITEM_COLS} FROM onec_items
                 WHERE {_ALIVE} AND (code = ? OR sku_norm = ? OR sku_norm LIKE ? OR ({name_cond}))
@@ -680,8 +677,6 @@ def search_items(q: str, limit: int = 20) -> list[dict]:
                 if rate:
                     item.update(unit=rate["unit"], rate=rate["rate"])
         return result
-    finally:
-        conn.close()
 
 
 def link_item(supplier: str, sku: str, ref_key: str) -> dict:
@@ -690,7 +685,7 @@ def link_item(supplier: str, sku: str, ref_key: str) -> dict:
         return {"ok": False, "message": "У позиції немає артикулу постачальника — прив'язати не можна"}
     conn = connect()
     try:
-        row = conn.execute(f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = ?", (ref_key,)).fetchone()
+        row = conn.execute(f"SELECT {_ITEM_COLS} FROM onec_items WHERE ref_key = ? AND {_ALIVE}", (ref_key,)).fetchone()
         if not row:
             return {"ok": False, "message": "Товар 1С не знайдено (оновіть довідники)"}
         conn.execute(
@@ -698,7 +693,9 @@ def link_item(supplier: str, sku: str, ref_key: str) -> dict:
             "ON CONFLICT(supplier, sku_norm) DO UPDATE SET ref_key = excluded.ref_key, created_at = excluded.created_at",
             (str(supplier or ""), sku_n, ref_key, datetime.now().isoformat(timespec="seconds")),
         )
+        partner_index.mark_changed(conn, partner_index.LINKS)
         conn.commit()
+        partner_index.after_import(conn)
         return {"ok": True, "onec": _item(row)}
     finally:
         conn.close()

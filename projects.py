@@ -299,7 +299,7 @@ def active_rules():
     rules = db.q("SELECT * FROM recipes")
     if not rules:
         return []
-    with closing(onec.connect()) as c:
+    with partner_index.items() as c:
         for r in rules:
             item = json.loads(r["item"])
             # Use today's 1C rate for new suggestions only. Saved estimates stay unchanged.
@@ -498,7 +498,7 @@ class Rule(BaseModel):
 def rule(data: Rule, u=admin):
     if len(data.keyword.strip()) < 2:
         raise HTTPException(422, "Вкажіть фрагмент назви товару")
-    with closing(onec.connect()) as c:
+    with partner_index.items() as c:
         item = c.execute(
             "SELECT ref_key,name,sku,code FROM onec_items WHERE ref_key=? AND deleted=0 AND is_folder=0",
             (data.ref,),
