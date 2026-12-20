@@ -230,6 +230,7 @@ body{background:#0b1321}
   .toolbar .search,.toolbar #fAssignee,.toolbar #passAllBtn{flex:1 1 100%;max-width:100%;justify-content:center}
 }
 </style>
+<link rel="stylesheet" href="/crm/static/dashboard.css">
 </head>
 <body>
 
@@ -325,6 +326,7 @@ body{background:#0b1321}
 
 <div id="modalRoot"></div>
 
+<script src="/crm/static/dashboard.js"></script>
 <script>
 const S = { me:null, users:[], tasks:[], filter: localStorage.getItem('crm_filter') || 'me' };
 const STATUS = [['new','Нові'],['in_progress','В роботі'],['done','Виконано']];
@@ -444,7 +446,7 @@ window.cvitOpenProfile = () => openProfile(S.me);
   lbl(); b.onclick = () => { window.cvitTheme.toggle(); lbl(); }; })();
 
 // ---------- вхід ----------
-function showLogin(){ $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); window.cvitShell && window.cvitShell.hide(); }
+function showLogin(){ window.resetDashboard?.(); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); window.cvitShell && window.cvitShell.hide(); }
 $('#loginForm').onsubmit = async e => {
   e.preventDefault(); $('#loginErr').textContent='';
   const f = new FormData(e.target);
@@ -469,7 +471,7 @@ async function start(){
   $('#botName').textContent = S.me.bot_username ? '@'+S.me.bot_username : '';
   window.cvitShell && window.cvitShell.refresh();
   showView(onBoard ? 'board' : 'home');
-  if (S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href^="/projects"])').forEach(a=>a.style.display="none");
+  if (!window.updateDashboard && S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href^="/projects"])').forEach(a=>a.style.display="none");
   await loadUsers();
   await refresh();
   openFromHash();
@@ -505,7 +507,15 @@ async function loadUsers(){
 $('#fAssignee').onchange = e => { S.filter = e.target.value; localStorage.setItem('crm_filter', S.filter); refresh(); };
 let searchT; $('#fSearch').oninput = () => { clearTimeout(searchT); searchT = setTimeout(refresh, 250); };
 
-function renderOverview(tasks){
+function renderOverview(tasks, offline=false){
+  if (window.updateDashboard) {
+    window.updateDashboard({me:S.me,tasks,today:todayISO(),open:openTask,retry:refresh}, offline);
+    return;
+  }
+  if (offline) {
+    $('#upcoming').textContent = 'Не вдалося оновити задачі. Повторимо автоматично.';
+    return;
+  }
   const today = todayISO();
   const open = tasks.filter(t => t.status !== 'done');
   const dated = open.filter(t => t.due_date).sort((a,b) => a.due_date.localeCompare(b.due_date));
@@ -530,8 +540,13 @@ function renderOverview(tasks){
 }
 async function refresh(){
   if (!onBoard) {
-    try { renderOverview(await api('/tasks?assignee=me')); }
-    catch { $('#upcoming').textContent = 'Не вдалося оновити задачі. Повторимо автоматично.'; }
+    const owner = S.me;
+    try {
+      const tasks = await api('/tasks?assignee=me');
+      if (owner === S.me && !$('#app').classList.contains('hidden')) renderOverview(tasks);
+    } catch {
+      if (owner === S.me && !$('#app').classList.contains('hidden')) renderOverview([], true);
+    }
     return;
   }
   const qs = new URLSearchParams({assignee:S.filter, q:$('#fSearch').value});

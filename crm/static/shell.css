@@ -242,3 +242,35 @@ html[data-theme=light] .cvit-sb .sb-item.active .ic{background:none}
 @media(min-width:761px){
   [data-theme] .search-box #q{flex:1 1 250px}
 }
+
+html[data-theme] body .cvit-sb .sb-item {
+  padding: 8px 11px;
+  border-radius: 12px;
+  transition: background 0.16s;
+}
+html[data-theme] .cvit-sb .sb-item.active:before {
+  display: none;
+}
+html[data-theme] .cvit-sb .sb-item[data-cvwork="search"] {
+  border: 1px solid var(--edge);
+  background: var(--well);
+  margin-bottom: 8px;
+}
+
+.cvit-sb .sb-item .ic svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (max-width:900px){
+  .cvit-sb:not(.open){visibility:hidden}
+  .cvit-tabbar{height:calc(64px + env(safe-area-inset-bottom))}
+  body.cvit-shell{padding-bottom:calc(68px + env(safe-area-inset-bottom))}
+}
+@media (prefers-reduced-motion:reduce){
+  .cvit-sb,.cvit-sb .sb-item{transition:none!important}
+}
