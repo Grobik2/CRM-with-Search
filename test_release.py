@@ -113,6 +113,16 @@ def exercise(action):
                 "token": secrets.token_hex(16), "note": company})
             check.assertEqual(result.status_code, 200)
             check.assertEqual(db.create_task(title=company), 1)
+            check.assertEqual(
+                client.post("/api/projects/chat/team/0", json={"body": company}).status_code,
+                200,
+            )
+            quote = client.post("/api/kp-templates", json={
+                "name": company,
+                "items": [{"name": f"Service {company}", "qty": 2, "client_price": 101.25}],
+            })
+            check.assertEqual(quote.status_code, 200)
+            check.assertEqual(quote.json(), {"ok": True, "id": 1, "items": 1})
             Path("prices/test.xml").write_text(
                 f"<offers><offer><code>SKU1</code><name>{company}</name><price>80</price></offer></offers>",
                 encoding="utf8",
@@ -127,6 +137,16 @@ def exercise(action):
                 ],
             ):
                 check.assertTrue(onec.sync()["ok"])
+        # The same record IDs belong to different companies in separate installations.
+        messages = client.get("/api/projects/chat/team/0").raise_for_status().json()
+        check.assertEqual([row["body"] for row in messages], [company])
+        templates = client.get("/api/kp-templates").raise_for_status().json()["results"]
+        check.assertEqual([(t["id"], t["name"]) for t in templates], [(1, company)])
+        items = client.get("/api/kp-templates/1").raise_for_status().json()["items"]
+        check.assertEqual(
+            [(it["name"], it["qty"], it["client_price"]) for it in items],
+            [(f"Service {company}", 2, 101.25)],
+        )
         ledger = client.get("/api/projects/finance").json()
         check.assertEqual(ledger["total"]["advance"], 1234)
         check.assertEqual(ledger["journal"][0]["note"], company)
@@ -145,4 +165,11 @@ def exercise(action):
         if action == "save":
             with patch.object(projects, "BACKUPS", state / "manual"):
                 projects.backup()
-                recovery.build(next(projects.BACKUPS.glob("????-??-??")))
+                folder = next(projects.BACKUPS.glob("????-??-??"))
+                from fastapi import HTTPException
+                with patch.object(recovery, "COMPANY", "beta"):
+                    with check.assertRaises(HTTPException) as denied:
+                        recovery.build(folder)
+                    check.assertEqual(denied.exception.status_code, 409)
+                    check.assertFalse(list(projects.BACKUPS.glob("recovered-*")))
+                recovery.build(folder)
