@@ -104,6 +104,58 @@ class ProjectTests(unittest.TestCase):
             p.add_catalog_item(self.j,item,req,self.u)
         self.assertEqual(changed.exception.status_code,409)
 
+    def test_finance_journal(self):
+        from uuid import uuid4
+        from io import BytesIO
+        from openpyxl import load_workbook
+        from datetime import date
+        admin = dict(self.u, role="admin")
+        def entry(kind, amount, day="2025-01-15", job=self.j):
+            return p.finance.Entry(job=job, token=uuid4(), kind=kind, amount=amount,
+                                   day=day, note="=1+1")
+        sale = entry("goods", "250.15")
+        for user in (self.tech, self.u):
+            with self.assertRaises(HTTPException):
+                p.add_finance(sale, user)
+            with self.assertRaises(HTTPException):
+                p.finance_report(excel=True, u=user)
+        self.assertTrue(p.add_finance(sale, admin)["created"])
+        self.assertFalse(p.add_finance(sale, admin)["created"])
+        with self.assertRaises(HTTPException):
+            p.add_finance(sale.model_copy(update={"kind":"work"}), admin)
+        for kind, amount in [("purchases", "200.15"), ("work", 100), ("wages", 70), ("travel", 10)]:
+            p.add_finance(entry(kind, amount), admin)
+        pay = entry("paid", "150.15", "2025-02-01")
+        p.add_finance(pay, admin)
+        other = p.create(p.Estimate(name="Advance"), self.u)["id"]
+        p.add_finance(entry("paid", 75, job=other), admin)
+        report = p.finance_report(u=admin)
+        self.assertEqual(report["total"]["result"], 7000)
+        self.assertEqual(report["total"]["debt"], 20000)
+        self.assertEqual(report["total"]["advance"], 7500)
+        self.assertEqual(report["managers"][0]["debt"], 20000)
+        self.assertEqual(len(report["months"]), 2)
+        self.assertEqual(p.finance_report(end=date(2025,1,31),u=admin)["total"]["debt"],35015)
+        period = p.finance_report(start=date(2025,2,1), u=admin)
+        self.assertEqual(period["total"]["sales"], 0)
+        self.assertEqual(period["total"]["debt"], 20000)
+        self.assertEqual(period["total"]["paid"], 15015)
+        self.assertFalse(p.finance_report(lead=3,u=admin)["projects"])
+        book = load_workbook(BytesIO(p.finance_report(excel=True,u=admin).body))
+        self.assertEqual(book["Журнал"]["E2"].data_type, "s")
+        self.assertEqual(book["Огляд"]["D2"].value, 350.15)
+        self.assertEqual(book["За категоріями"]["K3"].value, 30)
+        with self.assertRaises(HTTPException):
+            p.cancel_finance(str(pay.token), self.u)
+        p.cancel_finance(str(pay.token), admin)
+        with self.assertRaises(HTTPException):
+            p.cancel_finance(str(pay.token), admin)
+        self.assertEqual(p.finance_report(u=admin)["total"]["debt"], 35015)
+        p.archive(self.j, True, 1, self.u)
+        self.assertEqual(p.finance_report(u=admin)["total"]["debt"], 35015)
+        with self.assertRaises(HTTPException):
+            p.add_finance(entry("paid",1),admin)
+
     def test_costs(self):
         f = p.detail(self.j, self.u)["finance"]
         self.assertEqual((f["total"], f["profit"], f["work"]), (315, 75, 75))

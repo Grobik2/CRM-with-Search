@@ -364,7 +364,8 @@ async function show(which) {
       (tab === "dashboard" ? btn("Фінанси", "tab:finance") : "") +
       (tab === "finance" ? btn("Аналітика", "tab:dashboard") : "");
   }
-  if (tab === "dashboard" || tab === "finance") return dashboard();
+  if (tab === "finance") return financeView();
+  if (tab === "dashboard") return dashboard();
   if (tab === "warehouse") return warehouse();
   if (tab === "orders") return purchases(0);
   if (tab === "alerts")
@@ -1354,10 +1355,6 @@ async function dashboard() {
         '<p class="muted">Довжина смуги показує кількість задач відносно найбільшої кількості в команді.</p>',
     ) +
     '<div id="balances"></div>';
-  if (tab === "finance") {
-    $("#screen h2").textContent = "Планові показники";
-    screenEl.querySelectorAll(".panel").forEach((x) => x.remove());
-  }
   const filter = $("#period");
   function draw() {
     const rows = jobs.filter(
@@ -1369,14 +1366,6 @@ async function dashboard() {
     const sum = (a, k) => a.reduce((s, j) => s + j[k], 0);
     const profit = sum(known, "profit");
     $("#planTotals").innerHTML =
-      (tab === "finance"
-        ? tiles([
-            ["Закупівля за КП", money(sum(rows, "purchases"))],
-            ["Собівартість робіт", money(sum(rows, "wages"))],
-            ["Продаж товарів", money(sum(rows, "goods"))],
-            ["Продаж робіт", money(sum(rows, "work"))],
-          ])
-        : "") +
       tiles([
         ["Проєкти", rows.length],
         ["Сума КП", money(sum(rows, "total"))],

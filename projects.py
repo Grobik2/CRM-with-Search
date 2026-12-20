@@ -2,7 +2,7 @@
 
 import asyncio
 import project_views
-from crm import sales_store, partner_index, identity, template_store, warehouse as wh
+from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS dispatch(user_id INTEGER PRIMARY KEY, enabled INTEGER
 def init():
     with local_db.connect() as c:
         c.executescript(SCHEMA)
+        c.execute(finance.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.execute(db.CHAT_DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.executescript(wh.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         project_views.migrate(c, financial)
@@ -1594,6 +1595,43 @@ def delivery(oid: int, data: Delivery, u=user):
         audit(c, u, msg, r["job"])
         if (data.post_all or r["status"] != data.status) and p["lead"] != u["id"]:
             alert(c, p["lead"], msg, f"order:{oid}:{data.version}")
+    return {"ok": True}
+
+
+@router.get("/finance")
+def finance_report(start: date | None = None, end: date | None = None,
+                   lead: int | None = None, stage: int | None = None,
+                   excel: bool = False, u=admin):
+    finance.guard(u)
+    with db.connect(snapshot_read=True) as c:
+        c.execute("BEGIN")
+        data = finance.report(c, financial, start, end, lead, stage)
+    return finance.export(data, STAGES) if excel else data
+
+
+@router.post("/finance")
+def add_finance(data: finance.Entry, u=admin):
+    finance.guard(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        created = finance.post(c, data, u, db.now())
+        if created:
+            audit(c, u, f"{finance.KINDS[data.kind]} · {data.amount} грн · {data.token}", data.job)
+    return dict(created=created)
+
+
+@router.post("/finance/{token}/void")
+def cancel_finance(token: str, u=admin):
+    finance.guard(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT job FROM project_ledger WHERE token=?", (token,)).fetchone()
+        if not row:
+            raise HTTPException(404, "Запис не знайдено")
+        if not c.execute("""UPDATE project_ledger SET void_by=?,void_at=?
+                            WHERE token=? AND void_at IS NULL""", (u["id"], db.now(), token)).rowcount:
+            raise HTTPException(409, "Операцію вже скасовано")
+        audit(c, u, f"Скасовано фінансову операцію · {token}", row["job"])
     return {"ok": True}
 
 

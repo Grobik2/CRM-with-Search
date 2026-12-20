@@ -73,6 +73,7 @@ def verify_storage(*, catalog=False):
             *work.TABLES,
             *work.warehouse.TABLES,
             "chat_links",
+            "project_ledger",
             *work.TASK_TABLES,
             *work.profile_schema.TABLES,
             "kv",

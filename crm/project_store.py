@@ -5,7 +5,7 @@ import sqlite3
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from . import db, sales_store, profile_schema, warehouse
+from . import db, sales_store, profile_schema, warehouse, finance
 from .core_schema import DDL
 from .migrate_core import copy_table
 
@@ -78,6 +78,12 @@ def init():
         pg.execute("SET LOCAL search_path TO crm_work_v1")
         profile_schema.migrate(pg, src, binding)
         warehouse.migrate(pg, src)
+        pg.execute("ALTER TABLE installation ADD COLUMN IF NOT EXISTS ledger_v1 boolean DEFAULT false")
+        if not pg.execute("SELECT ledger_v1 FROM installation").fetchone()["ledger_v1"]:
+            pg.execute(finance.DDL.replace("TEXT", 'TEXT COLLATE "C"'))
+            copy_table(pg, src, "project_ledger", SCHEMA)
+            pg.execute("UPDATE installation SET ledger_v1=true")
+        pg.execute("SELECT 1 FROM project_ledger LIMIT 0")
         pg.execute("ALTER TABLE installation ADD COLUMN IF NOT EXISTS chat_v2 boolean DEFAULT false")
         if not pg.execute("SELECT chat_v2 FROM installation").fetchone()["chat_v2"]:
             pg.execute(CHAT_DDL)
@@ -238,7 +244,7 @@ def snapshot(dst):
                 for r in pg.execute("SELECT key,value FROM crm_work_v1.kv")
             ],
         )
-        for table in (*profile_schema.TABLES, *TABLES, *TASK_TABLES, *warehouse.TABLES, "chat_links"):
+        for table in (*profile_schema.TABLES, *TABLES, *TASK_TABLES, *warehouse.TABLES, "chat_links", "project_ledger"):
             cols = [col[1] for col in dst.execute(f"PRAGMA table_info({table})")]
             fields = ",".join(cols)
             params = ",".join("?" for _ in cols)
