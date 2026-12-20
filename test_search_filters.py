@@ -95,6 +95,26 @@ class SearchFilters(unittest.TestCase):
         self.assertEqual(self.search("ST4000VX016", limit=1)[0][2], "Brain")
 
 
+    def test_import_model_separate_from_sku(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "video.xml"
+            path.write_text("""<offers><offer><code>local7</code><name>HDD</name>
+                <vendorCode>vendor56</vendorCode><model>ST4000VХ016</model>
+                <price>4040</price><available>yes</available></offer></offers>""", encoding="utf8")
+            self.assertEqual(self.engine._load_xml(path), 1)
+        self.add_item("ST4000VX016", "Disk", "Brain")
+        self.add_item("local8", "ST4000VX0160", "Other")
+        rows = self.search("ST4000VX016", in_stock_only=True)
+        self.assertEqual([r[0] for r in rows], ["ST4000VX016", "local7"])
+        self.assertEqual(self.search("vendor56")[0][0], "local7")
+        self.assertEqual(len(self.search("ST4000VX016", price_max=4000)), 1)
+
+    def test_supplier_formatting(self):
+        self.add_item("ST4000VX016", "Disk", "Brain")
+        self.add_item("local", "Disk ST\u200b4000_VX\u202f016", "Other")
+        self.add_item("bad", "XST4000VX016", "Wrong")
+        self.assertEqual({r[2] for r in self.search("ST4000VХ016")}, {"Brain", "Other"})
+
     def test_supplier_stock(self):
         con = self.engine._connect()
         for site, status in [("Infotech", "Закінчується (2 шт)"), ("Neoservice", "В наявності (менше 5 шт.)"), ("Empty", "Закінчується (0 шт)")]:
@@ -116,6 +136,8 @@ class IndexedSearch(SearchFilters):
             if not sync_engine.catalog_search.ensure_index(con):
                 self.skipTest("SQLite FTS5 trigram unavailable")
             sync_engine.catalog_search.rebuild_index(con)
+            sync_engine.model_index.prepare(con)
+            self.engine.model_indexed = True
             con.commit()
         finally:
             con.close()

@@ -351,7 +351,8 @@ class PartnerSyncEngine:
                 chars_parts.append(desc[:300])
             if specs:
                 chars_parts.append(specs[:500])
-            chars = " | ".join(chars_parts)
+            chars = model_index.with_models(" | ".join(chars_parts), article,
+                                           (prod.get(k) for k in ("model", "mpn", "vendorCode", "partNumber")))
             # URL: перше зображення або порожньо (прямого лінка на товар у API немає)
             url = ""
             images = prod.get("image") or []
@@ -539,7 +540,10 @@ class PartnerSyncEngine:
                     chars_parts.append(f"Гарантія: {warranty} міс")
                 if usd_rate:
                     chars_parts.append(f"Курс USD: {usd_rate}")
-                batch.append((code, name, site, price, stock, url, "; ".join(chars_parts), category))
+                model_tags = {"model", "mpn", "vendorcode", "partnumber", "part_number", "article", "sku"}
+                codes = (child.text for child in p if child.tag.lower().split("}")[-1] in model_tags)
+                chars = model_index.with_models("; ".join(chars_parts), code, codes)
+                batch.append((code, name, site, price, stock, url, chars, category))
             except Exception as e:
                 logger.warning(f"Пропущено: {e}")
             if len(batch) >= 1000:
@@ -633,7 +637,7 @@ class PartnerSyncEngine:
         suffix = "".join(f" AND {condition}" for condition in filters)
 
         # Supplier SKUs can differ even when the manufacturer's model is identical.
-        model = re.sub(r"[\s‐‑–—-]+", "", query)
+        model = model_index.compact(query)
         if (5 <= len(model) <= 64 and model.isascii() and model.isalnum()
                 and any(c.isalpha() for c in model) and any(c.isdigit() for c in model)):
             rows = model_index.find(conn, model, suffix, values, query, limit,
