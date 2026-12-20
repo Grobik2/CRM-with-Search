@@ -7,108 +7,94 @@
   <title>ЦВіТ — Номенклатура</title>
   <link rel="icon" href="/static/logo.jpg" />
   <style>
-    :root {
-      --bg: #070d18; --card: #121c2e; --border: #243352;
-      --text: #e8eef8; --muted: #8fa3c0; --accent: #3b9eff; --ok: #34d399;
+    * { box-sizing:border-box }
+    body { margin:0; min-height:100vh; font:14px/1.5 system-ui,sans-serif }
+    header { padding:14px 22px; position:sticky; top:0; z-index:20 }
+    header h1 { margin:0 }
+    .meta { color:var(--secondary); font-size:13px }
+    main { max-width:1400px; margin:auto; padding:22px clamp(14px,3vw,36px) 100px }
+    .onec { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:16px;
+      margin-bottom:20px; overflow-wrap:anywhere }
+    details.onec { display:block }
+    .onec summary { cursor:pointer; color:var(--link) }
+    .onec .imports { display:flex; flex-wrap:wrap; gap:10px; margin-top:12px }
+    .onec summary .meta { display:block; margin:3px 0 0 18px }
+    .onec b { font-size:16px }
+    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:var(--secondary); margin-right:6px }
+    .dot.ok { background:var(--positive) }
+    .dot.err { background:var(--danger) }
+    .toolbar { display:grid; gap:10px; grid-template-columns:minmax(0,1fr) minmax(0,32%) auto }
+    main :is(input,button,select) { min-width:0; font:inherit; border:1px solid var(--edge);
+      color:var(--ink); background:var(--surface); border-radius:var(--cv-control); padding:10px 14px }
+    main button { cursor:pointer; font-weight:600 }
+    main button:hover:enabled { border-color:var(--link); color:var(--link) }
+    main button:disabled { opacity:.55; cursor:not-allowed }
+    .status { color:var(--secondary); margin:16px 0 8px }
+    table { width:100%; border-collapse:collapse }
+    th,td { padding:12px; text-align:left; border-bottom:1px solid var(--edge) }
+    th { font-size:13px }
+    tr:last-child td { border-bottom:0 }
+    td { overflow-wrap:anywhere }
+    .price { color:var(--positive); font-weight:700; white-space:nowrap }
+    .sku { font:13px ui-monospace,monospace; color:var(--secondary) }
+    a.link { color:var(--link); text-decoration:none }
+    a.link:hover { text-decoration:underline }
+    .pager { display:flex; gap:12px; align-items:center; justify-content:center; margin-top:16px; flex-wrap:wrap }
+    .empty { text-align:center; color:var(--secondary); padding:24px }
+    @media(max-width:760px) {
+      .toolbar { grid-template-columns:minmax(0,1fr) auto }
+      .toolbar input { grid-column:1/-1 }
+      .onec button { width:100% }
+      .catalog-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%) }
+      .catalog-table :is(table,tbody) { display:block }
+      .catalog-table tr { display:grid; grid-template-columns:auto minmax(0,1fr); gap:5px 12px;
+        padding:14px; border-bottom:1px solid var(--edge) }
+      .catalog-table tr:last-child { border:0 }
+      .catalog-table td { border:0; padding:0; color:var(--secondary) }
+      .catalog-table td:nth-child(n+3), .catalog-table .empty { grid-column:1/-1 }
+      .catalog-table td:nth-child(3) { color:var(--ink); font-weight:650; font-size:16px }
+      .catalog-table td.price { color:var(--positive); white-space:normal }
+      .catalog-table [data-label] { display:flex; justify-content:space-between; gap:10px; text-align:right }
+      .catalog-table [data-label]::before { content:attr(data-label); color:var(--secondary); font-weight:400 }
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
-      background: radial-gradient(ellipse at top, #0f1c32 0%, var(--bg) 55%);
-      color: var(--text); min-height: 100vh;
-    }
-    header {
-      padding: 0.85rem 1.25rem; border-bottom: 1px solid var(--border);
-      display: flex; align-items: center; justify-content: space-between;
-      background: rgba(7,13,24,0.92); position: sticky; top: 0; z-index: 20;
-    }
-    header h1 { margin: 0; font-size: 1.1rem; }
-    header a { color: var(--accent); text-decoration: none; margin-left: 1rem; font-weight: 600; font-size: 0.9rem; }
-    .meta { color: var(--muted); font-size: 0.8rem; }
-    main { max-width: 1100px; margin: 0 auto; padding: 1.25rem; }
-    .toolbar {
-      display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; align-items: center;
-    }
-    .toolbar input, .toolbar select {
-      padding: 0.65rem 0.85rem; border-radius: 10px; border: 1px solid var(--border);
-      background: var(--card); color: var(--text); font-size: 0.95rem;
-    }
-    .toolbar input[type="search"] { flex: 1; min-width: 200px; }
-    .toolbar button {
-      padding: 0.65rem 1rem; border: none; border-radius: 10px;
-      background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
-    }
-    table {
-      width: 100%; border-collapse: collapse; font-size: 0.88rem;
-      background: var(--card); border-radius: 12px; overflow: hidden;
-    }
-    th, td {
-      padding: 0.55rem 0.65rem; text-align: left; border-bottom: 1px solid var(--border);
-    }
-    th { background: #0c1524; color: var(--muted); font-weight: 600; font-size: 0.78rem; }
-    tr:hover td { background: rgba(59,158,255,0.06); }
-    .price { color: var(--ok); font-weight: 700; white-space: nowrap; }
-    .sku { font-family: ui-monospace, monospace; font-size: 0.8rem; color: var(--muted); }
-    .pager {
-      display: flex; gap: 0.5rem; align-items: center; justify-content: center;
-      margin-top: 1rem; flex-wrap: wrap;
-    }
-    .pager button {
-      background: var(--card); border: 1px solid var(--border); color: var(--text);
-      padding: 0.4rem 0.85rem; border-radius: 8px; cursor: pointer; font-weight: 600;
-    }
-    .pager button:disabled { opacity: 0.4; }
-    .status { color: var(--muted); font-size: 0.88rem; margin-bottom: 0.5rem; }
-    a.link { color: var(--accent); text-decoration: none; }
-    .onec { display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center; background:var(--card); border:1px solid var(--border);
-      border-radius:12px; padding:0.75rem 1rem; margin-bottom:1rem; }
-    .onec .t { flex:1; min-width:240px; }
-    .onec .t b { font-size:0.95rem; }
-    .onec .t .meta { margin-top:2px; }
-    .onec button { padding:0.55rem 0.9rem; border-radius:10px; border:1px solid var(--border); background:#0c1524;
-      color:var(--text); font-weight:600; cursor:pointer; }
-    .onec button.pri { background:var(--accent); border-color:var(--accent); color:#fff; }
-    .onec button:disabled { opacity:0.5; cursor:wait; }
-    .dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#5b6b85; margin-right:6px; }
-    .dot.ok { background:var(--ok); } .dot.err { background:#f87171; }
   </style>
   <link rel="stylesheet" href="/crm/static/shell.css" />
   <link rel="stylesheet" href="/crm/static/theme.css" />
   <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 </head>
-<body>
+<body class="catalog-page">
   <header>
     <div>
       <h1>Номенклатура</h1>
       <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій</div>
     </div>
-    <div>
-    </div>
   </header>
   <main>
-    <div class="onec">
-      <div class="t"><b>Довідники з 1С</b>
-        <div class="meta"><span class="dot" id="c1dot"></span><span id="c1txt">Перевіряю…</span></div></div>
-      <button type="button" class="pri" id="c1items" title="Список номенклатури з BAS: «Ще → Вивести список» → зберегти як .xlsx">⬆ Завантажити номенклатуру з 1С</button>
-      <button type="button" id="c1partners" title="Список контрагентів з BAS: «Ще → Вивести список» → зберегти як .xlsx">⬆ Завантажити контрагентів з 1С</button>
-      <button type="button" id="c1sync" style="display:none">⟳ Оновити з 1С</button>
+    <details class="onec">
+      <summary><b>Довідники з 1С</b> · Імпорт та оновлення
+        <span class="meta"><span class="dot" id="c1dot"></span><span id="c1txt">Перевіряю…</span></span></summary>
+      <div class="imports">
+      <button type="button" class="btn" id="c1items" title="Список номенклатури з BAS: «Ще → Вивести список» → зберегти як .xlsx">Завантажити номенклатуру</button>
+      <button type="button" id="c1partners" title="Список контрагентів з BAS: «Ще → Вивести список» → зберегти як .xlsx">Завантажити контрагентів</button>
+      <button type="button" id="c1sync" style="display:none">Оновити з 1С</button>
       <input type="file" id="c1file" accept=".xlsx" style="display:none" />
-    </div>
+      </div>
+    </details>
     <section class="onec" id="selectedItem" style="display:none" aria-live="polite"></section>
     <div class="toolbar">
-      <input type="search" id="q" placeholder="Назва або артикул…" />
-      <select id="site">
+      <input type="search" id="q" aria-label="Назва або артикул" placeholder="Назва або артикул…" />
+      <select id="site" aria-label="Постачальник">
         <option value="">Усі постачальники</option>
         {% for s in sites %}
         <option value="{{ s.name }}">{{ s.name }} ({{ s.count }})</option>
         {% endfor %}
       </select>
-      <button type="button" id="btn">Знайти</button>
+      <button type="button" class="btn primary" id="btn">Знайти</button>
     </div>
-    <div class="status" id="status">Завантаження…</div>
-    <div style="overflow-x:auto">
-      <table>
+    <div class="status" role="status" id="status">Завантаження…</div>
+    <div class="tablewrap catalog-table">
+      <table aria-label="Товари">
         <thead>
           <tr>
             <th>#</th>
@@ -124,9 +110,9 @@
       </table>
     </div>
     <div class="pager" id="pager">
-      <button type="button" id="prev">←</button>
+      <button type="button" id="prev" aria-label="Попередня сторінка">←</button>
       <span id="page-info"></span>
-      <button type="button" id="next">→</button>
+      <button type="button" id="next" aria-label="Наступна сторінка">→</button>
     </div>
   </main>
   <script>
@@ -162,13 +148,13 @@
           <tr>
             <td>${start + i + 1}</td>
             <td class="sku">${esc(r.sku)}</td>
-            <td>${esc(r.name)}${r.url ? ' <a class="link" href="'+esc(r.url)+'" target="_blank">↗</a>' : ''}</td>
-            <td>${esc(r.category || "—")}</td>
-            <td class="price">${money(r.price)}</td>
-            <td>${esc(r.stock || "—")}</td>
-            <td>${esc(r.site)}</td>
+            <td>${r.url ? '<a class="link" href="'+esc(r.url)+'" target="_blank" rel="noopener">'+esc(r.name)+'&nbsp;↗</a>' : esc(r.name)}</td>
+            <td data-label="Категорія">${esc(r.category || "—")}</td>
+            <td class="price" data-label="Ціна">${money(r.price)}</td>
+            <td data-label="Наявність">${esc(r.stock || "—")}</td>
+            <td data-label="Постачальник">${esc(r.site)}</td>
           </tr>
-        `).join("") || '<tr><td colspan="7" style="text-align:center;color:#8fa3c0">Порожньо</td></tr>';
+        `).join("") || '<tr><td colspan="7" class="empty">Товарів не знайдено. Змініть запит або постачальника.</td></tr>';
         document.getElementById("page-info").textContent =
           totalPages ? (`Сторінка ${page} з ${totalPages}`) : "";
         document.getElementById("prev").disabled = page <= 1;

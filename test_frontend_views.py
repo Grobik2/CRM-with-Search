@@ -27,6 +27,70 @@ class FrontendViews(unittest.TestCase):
         self.page.add_style_tag(path=ASSETS / (name + ".css"))
         self.page.add_script_tag(path=ASSETS / (name + ".js"))
 
+    def test_catalog_layout_with_shell(self):
+        from jinja2 import Template
+
+        page = self.page
+        html = Template((ASSETS.parents[1] / "templates/nomenclature.html").read_text(
+            encoding="utf-8")).render(product_count=1, sites=[dict(name="Brain", count=1)])
+        item = dict(name="Жорсткий диск Seagate SkyHawk 4 ТБ", sku="ST4000VX016",
+                    category="Жорсткі диски", price=4521, site="Brain", stock="10+",
+                    url="https://example.org/disk")
+
+        def serve(route):
+            url = route.request.url
+            if url.endswith("/nomenclature"):
+                return route.fulfill(content_type="text/html", body=html)
+            if "/crm/static/" in url:
+                return route.fulfill(path=ASSETS / url.split("/")[-1])
+            if "/api/nomenclature?" in url:
+                return route.fulfill(json=dict(results=[item], count=1, total_pages=1))
+            if url.endswith("/api/1c/status"):
+                return route.fulfill(json=dict(enabled=True, configured=True, items=30, partners=10, links=3))
+            if url.endswith("/crm/api/me"):
+                return route.fulfill(json=dict(id=11, name="Ірина", role="admin", rights={"chat": False}, workspace={}))
+            if "notifications" in url:
+                return route.fulfill(json=dict(account=11, items=[], chat=0, unread=0, messages=0, options={"sound": False}))
+            return route.fulfill(json={})
+
+        page.route("**/*", serve)
+        page.goto("https://crm.test/nomenclature")
+        page.locator("body.cvit-shell .sku").wait_for()
+        self.assertFalse(page.locator("#c1items").is_visible())
+        page.locator(".onec summary").click()
+        page.locator("#c1sync").wait_for()
+        for width, theme in [(320, "light"), (375, "dark"), (1024, "dark"), (1440, "light")]:
+            page.set_viewport_size({"width": width, "height": 850})
+            page.evaluate("t => cvitTheme.set(t)", theme)
+            self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            self.assertTrue(page.locator(".catalog-table").evaluate("e => e.scrollWidth <= e.clientWidth"))
+            self.assertEqual(page.locator("#tbody tr").evaluate("e => getComputedStyle(e).display"),
+                             "grid" if width <= 760 else "table-row")
+            self.assertEqual(page.locator("#tbody td:visible").count(), 7)
+            self.assertIn("Brain", page.locator("#tbody").inner_text())
+            self.assertEqual(page.locator("#btn").evaluate("e=>getComputedStyle(e).borderRadius"), "12px")
+        page.locator("#q").fill("ST4000VX016")
+        with page.expect_request("**/api/nomenclature?*q=ST4000VX016*"):
+            page.locator("#q").press("Enter")
+
+    def test_shared_selection_and_density(self):
+        page = self.page
+        page.set_viewport_size({"width": 1240, "height": 820})
+        page.set_content("""<body data-accent="teal">
+          <div id="tabs"><button class="active">Проєкти</button></div>
+          <div id="clients"><div class="cl-switch"><button aria-pressed="true">Клієнти</button></div></div>
+          <div class="doc-tabs"><button aria-pressed="true">Документ</button></div>
+          <div class="cat-view"><button aria-pressed="true">Картки</button></div>
+          <div class="kb-switch"><button aria-pressed="true">Дошка</button></div></body>""")
+        for css in ("shell", "theme", "clients", "document", "offers", "kanban"):
+            page.add_style_tag(path=ASSETS / (css + ".css"))
+        for theme, color in [("light", "rgb(9, 114, 103)"), ("dark", "rgb(122, 225, 204)")]:
+            page.evaluate("t => document.documentElement.dataset.theme = t", theme)
+            self.assertEqual(page.locator("button").evaluate_all(
+                "buttons => buttons.map(b => getComputedStyle(b).color)"), [color] * 5)
+        page.evaluate("document.body.classList.add('cv-dense')")
+        self.assertEqual(page.locator("#tabs button").evaluate("e=>getComputedStyle(e).minHeight"), "36px")
+
     def test_catalog_comparison_and_recent_queries(self):
         page = self.page
         page.route("https://crm.test/search", lambda r: r.fulfill(

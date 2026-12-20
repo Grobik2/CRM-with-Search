@@ -53,7 +53,7 @@ html[data-theme=light] .col { background: #eef3fa; box-shadow: none; }
 html[data-theme=light] .col .card { background: #fff; border-color: #e3e9f3; box-shadow: 0 1px 2px rgba(15,23,42,.06); }
 html[data-theme=light] .col .card:hover { background: #fbfcff; border-color: #a9c2ee; box-shadow: 0 8px 20px rgba(37,99,235,.12); }
 html[data-theme=light] .card.done .t { color: var(--muted); }
-html[data-theme=light] th { background: #f6f8fc !important; color: var(--muted); }
+html[data-theme=light] th { background: var(--well); color: var(--muted); }
 html[data-theme=light] tbody tr:hover td { background: rgba(59,130,246,.05); }
 html[data-theme=light] td, html[data-theme=light] th { border-color: var(--line, #dde5f1); }
 
@@ -114,7 +114,6 @@ html[data-theme=light] .web-item .t { color: #14213d; }
 html[data-theme=light] .web-item .m b { color: #0369a1; }
 html[data-theme=light] .bubble.bot { background: #f1f5fb; color: var(--text); }
 html[data-theme=light] .partners a, html[data-theme=light] .filters { color: var(--text); }
-html[data-theme=light] .onec button { background: #fff !important; color: var(--text); }
 
 /* ---------- бічне меню ---------- */
 html[data-theme=light] .cvit-sb { background: linear-gradient(180deg, #ffffff, #f7f9fd); border-right-color: var(--sb-line); box-shadow: 1px 0 0 rgba(15,23,42,.02); }
@@ -403,3 +402,75 @@ html[data-theme] body.proposal > .modal {
 html[data-theme] body.proposal > .modal .card {background:var(--surface);color:var(--ink)}
 html[data-theme] body .cvit-tabbar :is(a,button):not(.on) {color:var(--secondary)}
 html[data-theme] body.cvit-shell .cvit-sb {--sb-muted:var(--secondary)}
+
+/* Workspace hierarchy. Keep printable documents and compact inline editors independent. */
+@media screen {
+  html[data-theme] body {
+    --cv-gap:16px;
+    --cv-height:42px;
+    --cv-title:clamp(24px,2.4vw,32px);
+    --cv-hover:color-mix(in srgb,var(--cv-accent) 54%,var(--edge));
+  }
+  html[data-theme] body.cv-dense { --cv-gap:10px; --cv-height:36px }
+  html[data-theme] body :is(#clients .cl-head,.ph,main>.row) > h1,
+  html[data-theme] body :is(#clients .cl-head,.ph) > div > h1,
+  html[data-theme] body main > h1 {
+    font-size:var(--cv-title); font-weight:720; letter-spacing:-.035em;
+    line-height:1.22; color:var(--ink); overflow-wrap:anywhere;
+  }
+  html[data-theme] body > header :is(.brand h1,h1) {
+    font-size:21px; font-weight:700; letter-spacing:-.025em; color:var(--ink)
+  }
+  html[data-theme] body :is(.dash-widget,.cl-panel,.insight section,.cat-group,.po-browser,
+    .wh-box,.kb-lane,.est-metric,.search-panel,.onec,.tablewrap,.tw,.grid-p .pc) {
+    border-radius:var(--cv-radius); border-color:var(--edge); box-shadow:var(--cv-shadow)
+  }
+  html[data-theme] body :is(.onec,.catalog-table) {
+    background:var(--surface); border:1px solid var(--edge); color:var(--ink)
+  }
+  .catalog-table { overflow-x:auto }
+  html[data-theme] body :is(.grid-p,.dash-grid,.ins-panels,.po-layout,.cl-columns) {gap:var(--cv-gap)}
+  html[data-theme] body :is(.cl-tools,.kb-tools,.ins-tools,.wh-bar,.po-tools,.fin-controls,
+    .doc-toolbar,.est-actions,.cat-tools,.dash-tools,.pager,.onec,.toolbar,.actions,.ph,#tabs)
+    :is(button,input:not([type=checkbox],[type=radio],[type=file],[type=range]),select,.action,.btn):not(.small,.icon) {
+    border-radius:var(--cv-control); font-family:inherit; min-height:var(--cv-height);
+    box-sizing:border-box;
+  }
+  html[data-theme] body :is(.cl-tools,.kb-tools,.ins-tools,.wh-bar,.po-tools,.fin-controls,.grid,.doc-side,
+    .toolbar,.actions,.filters,dialog,#modalRoot,#panel)
+    :is(input:not([type=radio],[type=checkbox],[type=file],[type=range],[type=color]),select,textarea):enabled:hover:not([aria-invalid=true]) {
+    border-color:var(--cv-hover)
+  }
+  html[data-theme] body :is(#tabs button,.cl-switch button,.cat-view button,.kb-switch button,
+    .doc-tabs button,.dash-tools button,.dash-week button,.cv-work button):is(.on,.active,[aria-pressed=true]) {
+    background:var(--cv-soft); color:var(--cv-accent); box-shadow:inset 0 0 0 1px var(--cv-hover);
+    font-weight:650; border-color:transparent
+  }
+  html[data-theme] body :is(#results .card .actions [data-act=estimate],#offer-dialog button[type=submit],
+    .cv-work .primary,button.primary,a.primary,.kb-editor button[type=submit],#panel .save) {
+    background:var(--cv-action); color:white; border-color:transparent; border-radius:var(--cv-control)
+  }
+  html[data-theme] body :is(.tablewrap,.tw,.fin,.cl-panel) thead th {
+    text-transform:none; font-size:13px; line-height:1.4
+  }
+  html[data-theme] body :is(.tablewrap,.tw,.fin,.cl-panel) td {border-color:var(--edge)}
+  html[data-theme] body :is(.fin,.wh-root,.po-layout,.est-summary,.dash-metrics,.tiles,.cat-price,.kb-finance) {
+    font-variant-numeric:tabular-nums
+  }
+  html[data-theme] body :is(dialog:not(#documentEditor),#modalRoot .modal,.modal .card) {
+    color:var(--ink); background:var(--surface); border-color:var(--edge)
+  }
+  html[data-theme] body :is(dialog,#modalRoot .modal) h2 {
+    font-size:19px; line-height:1.3; letter-spacing:-.02em; overflow-wrap:anywhere
+  }
+  html[data-theme] body :is(.ph,.actions,.toolbar,.onec,.pager,#tabs,.doc-toolbar,dialog footer) button:disabled {
+    cursor:not-allowed; opacity:.58
+  }
+  html[data-theme] body :is(.grid-p .pc,.wrap .info) {overflow-wrap:anywhere}
+  html[data-theme] body .wrap details.info {background:var(--surface); border-color:var(--edge); border-radius:var(--cv-radius)}
+}
+@media screen and (max-width:900px) {
+  html[data-theme] body, html[data-theme] body.cv-dense {--cv-height:44px; --cv-gap:12px}
+  html[data-theme] body :is(.toolbar,.cl-tools,.kb-tools,.po-tools,.ins-tools,.wh-bar,.fin-controls)
+    :is(input[type=search],select) {font-size:16px}
+}

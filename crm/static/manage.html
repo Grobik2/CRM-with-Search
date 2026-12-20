@@ -13,9 +13,8 @@
       }
       body {
         margin: 0;
-        background:
-          radial-gradient(ellipse at 80% 0, #e3eaff, transparent 52%), #f5f7fb;
-        color: #202c46;
+        background: var(--canvas);
+        color: var(--ink);
         font: 15px/1.5 system-ui;
         min-height: 100vh;
       }
@@ -36,7 +35,7 @@
       }
       main small,
       main p {
-        color: #596982;
+        color: var(--secondary);
         font-size: 14px;
         margin: 4px 0 14px;
       }
@@ -45,10 +44,10 @@
       main select {
         font: inherit;
         color: inherit;
-        border: 1px solid #dce3ef;
-        border-radius: 12px;
+        border: 1px solid var(--edge);
+        border-radius: var(--cv-control);
         padding: 11px 14px;
-        background: white;
+        background: var(--surface);
         width: 100%;
         min-width: 0;
       }
@@ -58,7 +57,7 @@
         font-weight: 600;
       }
       main button:hover {
-        border-color: #7584ec;
+        border-color: var(--cv-accent);
       }
       #tabs {
         display: flex;
@@ -69,20 +68,20 @@
       #tabs button {
         background: transparent;
         border: 0;
-        color: #536382;
+        color: var(--secondary);
         padding: 10px 13px;
       }
       #tabs .on {
-        background: #fff;
-        color: #5149ce;
+        background: var(--surface);
+        color: var(--cv-accent);
         box-shadow: 0 3px 12px #364e9220;
       }
       #panel {
-        background: #ffffffed;
-        border: 1px solid #e4e9f6;
+        background: var(--surface);
+        border: 1px solid var(--edge);
         padding: clamp(16px, 4vw, 32px);
-        border-radius: 24px;
-        box-shadow: 0 14px 50px #3854860c;
+        border-radius: var(--cv-radius);
+        box-shadow: var(--cv-shadow);
       }
       main form,
       .grid {
@@ -108,7 +107,7 @@
         align-items: center;
         gap: 14px;
         flex-wrap: wrap;
-        border-bottom: 1px solid #e9edf6;
+        border-bottom: 1px solid var(--edge);
         padding: 14px 0;
       }
       .line > div {
@@ -122,7 +121,7 @@
       }
       main .save {
         color: white;
-        background: #5853d8;
+        background: var(--cv-action);
         border: none;
         justify-self: start;
         padding: 12px 24px;
@@ -135,14 +134,14 @@
       .tick input {
         width: 20px;
         height: 20px;
-        accent-color: #5955d7;
+        accent-color: var(--cv-accent);
       }
       #mark {
         width: 64px;
         height: 64px;
         border-radius: 16px;
         object-fit: contain;
-        background: #edf1ff;
+        background: var(--well);
       }
       #status:not(:empty) {
         position: fixed;
@@ -159,9 +158,9 @@
         margin-top: 30px;
       }
       main .muted {
-        background: #eff3ff;
+        background: var(--well);
         padding: 14px;
-        border-radius: 12px;
+        border-radius: var(--cv-control);
         margin: 0;
       }
       @media (max-width: 660px) {
@@ -178,25 +177,6 @@
         #panel {
           border-radius: 17px;
         }
-      }
-      html[data-theme="dark"] body {
-        background: #10182b;
-        color: #e3ecff;
-      }
-      html[data-theme="dark"]
-        main
-        :is(#panel, input, select, button, .muted, #tabs .on) {
-        background: #1a2640;
-        color: #edf3ff;
-        border-color: #374764;
-      }
-      html[data-theme="dark"] main :is(small, p, #tabs button) {
-        color: #bdcbe6;
-      }
-      html[data-theme="dark"] main .save,
-      html[data-theme="dark"] #tabs .on {
-        background: #554dd1;
-        color: white;
       }
     </style>
     <script defer src="/crm/static/shell.js"></script>
