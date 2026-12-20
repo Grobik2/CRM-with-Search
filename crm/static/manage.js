@@ -23,14 +23,17 @@
     clearTimeout(timer);
     timer = setTimeout(() => ($("#status").textContent = ""), 4000);
   }
-  async function api(path = "", method = "GET", value) {
+  function api(path = "", method = "GET", value) {
+    return request("/crm/api/manage" + path, method, value);
+  }
+  async function request(url, method, value) {
     const opt = { method, cache: "no-store" };
     if (value instanceof FormData) opt.body = value;
     else if (value) {
       opt.body = JSON.stringify(value);
       opt.headers = { "Content-Type": "application/json" };
     }
-    const res = await fetch("/crm/api/manage" + path, opt);
+    const res = await fetch(url, opt);
     if (res.status === 401) {
       location.replace("/crm/");
       throw Error("Увійдіть повторно");
@@ -211,7 +214,7 @@
       notify("Роль збережено");
     });
   }
-  function staff(selected) {
+  function staff(selected, creating = false) {
     const profiles = {...data.positions, ...data.roles};
     const label = u => [
       u.name,
@@ -219,63 +222,103 @@
       ...(!u.active ? ["вимкнено"] : []),
     ].join(" · ");
     const users = data.users.filter((u) => u.role !== "admin");
-    if (!users.length) {
-      panel.textContent =
-        "Спочатку додайте працівника у розділі користувачів CRM.";
+    const start = () => {
+      staff($("#person")?.value, true);
+      $("#edit [name=name]").focus();
+    };
+    if (!creating && !users.length) {
+      panel.innerHTML = '<h2>Працівники</h2><p>Додайте першого працівника й одразу оберіть його посаду та права.</p><button id="addStaff" class="save">＋ Новий працівник</button>';
+      $("#addStaff").onclick = start;
       return;
     }
-    panel.innerHTML =
-      '<h2>Посада та доступ</h2><p>Оберіть готову посаду або профіль компанії та збережіть доступ. Індивідуальні обмеження залишаються чинними.</p><div class="grid"><label>Працівник<select id="person">' +
-      options(users.map(u => [u.id, label(u)])) +
-      '</select></label><label>Посада або профіль<select id="role"><option value="">Базові права</option>' +
-      '<optgroup label="Готові посади">' + options(Object.entries(data.positions).map(([k,r])=>[k,r.name])) + '</optgroup>' +
-      (Object.keys(data.roles).length ? '<optgroup label="Профілі компанії">' + options(Object.entries(data.roles).map(([k,r])=>[k,r.name])) + '</optgroup>' : '') +
-      '</select></label></div><form id="edit" style="margin-top:20px"></form>';
-    const person = $("#person"),
-      role = $("#role"),
-      form = $("#edit"),
-      user = () => users[person.selectedIndex];
-    let draft;
+    const fields = creating ? `
+      <div class="grid">
+        <label>Ім’я та прізвище<input name="name" required autocomplete="off" placeholder="Іван Петренко"></label>
+        <label>Логін для входу<input name="login" required minlength="2" autocomplete="off" autocapitalize="none" placeholder="ivan"></label>
+        <label>Пароль (від 6 символів)<input name="password" required type="password" minlength="6" autocomplete="new-password"></label>
+        <label>Telegram (необов’язково)<input name="tg_username" placeholder="@ivan" autocomplete="off"></label>
+      </div>` : "";
+    panel.innerHTML = `
+      <div class="staff-head"><h2>${creating ? "Новий працівник" : "Посада та доступ"}</h2>
+        ${creating ? "" : '<button id="addStaff" class="save">＋ Новий працівник</button>'}
+      </div>
+      <form id="edit">
+        ${fields}
+        <div class="${creating ? "" : "grid"}">
+          ${creating ? "" : `<label>Працівник<select id="person">${options(users.map(u => [u.id, label(u)]))}</select></label>`}
+          <label>Посада або профіль<select id="role" ${creating ? "required" : ""}>
+            <option value="">${creating ? "Оберіть посаду" : "Базові права"}</option>
+            <optgroup label="Готові посади">${options(Object.entries(data.positions).map(([k,r])=>[k,r.name]))}</optgroup>
+            ${Object.keys(data.roles).length ? '<optgroup label="Профілі компанії">' + options(Object.entries(data.roles).map(([k,r])=>[k,r.name])) + '</optgroup>' : ""}
+          </select></label>
+        </div>
+        <div id="staffChecks"></div>
+        <p id="effective" role="status"></p>
+        <div class="staff-actions">
+          <button class="save">${creating ? "Створити працівника" : "Зберегти доступ"}</button>
+          ${creating ? '<button type="button" id="cancelStaff">Скасувати</button>' : ""}
+        </div>
+      </form>`;
+    const person = $("#person"), role = $("#role"), form = $("#edit"),
+      user = () => creating ? null : users[person.selectedIndex];
+    let draft = {};
     function draw() {
       const cap = {...profiles[role.value]};
-      if (user().role === "installer" || cap.menu === "installer") cap.costs = false;
+      const installer = user()?.role === "installer";
+      if (installer || cap.menu === "installer") cap.costs = false;
       const limited = cap.costs === false || draft.costs === false;
-      form.innerHTML = checks(draft, cap) +
-        '<p id="effective" role="status"></p><button class="save">Зберегти доступ</button>';
-      const reason = user().role === "installer" ? "Базові права монтажника" :
-        cap.costs === false ? "Обмеження профілю" : "Вимкнено доступ до закупівельних цін";
+      $("#staffChecks").innerHTML = checks(draft, cap);
+      const reason = installer ? "Базові права монтажника" :
+        cap.costs === false ? "Обмеження профілю" : "Вимкнено доступ до цін";
       $("#effective").textContent = limited
         ? reason + ". " + installerNotice
         : "Сірі опції обмежені профілем. Фінанси доступні лише адміністраторам.";
-      form.onchange = event => {
-        draft = permissions(form, draft);
-        if (event.target.name === "costs") {
-          draw();
-          form.elements.costs.focus();
-        }
-      };
     }
-    role.onchange = draw;
-    person.onchange = () => {
-      history.replaceState(null, "", "#staff-" + user().id);
-      role.value = user().assignment.role;
-      draft = {...user().assignment.restrict};
-      draw();
+    form.onchange = event => {
+      if (event.target.type !== "checkbox") return;
+      draft = permissions(form, draft);
+      if (event.target.name === "costs") {
+        draw();
+        form.elements.costs.focus();
+      }
     };
-    if (users.some(u => String(u.id) === selected)) person.value = selected;
-    person.onchange();
+    role.onchange = draw;
+    if (creating) {
+      $("#cancelStaff").onclick = () => staff(selected);
+      draw();
+    } else {
+      $("#addStaff").onclick = start;
+      person.onchange = () => {
+        history.replaceState(null, "", "#staff-" + user().id);
+        role.value = user().assignment.role;
+        draft = {...user().assignment.restrict};
+        draw();
+      };
+      if (users.some(u => String(u.id) === selected)) person.value = selected;
+      person.onchange();
+    }
     form.onsubmit = handle(async () => {
-      const u = user();
+      if (form.inert) return;
       const payload = {role: role.value, restrict: permissions(form, draft)};
-      person.disabled = role.disabled = true;
       form.inert = true;
       try {
+        if (creating) {
+          const {name, login, password, tg_username} = form.elements;
+          const created = await request("/crm/api/users", "POST", {
+            name: name.value.trim(), login: login.value.trim(), password: password.value,
+            tg_username: tg_username.value.trim() || null, assignment: payload,
+          });
+          password.value = "";
+          if (form.isConnected) await show(2, String(created.id));
+          notify("Створено · " + created.name);
+          return;
+        }
+        const u = user();
         await api("/users/" + u.id, "PUT", payload);
         u.assignment = payload;
         person.selectedOptions[0].text = label(u);
         notify("Збережено · " + label(u));
       } finally {
-        person.disabled = role.disabled = false;
         form.inert = false;
       }
     });

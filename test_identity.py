@@ -25,13 +25,26 @@ def exercise_accounts(case):
         case.assertNotIn("auth_version", result.json())
 
     login(admin, "Owner", "test-owner")
-    created = admin.post(
-        "/api/users", json=dict(name="Менеджер", login="manager", password="first-test")
-    )
+    account = dict(name="Менеджер", login="manager", password="first-test")
+    case.assertEqual(admin.post("/api/users", json=dict(account, assignment={"role": "missing"})).status_code, 404)
+    profile = admin.put("/api/manage/roles", json={
+        "name": "Проєктна група", "order_create": False, "menu": "projects",
+    }).json()["key"]
+    account["assignment"] = {"role": profile, "restrict": {"stock_edit": False}}
+    case.assertEqual(admin.post("/api/users", json=dict(account, role="admin")).status_code, 400)
+    with patch.object(main.administration, "save_assignment", side_effect=main.HTTPException(409)):
+        case.assertEqual(admin.post("/api/users", json=account).status_code, 409)
+    case.assertIsNone(project_store.q1("SELECT id FROM users WHERE login=?", ("manager",)))
+    created = admin.post("/api/users", json=account)
     case.assertEqual(created.status_code, 200, created.text)
     path = "/api/users/" + str(created.json()["id"])
     for client in (worker, second):
         login(client, "manager", "first-test")
+    first = worker.get("/api/me").json()
+    case.assertEqual(first["profile_name"], "Проєктна група")
+    case.assertFalse(first["rights"]["order_create"])
+    case.assertFalse(first["rights"]["stock_edit"])
+    case.assertEqual(worker.post("/api/users", json=account).status_code, 403)
     workspace = "/api/me/workspace?account=" + str(created.json()["id"])
     prefs = dict(accent="teal", compact=True, favorites=["/projects"], order=["/search","/crm/"], actions=False,
                  widgets=["tasks","metrics","actions","greeting"], widths={"metrics":3,"tasks":6},

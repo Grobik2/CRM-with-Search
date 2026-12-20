@@ -90,13 +90,29 @@ def audit(c, actor, action):
     )
 
 
+def save_in_transaction(c, key, value, u, action):
+    c.execute(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        ("admin." + key, json.dumps(value, ensure_ascii=False)),
+    )
+    audit(c, u["id"], action)
+
+
 def save(key, value, u, action):
     with db.connect() as c:
-        c.execute(
-            "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            ("admin." + key, json.dumps(value, ensure_ascii=False)),
-        )
-        audit(c, u["id"], action)
+        save_in_transaction(c, key, value, u, action)
+
+
+def require_profile(c, key):
+    row = c.execute("SELECT value FROM kv WHERE key=?", ("admin.roles",)).fetchone()
+    profile = assigned_profile(json.loads(row["value"]) if row else {}, key)
+    if not profile:
+        raise HTTPException(404, "Роль не знайдено")
+    return profile
+
+
+def save_assignment(c, uid, data, u, name):
+    save_in_transaction(c, "user." + str(uid), data.model_dump(), u, "Змінено доступ — " + name)
 
 
 def profile():
@@ -191,12 +207,14 @@ def role(data: Role, key: str = "", u=admin):
 
 @router.put("/api/manage/users/{uid}")
 def assign(uid: int, data: Assignment, u=admin):
-    target = db.q1("SELECT name,role FROM users WHERE id=?", (uid,))
-    if not target or target["role"] == "admin":
-        raise HTTPException(400, "Оберіть працівника без прав адміністратора")
-    if data.role and not assigned_profile(get("roles", {}), data.role):
-        raise HTTPException(404, "Роль не знайдено")
-    save("user." + str(uid), data.model_dump(), u, "Змінено доступ — " + target["name"])
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        target = c.execute("SELECT name,role FROM users WHERE id=?", (uid,)).fetchone()
+        if not target or target["role"] == "admin":
+            raise HTTPException(400, "Оберіть працівника без прав адміністратора")
+        if data.role:
+            require_profile(c, data.role)
+        save_assignment(c, uid, data, u, target["name"])
     return {"ok": True}
 
 

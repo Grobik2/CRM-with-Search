@@ -233,6 +233,7 @@ async def list_users(u=Depends(auth.current_user)):
 
 
 class UserIn(BaseModel):
+    assignment: administration.Assignment | None = None
     login: str = Field(min_length=2)
     name: str = Field(min_length=1)
     password: str = Field(min_length=6)
@@ -273,12 +274,21 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
         if any(r["login"].strip().lower() == data.login.strip().lower()
                for r in c.execute("SELECT login FROM users")):
             raise HTTPException(400, "Такий логін уже є")
+        base_role = data.role
+        if data.assignment is not None:
+            if base_role == "admin" or not data.assignment.role:
+                raise HTTPException(400, "Оберіть посаду працівника")
+            profile = administration.require_profile(c, data.assignment.role)
+            if profile.get("menu") == "installer":
+                base_role = "installer"
         licensing.require_seat(c)
         uid = c.execute("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
                         "VALUES(?,?,?,?,?,?,?)",
-                        (data.login.strip(), data.name.strip(), hashed, data.role,
+                        (data.login.strip(), data.name.strip(), hashed, base_role,
                          tg_username, tg_user_id, db.now())).lastrowid
         administration.audit(c,admin["id"],"Створено працівника №"+str(uid))
+        if data.assignment is not None:
+            administration.save_assignment(c, uid, data.assignment, admin, data.name.strip())
     user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
