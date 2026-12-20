@@ -65,6 +65,7 @@ def current_user(request: Request) -> dict:
         if u["role"] == "installer":
             rights.update(costs=False, customers=False)
         u["profile_name"] = role.get("name")
+        u["menu"] = role.get("menu", "auto")
     from . import licensing
     info = getattr(getattr(request, "state", None), "license", None) or licensing.status()
     rights["chat"] = rights["chat"] and "chat" in info["modules"]

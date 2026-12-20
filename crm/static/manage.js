@@ -163,13 +163,20 @@
         '<label>Назва ролі<input name="title" required maxlength="48" placeholder="Наприклад, координатор" value="' +
         escape(r.name) +
         '"></label>' +
+        '<label>Меню за посадою<select name="menu">' +
+        options([["auto","За базовою роллю"], ["projects","Проджект-менеджер"],
+          ["service","Сервіс-менеджер"], ["purchasing","Закупівельник"],
+          ["installer","Монтажник"], ["estimator","Кошторисник"], ["accounting","Бухгалтер"]]) +
+        '</select></label><p class="muted">Визначає перші розділи й нижню панель на телефоні. Права доступу задаються нижче. У режимі монтажника діє меню монтажника. Фінанси доступні лише адміністраторам.</p>' +
         checks(r) +
         '<button class="save">Зберегти роль</button>';
+      form.elements.menu.value = r.menu || "auto";
     };
     select.onchange();
     form.onsubmit = handle(async () => {
       const r = await api("/roles?key=" + select.value, "PUT", {
         name: form.elements.title.value,
+        menu: form.elements.menu.value,
         ...permissions(form),
       });
       await show(1, r.key);

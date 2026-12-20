@@ -3,7 +3,7 @@
 import asyncio
 from typing import Literal
 import project_views
-from crm import activity, notifications, licensing, project_assistant
+from crm import activity, notifications, licensing, project_assistant, service_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager, can_delete_task
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
@@ -741,6 +741,14 @@ def stock(q: str, request: Request, u=user):
         )
         for r in request.app.state.catalog.search_product(q[:160], limit=20)
     ]
+
+
+@router.post("/service-assistant")
+def service_help(data: service_assistant.ServiceQuestion, request: Request, u=user):
+    manager(u)
+    if u["role"] != "admin" and u.get("menu") != "service":
+        raise HTTPException(403, "Потрібен сервісний профіль")
+    return service_assistant.answer(data, request.app.state.catalog)
 
 
 @router.post("/assistant")

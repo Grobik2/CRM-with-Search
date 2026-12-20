@@ -311,6 +311,34 @@ class FrontendViews(unittest.TestCase):
         self.assertTrue(page.locator(".dash-hero").is_visible())
         self.assertIsNone(page.locator("body").get_attribute("data-accent"))
 
+    def test_job_menus(self):
+        page = self.page
+        profile = dict(id=11, name="Ірина", role="member", rights={"chat": False}, workspace={})
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html", body="<main></main>"))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json=profile))
+        page.goto("https://crm.test/crm/")
+        for name in ("shell.css", "theme.css"):
+            page.add_style_tag(path=ASSETS / name)
+        for name in ("theme.js", "shell.js"):
+            page.add_script_tag(path=ASSETS / name)
+        page.locator(".sb-nav").wait_for(state="attached")
+        for menu, key in (("projects","/projects?section=orders"), ("purchasing","/projects?section=warehouse"),
+                          ("service","/projects?section=orders"), ("accounting","/clients"),
+                          ("estimator","/excel"), ("installer","/projects")):
+            profile.update(menu=menu,role="installer" if menu=="installer" else "member")
+            page.evaluate("cvitShell.refresh()")
+            self.assertEqual(page.locator(f'.sb-nav > a[href="{key}"]').count(), 1)
+            self.assertEqual(page.locator('.sb-nav a[href*="finance"], .sb-nav a[href*="chat"]').count(), 0)
+            page.set_viewport_size({"width":320, "height":720})
+            self.assertTrue(page.locator(".cvit-tabbar").evaluate("b=>b.scrollWidth<=b.clientWidth"))
+        profile.update(menu="service",role="member",license={"modules":[]},rights={"chat":False,"customers":False})
+        page.evaluate("cvitShell.refresh()")
+        self.assertEqual(page.locator('a[href*="section=orders"],a[href="/clients"]').count(), 0)
+        page.set_viewport_size({"width":1280, "height":800})
+        page.locator(".sb-extra summary").click()
+        self.assertTrue(page.locator('.sb-extra a[href="/bulk"]').is_visible())
+
     def test_mobile_notification_center(self):
         page = self.page
         page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html", body="<main></main>"))

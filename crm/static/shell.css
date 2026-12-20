@@ -257,7 +257,7 @@ html[data-theme] .cvit-sb .sb-item[data-cvwork="search"] {
   margin-bottom: 8px;
 }
 
-.cvit-sb .sb-item .ic svg {
+.cvit-tabbar .ic svg, .cvit-sb .sb-item .ic svg {
   width: 20px;
   height: 20px;
   fill: none;
@@ -756,3 +756,35 @@ dialog.cv-confirm-task h2 {margin:0 0 14px}
   #view-board .toolbar #fAssignee {min-width:0;flex:1 1 140px}
   #view-board .toolbar #boardCalendar {flex:1}
 }
+
+/* Secondary destinations stay accessible even in the icon-only rail. */
+.cvit-sb .sb-extra {flex:none;min-width:0}
+.cvit-sb .sb-extra summary {
+  display:flex;align-items:center;gap:9px;min-height:44px;padding:0 10px;
+  font:600 14px/1.3 system-ui;cursor:pointer;list-style:none;
+  border-radius:var(--cv-control,10px);color:inherit
+}
+.cvit-sb .sb-extra summary::-webkit-details-marker {display:none}
+.cvit-sb .sb-extra summary svg {width:24px;height:20px;fill:none;stroke:currentColor;stroke-width:1.6}
+.cvit-sb .sb-extra summary::after {
+  content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+  transform:rotate(45deg);margin-left:auto;margin-right:5px
+}
+.cvit-sb .sb-extra[open] summary::after {transform:rotate(225deg)}
+.cvit-sb .sb-extra summary:hover {background:var(--well);color:var(--cv-accent)}
+.cvit-sb .sb-extra summary:focus-visible {outline:2px solid var(--cv-accent);outline-offset:-2px}
+@media(min-width:901px) {
+  .cvit-compact .sb-extra summary {justify-content:center}
+  .cvit-compact .sb-extra summary span,.cvit-compact .sb-extra summary::after {display:none}
+}
+dialog.cv-work.cv-service {padding:clamp(14px,3vw,22px);max-height:92dvh}
+.cv-service :is(form,section):not([hidden]) {display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.cv-service label {display:grid;gap:4px;font-weight:600;font-size:14px}
+.cv-service :is(input,select,textarea) {min-width:0;width:100%;font:400 15px/1.4 system-ui}
+.cv-service textarea {box-sizing:border-box;padding:10px;border:1px solid var(--edge);border-radius:11px;resize:vertical;background:var(--surface);color:var(--ink)}
+.cv-service .service-option {display:flex;align-items:center;gap:9px;font-weight:500}
+.cv-service .service-option input {width:18px;height:18px;flex:none;accent-color:var(--cv-accent)}
+.cv-service button.primary,.cv-service button[data-open-chat]:enabled {background:var(--cv-accent,#345fd0);color:white}
+.cv-service button:disabled {opacity:.6;cursor:default}
+.cv-service section p {margin:0;white-space:pre-wrap}
+.cv-service section a {color:var(--link)}

@@ -244,7 +244,81 @@
     const item=(url,text,meta)=>`<a class="cv-item" href="${esc(url)}"><b>${esc(text)}</b><small>${esc(meta)}</small></a>`;
     const task=t=>item("/crm/?view=board#task-"+t.id,"№"+t.id+" · "+t.title,[t.assignee,t.due_date,t.status==="done"?"Виконано":""].filter(Boolean).join(" · "));
     const job=j=>item("/projects?job="+j.id,"№"+j.id+" · "+j.name,j.stage?j.stage+" · "+money(j.total):j.customer||"Проєкт");
-    dialog.addEventListener("click",e=>{if(e.target.closest("a"))dialog.close()});
+    dialog.addEventListener("click",e=>{if(e.target.closest('a:not([target="_blank"])'))dialog.close()});
+    function serviceDesk(){
+      title("ШІ-помічник сервісу");
+      dialog.classList.add("cv-service");
+      body.innerHTML=`<form>
+        <label>Магазин або об’єкт<input name="store" maxlength="120" placeholder="Наприклад, магазин №17"></label>
+        <label>Обладнання · модель або артикул<input required minlength="2" maxlength="120" name="model" placeholder="Наприклад, DS-2CD2143G2-I"></label>
+        <label>Що сталося або що потрібно уточнити?<textarea rows="3" name="symptom" maxlength="600" placeholder="Зникло зображення з однієї камери. Що уточнити перед виїздом?"></textarea></label>
+        <label class="service-option"><input type="checkbox" name="web">Пошук інструкцій в інтернеті за моделлю</label>
+        <label class="service-option"><input type="checkbox" name="ai">Залучити ШІ для довідки й повідомлення</label>
+        <small>ШІ отримає модель, опис і знайдені уривки. Не вводьте в опис паролі, адреси або контакти. Назва магазину додається лише до чернетки.</small>
+        <button class="primary" type="submit">Знайти й підготувати повідомлення</button>
+        <div role="status"></div>
+      </form><section hidden></section>`;
+      const form=find("form"), fields=form.elements, result=find("section"), status=find("[role=status]");
+      form.oninput=()=>{result.hidden=true;status.textContent="";error({message:""})};
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        if(form.inert)return;
+        form.inert=true;
+        result.hidden=true;
+        status.textContent="Шукаю інформацію…";
+        try {
+          const d=await request("/api/projects/service-assistant",{
+            model:fields.model.value.trim(),symptom:fields.symptom.value.trim(),
+            web:fields.web.checked,ai:fields.ai.checked
+          });
+          if(!dialog.isConnected)return;
+          const store=fields.store.value.trim();
+          status.textContent=d.ai?"Відповідь ШІ · звірте з документацією":"Локальний шаблон";
+          result.innerHTML=`<h3>Обладнання в каталозі</h3>
+            ${d.products.map(x=>item("/search?equipment="+encodeURIComponent(x.sku||x.name),x.name,x.sku)).join("")||"<small>Збігів немає. Перевірте маркування.</small>"}
+            ${fields.web.checked?"<h3>Знайдені джерела</h3>"+(d.sources.map((x,i)=>`<a target="_blank" rel="noopener noreferrer" href="${esc(x.url)}">[${i+1}] ${esc(x.title)}</a>`).join("")||"Нічого не знайдено"):""}
+            <p>${esc(d.note)}</p>
+            <label>Чернетка для монтажника<textarea rows="5" maxlength="4000"></textarea></label>
+            <button type="button" data-copy>Копіювати</button>
+            ${me.rights?.chat===false?"":'<label>Отримувач<select disabled><option>Завантаження…</option></select></label><button type="button" data-open-chat disabled>Відкрити чат із чернеткою</button><small>Перевірте текст і надішліть його в чаті самостійно.</small>'}
+            ${sbLink("orders")}`;
+          function sbLink(key){
+            const href="/projects?section="+key;
+            return document.querySelector(`.cvit-sb a[href="${href}"]`)?item(href,"Перейти до закупівель","Оформити замовлення"):"";
+          }
+          const draft=result.querySelector("textarea");
+          draft.value=(store?"Магазин: "+store+"\n":"")+d.draft;
+          result.hidden=false;
+          result.scrollIntoView({block:"start"});
+          result.querySelector("[data-copy]").onclick=async e=>{
+            try{await navigator.clipboard.writeText(draft.value);e.target.textContent="Скопійовано"}
+            catch{draft.select();error(Error("Текст виділено. Скопіюйте його вручну."))}
+          };
+          const select=result.querySelector("select");
+          if(!select)return;
+          const open=result.querySelector("[data-open-chat]");
+          request("/crm/api/users").then(users=>{
+            const others=users.filter(u=>u.active&&u.id!==me.id);
+            select.replaceChildren(new Option(others.length?"Оберіть монтажника":"Немає інших працівників",""));
+            for(const u of others)select.add(new Option(u.name+" · №"+u.id,String(u.id)));
+            select.disabled=!others.length;
+            select.onchange=()=>open.disabled=!select.value;
+          }).catch(()=>select.replaceChildren(new Option("Список працівників недоступний","")));
+          open.onclick=()=>{
+            if(!select.value||!draft.value.trim())return;
+            try {
+              const room="dm/"+select.value;
+              sessionStorage.setItem("cvit-service-draft",JSON.stringify({
+                uid:me.id,room,body:draft.value,expires:Date.now()+120000
+              }));
+              location.assign("/projects?chat="+room);
+            } catch {error(Error("Скопіюйте чернетку й відкрийте чат вручну."))}
+          };
+        } catch(err){status.textContent="";error(err)}
+        finally{form.inert=false}
+      };
+      if(matchMedia("(pointer:fine)").matches)fields.model.focus();
+    }
     function search(){
       title("Пошук у CRM");
       dialog.classList.add("cv-search");
@@ -620,7 +694,8 @@
       if (matchMedia("(pointer:fine)").matches) input.focus();
     }
 
-    if(mode==="help")help().catch(()=>{body.textContent="Не вдалося відкрити довідку. Перевірте з’єднання та повторіть спробу."});
+    if(mode==="service")serviceDesk();
+    else if(mode==="help")help().catch(()=>{body.textContent="Не вдалося відкрити довідку. Перевірте з’єднання та повторіть спробу."});
     else if(mode==="activity")activity();
     else if(mode==="calendar")calendar().catch(error);
     else search();
@@ -643,7 +718,7 @@
     }
   });
   const defaults = {
-    accent:"indigo", compact:false, order:[], favorites:[],
+    admin_menu:"admin", accent:"indigo", compact:false, order:[], favorites:[],
     greeting:true, metrics:true, tasks:true, actions:true,
     widgets:["greeting","metrics","tasks","actions"],widths:{},task_rows:6,
   };
@@ -656,29 +731,76 @@
       body.classList.toggle("cv-hide-"+key, !p[key]);
   }
 
+  // Layouts only rank entries built by render() after access and licence checks.
+  const home="/crm/", boardLink="/crm/?view=board", chat="/projects?chat",
+        jobs="/projects", catalog="/search", orders="/projects?section=orders",
+        stock="/projects?section=warehouse", finance="/projects?section=finance",
+        insights="/projects?section=dashboard";
+  const menus = {
+    admin: ["Керівник", [home,boardLink,jobs,insights,finance,"/crm/manage",chat],
+      [home,boardLink,jobs,catalog,insights]],
+    projects: ["Проджект-менеджер", [home,jobs,orders,boardLink,"/proposal",catalog,"/clients",chat,"activity"],
+      [home,jobs,orders,boardLink,catalog]],
+    service: ["Сервіс-менеджер", [home,"service",boardLink,"/clients",chat,catalog,orders,"calendar"],
+      [home,"service",boardLink,chat,orders]],
+    purchasing: ["Закупівельник", [home,orders,catalog,stock,"/bulk",boardLink,jobs,chat],
+      [home,orders,catalog,stock,boardLink]],
+    estimator: ["Кошторисник", [home,jobs,"/proposal","/excel",catalog,"/bulk",boardLink,chat],
+      [home,jobs,"/proposal",catalog,"/excel"]],
+    accounting: ["Бухгалтер", [home,finance,"/clients",orders,jobs,"/proposal",boardLink,chat],
+      [home,finance,"/clients",orders,jobs,boardLink]],
+    installer: ["Монтажник", [home,boardLink,jobs,"calendar",stock,chat],
+      [home,boardLink,jobs,stock,chat]],
+  };
+  function menuFor(me) {
+    if(me.role==="admin")return me.workspace?.admin_menu==="accounting" ? menus.accounting : menus.admin;
+    if(me.role==="installer")return menus.installer;
+    return Object.hasOwn(menus,me.menu) && me.menu!=="admin" ? menus[me.menu] : menus.projects;
+  }
+
   function personalize(sb, me) {
-    // Move only the already authorized nodes, including their handlers and badges.
     const nav = sb.querySelector(".sb-nav");
-    const original = [...nav.children];
     const search = nav.querySelector('[data-cvwork="search"]');
-    const nodes = new Map(original.filter(el=>el!==search && el.matches(".sb-item"))
+    const nodes = new Map([...nav.children].filter(el=>el!==search && el.matches(".sb-item"))
       .map(el=>[el.getAttribute("href") || el.dataset.cvwork, el]));
+    const [position,primary] = menuFor(me);
     const label = key => nodes.get(key).getAttribute("aria-label");
-    const sorted = p => [...new Set([...p.order,...nodes.keys()])].filter(k=>nodes.has(k));
+    const sorted = p => [...new Set([...p.order,...primary,...nodes.keys()])].filter(k=>nodes.has(k));
     function arrange(p) {
       appearance(p,me.id);
-      if (!p.order.length && !p.favorites.length) {
-        nav.replaceChildren(...original);
-        return;
-      }
       const out = [search];
-      for (const favorite of [true,false]) {
-        const items = sorted(p).filter(k=>p.favorites.includes(k)===favorite);
-        if (!items.length) continue;
-        const title = document.createElement("div");
-        title.className = "sb-sec";
-        title.textContent = favorite ? "Обране" : "Розділи";
-        out.push(title,...items.map(k=>nodes.get(k)));
+      const keys = sorted(p);
+      function group(name,items,fold=false) {
+        if(!items.length)return;
+        const links=items.map(key=>nodes.get(key));
+        if(!fold) {
+          const title=document.createElement("div");
+          title.className="sb-sec";
+          title.textContent=name;
+          out.push(title,...links);
+          return;
+        }
+        const details=document.createElement("details");
+        details.className="sb-extra";
+        details.open=links.some(el=>el.classList.contains("active"));
+        const summary=document.createElement("summary");
+        summary.title=name;
+        summary.setAttribute("aria-label",name);
+        summary.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z"/></svg><span></span>';
+        summary.querySelector("span").textContent=name;
+        details.append(summary,...links);
+        out.push(details);
+      }
+      group("Обране",keys.filter(k=>p.favorites.includes(k)));
+      const rest=keys.filter(k=>!p.favorites.includes(k));
+      if(p.order.length) {
+        group("Мої розділи",rest);
+      } else {
+        group(position,rest.filter(k=>primary.includes(k)));
+        const other=rest.filter(k=>!primary.includes(k));
+        const tools=["calendar","activity","help"];
+        group("Інші розділи",other.filter(k=>!tools.includes(k)),true);
+        group("Інструменти",other.filter(k=>tools.includes(k)));
       }
       nav.replaceChildren(...out);
     }
@@ -710,7 +832,8 @@
               <button type="button" data-reset-layout>Відновити віджети</button>
             </fieldset>
             <fieldset><legend>Бічне меню</legend>
-              <p>Зірочка закріплює розділ угорі. Стрілки змінюють порядок усередині групи.</p>
+              ${me.role==="admin"?'<label>Моє меню<select name="admin_menu"><option value="admin">Керівник</option><option value="accounting">Бухгалтер</option></select></label>':""}
+              <p>Меню «${position}». Зірочка закріплює розділ угорі. Зміна порядку стрілками розгортає весь список. «Стандартні» повертає налаштування за посадою.</p>
               <div class="cv-sort"></div>
             </fieldset>
           </div>
@@ -877,6 +1000,7 @@
       }
       const checks = ["compact","greeting","metrics","tasks","actions"];
       function reset() {
+        if(form.elements.admin_menu)form.elements.admin_menu.value=draft.admin_menu;
         form.elements.accent.value = draft.accent;
         form.elements.task_rows.value = draft.task_rows;
         drawWidgets();
@@ -887,6 +1011,7 @@
       }
       reset();
       form.onchange = () => {
+        if(form.elements.admin_menu)draft.admin_menu=form.elements.admin_menu.value;
         draft.accent = form.elements.accent.value;
         draft.task_rows = Number(form.elements.task_rows.value);
         for (const k of checks) draft[k] = form.elements.namedItem(k).checked;
@@ -923,6 +1048,12 @@
             ? "Оновіть сторінку й перевірте обліковий запис." : "Не вдалося зберегти. Повторіть спробу.");
           const result = await r.json();
           if (!sb.isConnected) return;
+          if(me.role==="admin" && result.admin_menu!==saved.admin_menu){
+            dlg.close();
+            render({...me,workspace:result});
+            company.then(brand);
+            return;
+          }
           saved = result;
           arrange(saved);
           nav.scrollTop = 0;
@@ -1168,7 +1299,6 @@
     if (document.querySelector(".cvit-sb-backdrop")) document.querySelector(".cvit-sb-backdrop").remove();
     const tech = me.role === "installer";
     document.body.classList.toggle("crew",tech);
-    const nav = MAIN.filter(x=>me.rights?.chat!==false || x!==MAIN[2]).filter(x=>!tech || x.home || x.href.includes("board") || x.href.startsWith("/projects"));
     const n = tech ? 0 : pickCount();
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
@@ -1190,16 +1320,16 @@
       <nav class="sb-nav" aria-label="Основна навігація">
         <button class="sb-item cv-tool" data-cvwork="search"><span class="ic">${icon(MAIN[3])}</span><span>Пошук у CRM</span><kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
+        ${!tech && (me.menu==="service"||me.role==="admin")?'<button type="button" class="sb-item cv-tool" data-cvwork="service"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 13v-2a9 9 0 0 1 18 0v5a4 4 0 0 1-4 4h-5M3 11h4v7H5a2 2 0 0 1-2-2z M21 11h-4v6h4"/></svg></span><span>ШІ-помічник сервісу</span></button>':""}
         <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span><span>Календар</span></button>
         ${tech?"":'<button type="button" class="sb-item cv-tool" data-cvwork="activity"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span>Активність</span></button>'}
         ${me.rights?.chat===false?"":item(MAIN[2])}
-        <div class="sb-sec">Робота</div>
         ${tech||me.rights?.customers===false?"":item(clients)}
         ${item(MAIN[6])}
         ${tech?"":item(MAIN[3])+item(MAIN[5])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
         ${section("warehouse","Склад","M3 21V8l9-5 9 5v13H3z M7 21V11h10v10 M7 15h10")}
-        ${me.role==="admin"?'<div class="sb-sec">Керівнику</div>'+section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
-        ${tech?"":'<div class="sb-sec">Інструменти</div>'+item(MAIN[4],"small")}
+        ${me.role==="admin"?section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
+        ${tech?"":item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
         <button class="sb-item cv-tool" type="button" data-cvwork="help"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8M12 17v.2"/></svg></span><span>Допомога</span><kbd>F1</kbd></button>
       </nav>
@@ -1262,9 +1392,22 @@
     tb.className = "cvit-tabbar";
     tb.setAttribute("role","navigation");
     tb.setAttribute("aria-label","Швидкі переходи");
-    tb.innerHTML = nav.filter(x => !["/excel","/proposal"].includes(x.href)).map(x => `<a href="${x.href}" ${current(x)?'aria-current="page"':""} class="${current(x) ? "on" : ""}"><span class="ic">${icon(x)}</span>${x.short}
-        ${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`).join("") +
+    const quick = menuFor(me)[2];
+    const shortcuts = new Map([...sb.querySelectorAll(".sb-nav a[href]")].map(a=>[a.getAttribute("href"),a]));
+    const serviceButton=sb.querySelector('[data-cvwork="service"]');
+    if(serviceButton)shortcuts.set("service",serviceButton);
+    const shortNames = new Map(MAIN.map(x=>[x.href,x.short]));
+    shortNames.set(orders,"Закупівлі");
+    const links = [...new Set([...quick,jobs,boardLink,chat,catalog])]
+      .filter(key=>shortcuts.has(key)).slice(0,5);
+    tb.innerHTML = links.map(key=>{
+      const a=shortcuts.get(key), active=a.classList.contains("active");
+      if(key==="service")return `<button type="button" data-service><span class="ic">${a.querySelector(".ic").innerHTML}</span>Сервіс</button>`;
+      const badge=a.querySelector("[data-pick-badge]")?.outerHTML||"";
+      return `<a href="${key}" ${active?'aria-current="page" class="on"':""}><span class="ic">${a.querySelector(".ic").innerHTML}</span>${esc(shortNames.get(key)||a.title)}${badge}</a>`;
+    }).join("") +
       `<button type="button" data-more aria-controls="cv-sidebar" aria-expanded="false"><span class="ic" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span>Ще</button>`;
+    if(tb.querySelector("[data-service]"))tb.querySelector("[data-service]").onclick=()=>serviceButton.click();
     document.body.appendChild(tb);
     sb.querySelector(".sb-close").onclick=()=>bd.click();
     const moreButton=tb.querySelector("[data-more]");
@@ -1291,7 +1434,7 @@
       if(!sb.classList.contains("open") || !matchMedia("(max-width:900px)").matches)return;
       if(e.key==="Escape")bd.click();
       if(e.key==="Tab"){
-        const entries=[...sb.querySelectorAll("button:not(:disabled),a[href]")].filter(el=>el.getClientRects().length);
+        const entries=[...sb.querySelectorAll("button:not(:disabled),a[href],summary")].filter(el=>el.getClientRects().length);
         const first=entries[0],last=entries[entries.length-1];
         if(e.shiftKey && e.target===first){e.preventDefault();last.focus();}
         else if(!e.shiftKey && e.target===last){e.preventDefault();first.focus();}
