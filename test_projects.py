@@ -182,6 +182,34 @@ class ProjectTests(unittest.TestCase):
         p.set_reminder(p.ReminderRule(days=0), admin)
         self.assertEqual(p.finance_report(u=admin)["reminder"], 0)
 
+    def test_equipment_and_draft(self):
+        from unittest.mock import Mock
+        engine = Mock(ai_key=True)
+        engine.search_product.return_value = [("ABC", "Camera", "site", 500)]
+        data = p.service_assistant.ServiceQuestion(model="ABC", symptom="offline")
+        req = Mock()
+        req.app.state.catalog = engine
+        for u in [self.u, self.tech]:
+            with self.assertRaises(HTTPException):
+                p.service_help(data, req, u)
+        user = dict(self.u, menu="service")
+        with patch.object(p.service_assistant, "_ddg") as lookup:
+            result = p.service_help(data, req, user)
+            lookup.assert_not_called()
+            engine._ask_ai.assert_not_called()
+            self.assertIn("offline", result["draft"])
+            self.assertEqual(result["products"], [{"name":"Camera","sku":"ABC"}])
+            data.web = data.ai = True
+            lookup.return_value = [{"href":"javascript:void(0)"}, {"href":"https://example.org/manual"}]
+            engine._ask_ai.return_value = '{"note":"manual [1]","draft":"confirm model"}'
+            result = p.service_help(data, req, user)
+            self.assertNotIn("offline", lookup.call_args.args[0])
+            self.assertTrue(result["ai"])
+            self.assertEqual(len(result["sources"]), 1)
+            self.assertEqual(result["draft"], "confirm model")
+            engine._ask_ai.return_value = "unavailable"
+            self.assertFalse(p.service_help(data, req, user)["ai"])
+
     def test_assistant_scoped_and_optional(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

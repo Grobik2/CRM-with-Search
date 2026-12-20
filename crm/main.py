@@ -130,7 +130,7 @@ def company():
 
 
 MenuItem = Literal[
-    "/crm/", "/crm/?view=board", "calendar", "activity", "help", "/projects?chat", "/clients",
+    "/crm/", "/crm/?view=board", "calendar", "activity", "help", "service", "/projects?chat", "/clients",
     "/projects", "/search", "/proposal", "/projects?section=orders",
     "/projects?section=warehouse", "/projects?section=finance",
     "/projects?section=dashboard", "/projects?section=manage", "/excel",
@@ -146,6 +146,7 @@ class Workspace(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     accent: Literal["indigo", "blue", "teal", "berry"] = "indigo"
     compact: bool = False
+    admin_menu: Literal["admin", "accounting"] = "admin"
     order: list[MenuItem] = Field(default_factory=list, max_length=32)
     favorites: list[MenuItem] = Field(default_factory=list, max_length=32)
     widgets: list[Widget] = Field(default_factory=lambda: list(WIDGETS), min_length=4, max_length=4)
@@ -186,7 +187,7 @@ def me(u=Depends(auth.current_user)):
         workspace = Workspace.model_validate_json(work.kv_get(workspace_key(u), "{}"))
     except ValueError:
         workspace = Workspace()
-    return {**auth.public_user(u), "license": u["license"], "workspace": workspace, "rights":u["rights"], "profile_name":u.get("profile_name"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
+    return {**auth.public_user(u), "license": u["license"], "workspace": workspace, "rights":u["rights"], "profile_name":u.get("profile_name"), "menu":u.get("menu","auto"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
             "bot_username": (bot.me.get("username") if bot else None)}
 
 

@@ -6,6 +6,7 @@ import json
 import secrets
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
@@ -35,6 +36,7 @@ class Rights(BaseModel):
 
 
 class Role(Rights):
+    menu: Literal["auto", "projects", "service", "purchasing", "installer", "estimator", "accounting"] = "auto"
     name: str = Field(min_length=1, max_length=48)
 
 

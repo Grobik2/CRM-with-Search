@@ -1106,6 +1106,19 @@ async function openChat(room = "team/0", initial = false) {
       : "Закрита група · лише учасники";
   const pin = $("#pin"),
     online = $("#online");
+  const pending = sessionStorage.getItem("cvit-service-draft");
+  if (pending) {
+    sessionStorage.removeItem("cvit-service-draft");
+    try {
+      const draft = JSON.parse(pending);
+      if (draft.uid === state.uid && draft.room === room && room.startsWith("dm/") &&
+          draft.expires > Date.now() && typeof draft.body === "string" && !field.value) {
+        field.value = draft.body.slice(0, field.maxLength);
+        field.oninput();
+        field.focus();
+      }
+    } catch { /* An obsolete draft must not block the chat. */ }
+  }
   const shared = sessionStorage.getItem("chatProduct");
   if (shared) {
     const b = $("#share");

@@ -1649,6 +1649,11 @@
         if (d.brain) el.textContent += " · Brain " + d.brain;
       }
     }).catch(() => {});
+    const serviceQuery = new URLSearchParams(location.search).get("equipment");
+    if (serviceQuery) document.addEventListener("DOMContentLoaded", () => {
+      qEl.value = serviceQuery.slice(0,120);
+      doSearch(1);
+    });
     btn.addEventListener("click", () => doSearch(1));
     btnAi.addEventListener("click", doAiSearch);
     qEl.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(1); });
