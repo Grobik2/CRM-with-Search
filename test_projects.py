@@ -1,4 +1,5 @@
 import os
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -403,6 +404,83 @@ class ProjectTests(unittest.TestCase):
         p.archive(self.j, True, 3, self.u)
         self.assertFalse(customer_jobs("C2", self.u))
         self.assertFalse(customer_jobs("C2", dict(id=99, role="admin")))
+
+    def test_approval_drafts(self):
+        self.data.items.update({
+            "c": dict(site=" brain ", price=50, qty=2, name="Кабель"),
+            "d": dict(site="MTI", price=80, name="Мережа"),
+            "e": dict(site="", price=120),
+            "f": dict(site="MTI", price=0),
+        })
+        self.data.stage = 3
+        self.data.rev = 1
+        p.update(self.j, self.data, self.u)
+        view = p.procurement(self.j, self.u)
+        self.assertTrue(view["approved"])
+        self.assertEqual({r["vendor"]: r["total"] for r in view["orders"]}, {"Brain": 300, "MTI": 80})
+        self.assertEqual({r["key"] for r in view["available"]}, {"e", "f"})
+        self.assertFalse(p.prepare_orders(self.j, 2, self.u)["ids"])
+        for who in (self.other, self.tech):
+            with self.assertRaises(HTTPException):
+                p.prepare_orders(self.j, 2, who)
+        self.data.items["a"]["price"] = 140
+        self.data.items["e"]["site"] = "ELKO"
+        self.data.rev = 2
+        p.update(self.j, self.data, self.u)
+        with self.assertRaises(HTTPException):
+            p.prepare_orders(self.j, 2, self.u)
+        self.assertEqual(len(p.prepare_orders(self.j, 3, self.u)["ids"]), 1)
+        brain = next(r for r in p.procurement(self.j, self.u)["orders"] if r["vendor"] == "Brain")
+        self.assertEqual(brain["open_total"], 300)
+        self.assertEqual(brain["changes"][0]["fields"], {"price": 140})
+        p.change_stage(self.j, p.StageChange(rev=3, stage=2), self.u)
+        p.change_stage(self.j, p.StageChange(rev=4, stage=3), self.u)
+        self.assertEqual(len(p.procurement(self.j, self.u)["orders"]), 3)
+
+    def test_approval_preserves_manual_order(self):
+        p.purchase(self.j, p.Purchase(vendor="Manual", keys=["a"], rev=1), self.u)
+        p.change_stage(self.j, p.StageChange(rev=1, stage=3), self.u)
+        self.assertEqual([r["vendor"] for r in p.procurement(self.j, self.u)["orders"]], ["Manual"])
+
+    def test_confirmed_delivery_is_atomic(self):
+        p.change_stage(self.j, p.StageChange(rev=1, stage=3), self.u)
+        oid = p.procurement(self.j, self.u)["orders"][0]["id"]
+        update = p.Delivery(version=1, status=3, post_all=True, nova=True, tracking="bad")
+        with self.assertRaises(HTTPException):
+            p.delivery(oid, update, self.u)
+        self.assertFalse(p.warehouse(self.u))
+        update.nova = False
+        update.tracking = ""
+        p.delivery(oid, update, self.u)
+        for version in (1, 2):
+            update.version = version
+            with self.assertRaises(HTTPException):
+                p.delivery(oid, update, self.u)
+        self.assertEqual(len(p.warehouse(self.u)), 1)
+        self.assertEqual(p.procurement(self.j, self.u)["orders"][0]["open_total"], 0)
+
+    def test_order_prices_and_shortage_notice(self):
+        from types import SimpleNamespace
+        self.data.lead = self.other["id"]
+        self.data.stage = 3
+        self.data.rev = 1
+        p.update(self.j, self.data, self.u)
+        oid = p.procurement(self.j, self.u)["orders"][0]["id"]
+        catalog = se.PartnerSyncEngine()
+        with closing(catalog._connect()) as conn, conn:
+            conn.executemany("INSERT INTO products(site_name,sku,price) VALUES(?,?,?)",
+                             [("MTI", "A1", 50), ("Brain", "A1", 130)])
+        request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(catalog=catalog)))
+        self.assertEqual(p.order_prices(oid, request, self.u)["prices"], [130])
+        with self.assertRaises(HTTPException):
+            p.order_prices(oid, request, self.tech)
+        with closing(catalog._connect()) as conn, conn:
+            conn.execute("INSERT INTO products(site_name,sku,price) VALUES('Brain','A1',99)")
+        self.assertEqual(p.order_prices(oid, request, self.u)["prices"], [None])
+        number = "20450000000001"
+        p.scan_tracking(oid, p.TrackingScan(number=number, version=1), self.u)
+        p.receive(oid, 2, self.u, p.Receipt(number=number, counts=[1], partial=True))
+        self.assertTrue(any("Camera × 1" in a["msg"] for a in p.overview(self.other)["alerts"]))
 
     def test_procurement(self):
         order = p.Purchase(vendor="Brain", keys=["a"], rev=1)

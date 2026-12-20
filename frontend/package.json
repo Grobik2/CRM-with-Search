@@ -3,7 +3,7 @@
   "private": true,
   "scripts": {
     "test": "node pricing.test.mjs",
-    "build": "tsc --noEmit --strict --target es2020 --moduleResolution bundler --module esnext dashboard.ts kanban.ts estimate.ts offers.ts && esbuild dashboard.ts kanban.ts estimate.ts offers.ts --bundle --format=iife --target=es2020 --minify --define:__VUE_OPTIONS_API__=false --define:__VUE_PROD_DEVTOOLS__=false --define:__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false --outdir=../crm/static"
+    "build": "tsc --noEmit --strict --target es2020 --moduleResolution bundler --module esnext dashboard.ts kanban.ts estimate.ts offers.ts orders.ts && esbuild dashboard.ts kanban.ts estimate.ts offers.ts orders.ts --bundle --format=iife --target=es2020 --minify --define:__VUE_OPTIONS_API__=false --define:__VUE_PROD_DEVTOOLS__=false --define:__VUE_PROD_HYDRATION_MISMATCH_DETAILS__=false --outdir=../crm/static"
   },
   "dependencies": {
     "vue": "3.5.48"

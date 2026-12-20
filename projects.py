@@ -263,6 +263,8 @@ def write(c, u, data, jid=None):
             "stage"
         ):
             alert(c, uid, f'Проєкт №{jid} · {STAGES[p["stage"]]}', f"share:{jid}:{rev}")
+    if p["stage"] == 3 and old.get("stage") != 3:
+        draft_groups(c, u, jid, rev, p)
     return dict(id=jid, rev=rev)
 
 
@@ -1285,6 +1287,7 @@ class Purchase(BaseModel):
 
 
 class Delivery(BaseModel):
+    post_all: bool = False
     nova: bool = False
     version: int
     status: int = Field(ge=0, le=4)
@@ -1319,6 +1322,60 @@ def goods(p):
     }
 
 
+def insert_draft(c, u, job, rev, vendor, lines):
+    oid = c.execute(
+        "INSERT INTO supplier_orders(job,source_rev,vendor,lines,status,version,updated,actor) VALUES(?,?,?,?,0,1,?,?)",
+        (job, rev, vendor, json.dumps(lines), db.now(), u["id"]),
+    ).lastrowid
+    audit(c, u, f"Закупівля №{oid} · Чернетка", job)
+    return oid
+
+
+def draft_groups(c, u, job, rev, project):
+    taken = reservations(c, job)
+    groups = {}
+    skipped = 0
+    for key, line in goods(project).items():
+        if key in taken:
+            continue
+        vendor = " ".join((line["site"] or "").split())
+        if not vendor or len(vendor) > 120 or line["price"] <= 0:
+            skipped += 1
+            continue
+        groups.setdefault(vendor.casefold(), (vendor, []))[1].append(line)
+    ids = [insert_draft(c, u, job, rev, vendor, lines) for vendor, lines in groups.values()]
+    if ids or skipped:
+        msg = f"Проєкт №{job} · Нових чернеток закупівель: {len(ids)}"
+        if skipped:
+            msg += f" · Перевірте ціну або постачальника для {skipped} поз."
+        alert(c, project["lead"], msg, f"drafts:{job}:{rev}:{ids[0] if ids else 0}")
+    return dict(ids=ids, skipped=skipped)
+
+
+@router.post("/orders/{job:int}/prepare")
+def prepare_orders(job: int, rev: int, u=user):
+    manager(u)
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row, project = read(c, job, u)
+        if row["rev"] != rev or project["stage"] != 3:
+            raise HTTPException(409, "Оновіть проєкт і перевірте етап погодження")
+        return draft_groups(c, u, job, rev, project)
+
+
+def compare_lines(items, lines):
+    changes = []
+    for index, line in enumerate(lines):
+        current = items.get(line["key"])
+        if current == line:
+            continue
+        change = {"index": index, "removed": current is None}
+        if current:
+            change["fields"] = {key: current[key] for key in current if current[key] != line.get(key)}
+        changes.append(change)
+    return changes
+
+
 @router.get("/orders")
 def procurement(job: int = 0, u=user):
     manager(u)
@@ -1336,6 +1393,7 @@ def procurement(job: int = 0, u=user):
                 cache[r["job"]] = goods(p)
             items = cache[r["job"]]
             name = j["name"]
+            changes = compare_lines(items, lines)
             result.append(
                 dict(
                     r,
@@ -1350,7 +1408,9 @@ def procurement(job: int = 0, u=user):
                     draft=json.loads(draft["counts"]) if draft else None,
                     project=name,
                     archived=j["archived"],
-                    changed=any(items.get(x["key"]) != x for x in lines),
+                    changed=bool(changes),
+                    changes=changes,
+                    open_total=round(sum(float(q) * x["price"] for q, x in zip(remaining, lines)), 2),
                     total=round(sum(x["price"] * x["qty"] for x in lines), 2),
                     late=bool(
                         r["eta"]
@@ -1365,6 +1425,7 @@ def procurement(job: int = 0, u=user):
         available=available,
         states=ORDER_STATES,
         rev=row["rev"] if job else None,
+        approved=bool(job and json.loads(row["payload"])["stage"] == 3),
     )
 
 
@@ -1389,11 +1450,7 @@ def purchase(job: int, data: Purchase, u=user):
                 422, "Перевірте постачальника і закупівельні ціни товарів"
             )
         lines = [x for k, x in items.items() if k in keys]
-        oid = c.execute(
-            "INSERT INTO supplier_orders(job,source_rev,vendor,lines,status,version,updated,actor) VALUES(?,?,?,?,0,1,?,?)",
-            (job, data.rev, data.vendor.strip(), json.dumps(lines), db.now(), u["id"]),
-        ).lastrowid
-        audit(c, u, f"Закупівля №{oid} · Чернетка", job)
+        oid = insert_draft(c, u, job, data.rev, data.vendor.strip(), lines)
     return {"id": oid}
 
 
@@ -1439,6 +1496,13 @@ def delivery(oid: int, data: Delivery, u=user):
             raise HTTPException(
                 409, "Товар уже на складі. Змінити статус отримання неможливо."
             )
+        if data.post_all:
+            if data.status != 3:
+                raise HTTPException(422, "Для оприбуткування підтвердьте отримання")
+            left = outstanding(c, oid, json.loads(r["lines"]))
+            if not any(left):
+                raise HTTPException(409, "Уже оприбутковано")
+            stock_in(c, oid, left, u)
         if data.nova and data.status != 4:
             number = re.sub(r"\s", "", data.tracking)
             if not re.fullmatch(r"[0-9]{14}", number):
@@ -1450,8 +1514,10 @@ def delivery(oid: int, data: Delivery, u=user):
         else:
             c.execute("DELETE FROM np_watch WHERE oid=?", (oid,))
         msg = f"Закупівля №{oid} · {ORDER_STATES[data.status]}"
+        if data.post_all:
+            msg += " · Оприбутковано повністю"
         audit(c, u, msg, r["job"])
-        if r["status"] != data.status and p["lead"] != u["id"]:
+        if (data.post_all or r["status"] != data.status) and p["lead"] != u["id"]:
             alert(c, p["lead"], msg, f"order:{oid}:{data.version}")
     return {"ok": True}
 
@@ -1583,6 +1649,30 @@ class Binding(BaseModel):
     remove: bool = False
 
 
+@router.get("/orders/{oid:int}/prices")
+def order_prices(oid: int, request: Request, u=user):
+    manager(u)
+    with db.connect(snapshot_read=True) as c:
+        c.execute("BEGIN")
+        order, _, lines = receipt_order(c, oid, u)
+    prices = []
+    with closing(request.app.state.catalog._connect()) as source:
+        source.execute("BEGIN")
+        for line in lines:
+            sku = str(line.get("sku") or "").strip()
+            if not sku:
+                prices.append(None)
+                continue
+            # Match the actual supplier and SKU. Never choose between conflicting prices.
+            rows = source.execute(
+                """SELECT DISTINCT price FROM products
+                   WHERE sku=? AND site_name=? AND price>0 LIMIT 2""",
+                (sku, order["vendor"]),
+            ).fetchall()
+            prices.append(float(rows[0][0]) if len(rows) == 1 else None)
+    return dict(prices=prices, version=order["version"])
+
+
 @router.post("/barcodes/{oid:int}")
 def barcodes(oid: int, data: Binding | None = None, u=user):
     manager(u)
@@ -1666,6 +1756,17 @@ def save_count(oid: int, version: int, data: Receipt, u=user):
     return {"version": version + 1}
 
 
+def stock_in(c, oid, counts, u):
+    for n, qty in enumerate(counts):
+        if not qty:
+            continue
+        aid = c.execute(
+            "INSERT INTO assets(oid,line,qty,state,version) VALUES(?,?,?,0,1)",
+            (oid, n, str(qty)),
+        ).lastrowid
+        movement(c, aid, "Приймання", qty, u)
+
+
 @router.post("/receive/{oid:int}")
 def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
     manager(u)
@@ -1694,18 +1795,15 @@ def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
             "UPDATE supplier_orders SET status=?,version=version+1,updated=?,actor=? WHERE id=?",
             (3 if complete else 2, db.now(), u["id"], oid),
         )
-        for n, qty in enumerate(counts):
-            if not qty:
-                continue
-            aid = c.execute(
-                "INSERT INTO assets(oid,line,qty,state,version) VALUES(?,?,?,0,1)",
-                (oid, n, str(qty)),
-            ).lastrowid
-            movement(c, aid, "Приймання", qty, u)
+        stock_in(c, oid, counts, u)
         c.execute("DELETE FROM receiving_drafts WHERE oid=?", (oid,))
         msg = (
             "Оприбутковано повністю" if complete else "Часткове приймання"
         ) + f" · закупівля №{oid}"
+        if not complete:
+            shortages = [f"{x['name'][:48]} × {n-q:g} {x['unit'][:8]}"
+                         for x, n, q in zip(lines, left, counts) if n > q]
+            msg += f" · Залишилось позицій: {len(shortages)} · " + ", ".join(shortages[:3])
         audit(c, u, msg, o["job"])
         if project["lead"] != u["id"]:
             alert(c, project["lead"], msg, f"receipt:{oid}:{version}")

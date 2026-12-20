@@ -411,19 +411,6 @@ async function action(code) {
     return openChat("project/" + code.split(":")[1]);
   const [op, a, b] = code.split(":"),
     id = Number(a);
-  if (op === "receive") {
-    if (
-      confirm(
-        "Фактично отримали всі позиції закупівлі №" +
-          id +
-          "? Після оприбуткування скасування неможливе.",
-      )
-    ) {
-      await api("/receive/" + id + "?version=" + b, {});
-      return location.assign("/projects?section=warehouse");
-    }
-    return;
-  }
   if (op === "tab") {
     if (["orders", "warehouse", "finance", "dashboard", "manage"].includes(a))
       return location.assign("/projects?section=" + a);
@@ -1247,7 +1234,7 @@ async function dashboard() {
   draw();
 }
 
-async function purchases(job) {
+async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
   const d = await api("/orders?job=" + job),
     j = state.jobs.find((x) => x.id === job);
   const groups = new Map();
@@ -1259,47 +1246,118 @@ async function purchases(job) {
   const groupsList = [...groups];
   const line = (x) =>
     `<b>${esc(x.name)}</b> · ${esc(x.sku)} · ${x.qty} ${esc(x.unit)} × ${money(x.price)} = ${money(x.qty * x.price)}`;
+  const pending = d.available.filter(
+    (x) => x.price > 0 && x.site?.trim() && x.site.trim().length <= 120,
+  );
   screenEl.innerHTML =
-    `<div class="row"><h2>Закупівлі ${j ? "· " + esc(j.name) : ""}</h2>${j ? btn("До проєкту", "open:" + job) : btn("Обрати проєкт", "tab:list")}</div>
- <p class="muted">Внутрішній облік. Замовлення постачальникам надсилайте окремо. ${j ? "Виберіть товари з кошторису." : "Для створення відкрийте проєкт → Закупівлі."}</p>` +
-    groupsList
-      .map(([vendor, items], i) =>
-        panel(`<form data-buy="${i}"><label>Постачальник<input name="vendor" maxlength="120" required value="${esc(vendor)}"></label>
- ${items.map((x, n) => `<label class="line"><input type="checkbox" name="item" value="${n}" ${x.price > 0 ? "checked" : "disabled"}><span>${line(x)} ${x.price > 0 ? "" : "· задайте ціну в КП"}</span></label>`).join("")}
- <button class="primary">Створити чернетку</button></form>`),
-      )
-      .join("") +
-    `<div class="actions"><input id="supplierQ" placeholder="Постачальник, проєкт, ТТН або товар"><select id="shipment"><option value="">Усі статуси</option><option value="late">Прострочені</option>${options(d.states.map((name, id) => ({ name, id })))}</select></div><div id="shipments"></div>`;
-  const filter = $("#shipment"),
-    q = $("#supplierQ");
-  function draw() {
-    $("#shipments").innerHTML =
-      d.orders
-        .filter(
-          (x) =>
-            (!filter.value ||
-              (filter.value === "late"
-                ? x.late
-                : x.status === +filter.value)) &&
-            [
-              x.vendor,
-              x.project,
-              x.tracking,
-              ...x.lines.flatMap((y) => [y.name, y.sku]),
-            ]
-              .join(" ")
-              .toLowerCase()
-              .includes(q.value.toLowerCase()),
+    `<div class="row"><h2>${j ? esc(j.name) : "Замовлення постачальникам"}</h2>
+      <div>${j ? btn("До проєкту", "open:" + job) : btn("Обрати проєкт", "tab:list")} <button id="poCheck">Прийняти за ТТН</button></div></div>
+      <p class="muted">Після погодження проєкту CRM формує внутрішні чернетки. Надсилайте замовлення постачальникам окремо.</p>` +
+    (d.available.length
+      ? `<details class="panel po-add" ${!d.orders.length ? "open" : ""}>
+      <summary>До закупівлі · ${d.available.length} поз. ${pending.length < d.available.length ? "· Перевірте ціни та постачальників" : ""}</summary>
+      ${d.approved && pending.length ? '<button class="primary" id="poPrepare">Створити чернетки за постачальниками</button>' : ""}
+      ${groupsList
+        .map(([vendor, items], i) =>
+          panel(`<form data-buy="${i}"><label>Постачальник<input name="vendor" maxlength="120" required value="${esc(vendor)}"></label>
+        ${items.map((x, n) => `<label class="line"><input type="checkbox" name="item" value="${n}" ${x.price > 0 ? "checked" : "disabled"}><span>${line(x)} ${x.price > 0 ? "" : "· задайте ціну в КП"}</span></label>`).join("")}
+        <button>Створити чернетку з вибраного</button></form>`),
         )
-        .map((x) =>
-          panel(`<div class="row"><strong>№${x.id} · ${esc(x.vendor)}</strong><b>${money(x.total)}</b></div>
- <p>${esc(x.project)} · КП v${x.source_rev} · ${d.states[x.status]} ${x.archived ? "· Проєкт у кошику" : ""}</p>
- ${x.late ? '<b style="color:var(--danger)">Доставка прострочена</b>' : ""}
- ${x.changed ? "<p>Кошторис змінився. Перевірте позиції перед замовленням.</p>" : ""}
- <details><summary>Товари · ${x.lines.length}</summary>${x.lines.map((y) => "<p>" + line(y) + "</p>").join("")}</details>
- ${x.partial ? "<p>Частково оприбутковано</p>" : ""}
- ${x.draft || x.partial ? `<button data-resume="${x.id}">${x.draft ? "Відновити чернетку" : "Прийняти залишок"}</button>` : x.status === 3 ? (x.posted ? "<p>✓ Оприбутковано</p>" : btn("Прийняти на склад", "receive:" + x.id + ":" + x.version)) : ""}
- ${x.watch ? `<p data-np>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
+        .join("")}</details>`
+      : "") +
+    `<div class="po-layout"><cvit-orders></cvit-orders><div id="shipments"></div></div>`;
+  $("#poCheck").onclick = () => {
+    if (
+      !$("#shipments [data-busy]") &&
+      (!$("#shipments [data-dirty]") ||
+        confirm("Відкинути незбережені зміни доставки?"))
+    )
+      receiving();
+  };
+  if ($("#poPrepare"))
+    $("#poPrepare").onclick = async (e) => {
+      e.target.disabled = true;
+      try {
+        await api("/orders/" + job + "/prepare?rev=" + d.rev, {});
+        await purchases(job);
+      } catch (err) {
+        report(err);
+        e.target.disabled = false;
+      }
+    };
+  const fieldNames = {
+    price: "Ціна",
+    qty: "Кількість",
+    name: "Назва",
+    sku: "Артикул",
+    unit: "Одиниця",
+    site: "Постачальник",
+  };
+  function compare(x, i) {
+    const diff = x.changes.find((v) => v.index === i);
+    if (!diff) return "";
+    return (
+      '<small class="po-danger">' +
+      (diff.removed
+        ? "Позицію вилучено з кошторису"
+        : Object.entries(diff.fields)
+            .map(
+              ([k, v]) =>
+                esc(fieldNames[k] || k) +
+                ": " +
+                (k === "price"
+                  ? money(x.lines[i].price) + " → " + money(v)
+                  : esc(x.lines[i][k]) + " → " + esc(v)),
+            )
+            .join(" · ")) +
+      "</small>"
+    );
+  }
+  function draw(id) {
+    const box = $("#shipments");
+    if (box.querySelector("[data-busy]")) return false;
+    if (
+      box.querySelector("[data-dirty]") &&
+      !confirm("Відкинути незбережені зміни доставки?")
+    )
+      return false;
+    const x = d.orders.find((o) => o.id === id);
+    if (!x) {
+      box.innerHTML = panel("Оберіть замовлення або змініть фільтр.");
+      return true;
+    }
+    const counted = x.lines.filter((_, i) => x.remaining[i] === 0).length;
+    const canCount =
+      x.status !== 4 &&
+      !x.posted &&
+      /^[0-9]{14}$/.test((x.tracking || "").replace(/\s/g, ""));
+    box.innerHTML =
+      panel(`<div class="row"><h2>№${x.id} · ${esc(x.vendor)}</h2><strong>${money(x.total)}</strong></div>
+      <p>${esc(x.project)} · КП v${x.source_rev} · ${d.states[x.status]} ${x.archived ? "· Проєкт у кошику" : ""}</p>
+      ${x.late ? '<p class="po-danger">Доставка прострочена · ' + esc(x.eta) + "</p>" : ""}
+      ${x.changed ? '<p class="po-warning">Кошторис змінився. Суми закупівлі збережено за початковими цінами.</p>' : ""}
+      ${x.status === 4 ? "" : '<button type="button" data-check-price>Звірити ціни з каталогом</button>'}
+      <details class="po-lines" ${x.changed || x.partial || x.lines.length <= 4 ? "open" : ""}>
+      <summary>Товари · ${x.lines.length} ${x.status === 4 ? "" : "· Отримано повністю " + counted + " з " + x.lines.length}</summary>
+      ${x.lines
+        .map(
+          (
+            y,
+            i,
+          ) => `<div class="po-line"><div><b>${esc(y.name)}</b><small>${esc(y.sku)} · ${y.qty} ${esc(y.unit)} × ${money(y.price)}</small>
+      ${compare(x, i)}<small data-price></small>${x.status === 4 ? "" : `<small>Прийнято ${+(y.qty - x.remaining[i]).toFixed(10)} · Залишок ${x.remaining[i]} ${esc(y.unit)}</small>`}</div>
+      <b>${money(y.price * y.qty)}</b></div>`,
+        )
+        .join("")}</details>
+      <div class="po-receive">${
+        x.posted
+          ? "✓ Оприбутковано"
+          : x.status === 4
+            ? ""
+            : `<b>Залишок · ${money(x.open_total)}</b>
+      <button data-resume="${x.id}" ${canCount ? "" : "hidden"}>${x.draft ? "Відновити підрахунок" : x.partial ? "Прийняти залишок" : "Звірити за ТТН"}</button>`
+      }</div>
+      ${x.watch ? `<p data-np>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
  <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
    d.states.map((name, id) => ({ name, id })),
    x.status,
@@ -1309,21 +1367,67 @@ async function purchases(job) {
  <button type="button" data-ttn>Сканувати ТТН</button>
  <label class="action">З фото<input hidden type="file" name="picture" accept="image/*"></label>
  <small>Сканування та Enter одразу зберігають ТТН і вмикають Нову пошту.</small><output style="display:block" aria-live="polite"></output></div>
- <label><input type="checkbox" name="nova" ${x.watch ? "checked" : ""}> Нова пошта · відстежувати ТТН</label><small>${d.nova_ready ? "Перевірка кожні 5 хв для замовлених та відправлених" : "Потрібен NOVA_POSHTA_API_KEY у .env"}</small>
- <label>Примітка<input name="note" maxlength="500" value="${esc(x.note)}"></label></div>
- <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`),
-        )
-        .join("") || panel("Замовлень немає");
+ <div><label><input type="checkbox" name="nova" ${x.watch ? "checked" : ""}> Нова пошта · відстежувати ТТН</label><small>${d.nova_ready ? "Перевірка кожні 5 хв для замовлених та відправлених" : "Потрібен NOVA_POSHTA_API_KEY у .env"}</small>
+ <label>Примітка<input name="note" maxlength="500" value="${esc(x.note)}"></label></div></div>
+ <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`);
+    const prices = box.querySelector("[data-check-price]");
+    if (prices)
+      prices.onclick = async () => {
+        prices.disabled = true;
+        try {
+          const latest = await api("/orders/" + x.id + "/prices");
+          if (!prices.isConnected) return;
+          if (latest.version !== x.version)
+            throw Error("Оновіть закупівлю перед звіркою");
+          box.querySelector(".po-lines").open = true;
+          box.querySelectorAll("[data-price]").forEach((el, i) => {
+            const now = latest.prices[i],
+              diff = now === null ? null : +(now - x.lines[i].price).toFixed(2);
+            el.classList.toggle("po-danger", diff > 0);
+            el.textContent =
+              now === null
+                ? "Немає однозначної ціни в каталозі"
+                : "Каталог · " +
+                  money(now) +
+                  (diff
+                    ? " (" +
+                      (diff > 0 ? "+" : "") +
+                      money(diff) +
+                      " за одиницю)"
+                    : " · ціна збігається");
+          });
+        } catch (err) {
+          report(err);
+        } finally {
+          prices.disabled = false;
+        }
+      };
+    box.querySelector("form").oninput = (e) => {
+      const form = e.currentTarget;
+      if (form.dataset.dirty !== "1")
+        form.dataset.dirty = e.target.name === "tracking" ? "tracking" : "1";
+    };
+    return true;
   }
-  filter.onchange = q.oninput = draw;
-  draw();
+  const refreshTracking = window.mountOrders(
+    $("cvit-orders"),
+    d,
+    filters,
+    draw,
+    money,
+  );
   screenEl
     .querySelectorAll("form[data-buy]")
     .forEach((f) => (f.onsubmit = submit));
   const box = $("#shipments");
   box.addEventListener("click", (e) => {
     if (e.target.dataset.resume)
-      receiving(d.orders.find((x) => x.id === +e.target.dataset.resume));
+      if (
+        !box.querySelector("[data-busy]") &&
+        (!box.querySelector("[data-dirty]") ||
+          confirm("Відкинути незбережені зміни доставки?"))
+      )
+        receiving(d.orders.find((x) => x.id === +e.target.dataset.resume));
   });
   async function capture(f, read) {
     if (f.dataset.busy) return;
@@ -1369,6 +1473,11 @@ async function purchases(job) {
       });
       input.value = x.tracking = saved.number;
       x.version = saved.version;
+      f.closest(".panel")
+        .querySelector("[data-resume]")
+        ?.removeAttribute("hidden");
+      refreshTracking();
+      if (f.dataset.dirty === "tracking") delete f.dataset.dirty;
       f.elements.nova.checked = true;
       if (old !== number) {
         x.watch = { number };
@@ -1422,8 +1531,10 @@ async function purchases(job) {
       form = new FormData(f),
       b = f.querySelector("button.primary");
     const oid = +f.dataset.order;
+    if (f.dataset.busy) return;
     b.disabled = true;
     try {
+      f.dataset.busy = "1";
       if (oid) {
         form.delete("picture");
         const x = d.orders.find((x) => x.id === oid);
@@ -1434,10 +1545,21 @@ async function purchases(job) {
           )
         )
           return;
+        const post_all = form.get("status") === "3" && !x.posted;
+        if (
+          post_all &&
+          !confirm(
+            "Усі товари фактично отримано? На склад буде зараховано весь залишок закупівлі №" +
+              oid +
+              ". Для часткової поставки натисніть «Скасувати» та «Звірити за ТТН».",
+          )
+        )
+          return;
         await api(
           "/orders/" + oid,
           {
             ...Object.fromEntries(form),
+            post_all,
             nova: form.has("nova"),
             eta: form.get("eta") || null,
             version: x.version,
@@ -1456,10 +1578,11 @@ async function purchases(job) {
         });
       }
       $("#error").textContent = "";
-      await purchases(job);
+      await purchases(job, oid ? filters : undefined);
     } catch (err) {
       report(err);
     } finally {
+      delete f.dataset.busy;
       b.disabled = false;
     }
   }
@@ -1731,6 +1854,7 @@ function receiving(resume) {
     lines.innerHTML =
       `<div class="row"><small>${failed ? "Помилка збереження" : saving ? "Зберігаю…" : "Збережено на сервері"}</small>
       <button class="primary" id="confirmStock" ${enabled ? "" : "disabled"}>${complete ? "Оприбуткувати" : "Прийняти частково"}</button></div>` +
+      (complete ? "" : `<div class="po-warning">Ще не зараховано · ${order.lines.filter((x,i)=>counts[i]<order.remaining[i]).length} поз. · ${money(order.lines.reduce((total,x,i)=>total+(order.remaining[i]-counts[i])*x.price,0))}</div>`) +
       order.lines
         .map((x, i) => {
           const codes = [...aliases]
@@ -1744,7 +1868,7 @@ function receiving(resume) {
             )
             .join(" · ");
           return `<div class="line"><strong>${esc(x.name)}<small>${esc(x.sku || "Без артикулу")} · замовлено ${x.qty} · прийнято ${+(x.qty - order.remaining[i]).toFixed(10)}</small><small>${codes}</small></strong>
-        <b>Зараз ${counts[i]} / ${order.remaining[i]} ${esc(x.unit)} ${counts[i] === order.remaining[i] ? "✓" : ""}</b>
+        <b>Зараз ${counts[i]} / ${order.remaining[i]} ${esc(x.unit)} ${counts[i] === order.remaining[i] ? "✓" : "· бракує "+ +(order.remaining[i]-counts[i]).toFixed(10)}</b>
         ${order.remaining[i] ? `<button data-bind="${i}">Прив’язати код</button><button data-index="${i}">Ввести кількість</button>` : ""}</div>`;
         })
         .join("");
