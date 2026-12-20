@@ -7,7 +7,7 @@ from urllib.request import urlopen
 from dotenv import load_dotenv
 
 
-def verify_storage():
+def verify_storage(*, catalog=False):
     from . import db, partner_index, project_store as work, sales_store
     from .migrate_core import readonly
     import onec
@@ -32,7 +32,43 @@ def verify_storage():
         with closing(readonly(onec.settings()["db_path"])) as source:
             partner_index.check_source(source, binding)
             if not partner_index.current(pg, source):
-                raise RuntimeError("Partner directory refresh pending")
+                raise RuntimeError("BAS directory refresh pending")
+            for group in partner_index.GROUPS.values():
+                for local, remote, _ in group[1]:
+                    expected = source.execute(
+                        f"SELECT count(*) FROM {local}"
+                    ).fetchone()[0]
+                    if (
+                        pg.execute(
+                            f"SELECT count(*) AS n FROM public.{remote}"
+                        ).fetchone()["n"]
+                        != expected
+                    ):
+                        raise RuntimeError(f"BAS row count mismatch in {remote}")
+        if catalog:
+            from sync_engine import DB_PATH
+
+            with closing(readonly(DB_PATH)) as source:
+                cache = source.execute(
+                    "SELECT deployment,generation FROM catalog_cache WHERE id=1"
+                ).fetchone()
+                state = pg.execute(
+                    "SELECT deployment,generation FROM public.catalog_state WHERE id=1"
+                ).fetchone()
+                if (
+                    not state
+                    or state["deployment"] != binding
+                    or cache != (binding, state["generation"])
+                ):
+                    raise RuntimeError("Catalog deployment or generation mismatch")
+                expected = source.execute("SELECT count(*) FROM products").fetchone()[0]
+                if (
+                    pg.execute(
+                        "SELECT count(*) AS n FROM public.catalog_products"
+                    ).fetchone()["n"]
+                    != expected
+                ):
+                    raise RuntimeError("Catalog row count mismatch")
         tables = (
             *work.TABLES,
             *work.TASK_TABLES,
@@ -65,9 +101,9 @@ def verify(url="http://127.0.0.1:8000"):
     with urlopen(url + "/crm/api/company", timeout=8) as response:
         if not json.load(response).get("name"):
             raise RuntimeError("Company configuration unavailable")
-    count = verify_storage()
+    count = verify_storage(catalog=True)
     print(
-        f"CRM ready: HTTP, deployment binding, administrator, BAS directory and {count} work tables verified."
+        f"CRM ready: HTTP, deployment binding, administrator, catalog, BAS directories and {count} work tables verified."
     )
 
 
