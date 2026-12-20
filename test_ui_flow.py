@@ -195,6 +195,7 @@ class WorkspaceFlow(unittest.TestCase):
             login="test-job", name="Denis", password=secrets.token_urlsafe(), role="member"))
         self.assertTrue(response.ok)
         uid = response.json()["id"]
+        self.addCleanup(page.request.patch, f"/crm/api/users/{uid}", data={"active": False})
         page.goto("/crm/manage")
         page.locator("#tabs button", has_text="Ролі").click()
         page.locator('#edit [name="menu"]').select_option("projects")
@@ -462,6 +463,7 @@ class WorkspaceFlow(unittest.TestCase):
         page = self.page
         page.set_viewport_size({"width": 375, "height": 812})
         page.locator('.cvit-tabbar a[href="/search"]').click()
+        page.wait_for_url("**/search", wait_until="load")
         page.locator("#q").fill("ST4000VX016")
         page.locator("#q").press("Enter")
         page.get_by_text("Seagate SkyHawk", exact=False).first.wait_for()
