@@ -310,12 +310,12 @@ body{background:#0b1321}
         <div><label>Логін для входу</label><input name="login" required placeholder="ivan"></div>
         <div><label>Пароль (мін. 6 символів)</label><input name="password" required minlength="6"></div>
         <div><label>Telegram @username</label><input name="tg_username" placeholder="@ivan"></div>
-        <div><label>Роль</label><select name="role"><option value="member">Менеджер</option><option value="installer">Монтажник</option><option value="admin">Адміністратор</option></select></div>
+        <div><label>Базові права</label><select name="role"><option value="member">Менеджер</option><option value="installer">Монтажник</option><option value="admin">Адміністратор</option></select></div>
         <div style="display:flex;align-items:flex-end"><button class="btn primary">＋ Додати</button></div>
       </form>
     </div>
     <div class="tablewrap"><table>
-      <thead><tr><th>Співробітник</th><th>Логін</th><th>Роль</th><th>Telegram</th><th>Бот</th><th>Відкриті</th><th></th></tr></thead>
+      <thead><tr><th>Співробітник</th><th>Логін</th><th>Посада та базові права</th><th>Telegram</th><th>Бот</th><th>Відкриті</th><th></th></tr></thead>
       <tbody id="usersTbody"></tbody>
     </table></div>
     <div class="box" style="margin-top:16px">
@@ -421,7 +421,7 @@ function openProfile(user){
       <div class="profile">
         <span class="av-edit" id="pfAv" title="Змінити фото">${avatar(user.name, user.id, 'xl')}</span>
         <div class="nm">${esc(user.name)}</div>
-        <div class="rl">${user.role==='admin'?'Адміністратор':'Співробітник'}${user.login?` · ${esc(user.login)}`:''}</div>
+        <div class="rl">${user.role==='admin'?'Адміністратор':esc(user.profile_name || 'Співробітник')}${user.login?` · ${esc(user.login)}`:''}</div>
         <div class="acts">
           <button class="btn primary" id="pfUp">📷 ${url?'Змінити фото':'Завантажити фото'}</button>
           ${url?'<button class="btn danger" id="pfDel">Видалити фото</button>':''}
@@ -467,7 +467,7 @@ async function start(){
   $('#newTaskBtn').disabled = true;
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#who').textContent = S.me.name;
-  $('#whoRole').textContent = S.me.role==='admin' ? 'Адміністратор' : 'Співробітник';
+  $('#whoRole').textContent = S.me.role==='admin' ? 'Адміністратор' : S.me.profile_name || 'Співробітник';
   $('#meAv').innerHTML = avatar(S.me.name, S.me.id, 'lg');
   $('#navTeam').classList.toggle('hidden', S.me.role !== 'admin');
   document.querySelector('header nav').classList.toggle('hidden', S.me.role !== 'admin');
@@ -807,7 +807,8 @@ async function renderTeam(){
         : (freeTg.length ? `<select data-link="${u.id}" style="max-width:190px"><option value="">прив'язати акаунт…</option>${freeTg.map(g=>`<option value="${g.id}">${esc(tgName(g))}</option>`).join('')}</select>` : '<span class="no">не прив\'язано</span>'))}</div>`;
     return `<tr class="${u.active?'':'off'}">
       <td><div class="who"><span class="av-edit" data-av="${u.id}" title="Змінити фото">${avatar(u.name,u.id,'lg')}</span><b>${esc(u.name)}</b></div></td><td>${esc(u.login)}</td>
-      <td><select data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Менеджер</option><option value="installer" ${u.role==='installer'?'selected':''}>Монтажник</option><option value="admin"  ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
+      <td>${u.role==='admin'?'':`<a href="/crm/manage#staff-${u.id}">${esc(u.profile_name || 'Призначити посаду')}</a><br>`}
+        <select aria-label="Базові права" data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Менеджер</option><option value="installer" ${u.role==='installer'?'selected':''}>Монтажник</option><option value="admin"  ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
       <td>${tgCell}</td>
       <td>${u.bot_started?'<span class="ok">✓</span>':'<span class="no">—</span>'}</td>
       <td>${u.open_tasks}</td>

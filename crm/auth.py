@@ -48,7 +48,7 @@ def current_user(request: Request) -> dict:
     u = identity.resolve(token)
     if not u or not access.can(u, "view_projects"):
         raise HTTPException(401, "Сесія завершилась")
-    from .administration import get
+    from .administration import assigned_profile, get
     rights = {"chat": True, "customers": True, "costs": True}
     if u["role"] != "admin":
         if "assignment_json" in u:
@@ -57,7 +57,7 @@ def current_user(request: Request) -> dict:
         else:
             assignment = get("user." + str(u["id"]), {})
             profiles = get("roles", {}) if assignment.get("role") else {}
-        role = profiles.get(assignment.get("role"), {})
+        role = assigned_profile(profiles, assignment.get("role"))
         for key in rights:
             rights[key] = role.get(key, True) and assignment.get("restrict", {}).get(key, True)
         if not rights["costs"]:

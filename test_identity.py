@@ -81,6 +81,25 @@ def exercise_accounts(case):
     case.assertEqual(admin.get(url).content, image.getvalue())
     case.assertEqual(worker.delete(path + "/avatar").status_code, 200)
     case.assertEqual(admin.get(url).status_code, 404)
+    positions = admin.get("/api/manage").json()["positions"]
+    case.assertEqual(len(positions), 6)
+    endpoint = "/api/manage" + path.removeprefix("/api")
+    for key, profile in positions.items():
+        case.assertEqual(admin.put(endpoint, json={"role": key}).status_code, 200)
+        me = worker.get("/api/me").json()
+        case.assertEqual(me["profile_name"], profile["name"])
+        case.assertEqual(me["menu"], profile["menu"])
+        case.assertEqual(me["role"], "installer" if key == "job:installer" else "member")
+        row = next(r for r in admin.get("/api/users").json() if r["id"] == me["id"])
+        case.assertEqual(row["profile_name"], profile["name"])
+        case.assertNotIn("policy", row)
+    case.assertEqual(admin.put(endpoint, json={"role": "job:admin"}).status_code, 404)
+    case.assertEqual(worker.put(endpoint, json={"role":"job:projects"}).status_code, 403)
+    case.assertEqual(admin.put(endpoint, json={"role":"job:projects","restrict":{"costs":False}}).status_code, 200)
+    limited = worker.get("/api/me").json()
+    case.assertEqual(limited["role"], "installer")
+    case.assertFalse(limited["rights"]["customers"])
+    case.assertEqual(limited["profile_name"], "Проджект-менеджер")
     role = admin.put(
         "/api/manage/roles", json={"name": "Виїзд", "costs": False}
     ).json()["key"]
