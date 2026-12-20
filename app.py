@@ -373,6 +373,7 @@ async def api_search(
     in_stock: int = 0,
     price_min: float = 0,
     price_max: float = 0,
+    compare: bool = False,
 ):
     q = (q or "").strip()
     page = max(1, int(page or 1))
@@ -396,6 +397,14 @@ async def api_search(
         in_stock_only=bool(int(in_stock or 0)),
     )
     all_results = _rows_to_results(rows)
+    if compare:
+        from model_index import comparison_groups
+        groups = comparison_groups(q, all_results)
+        pages = (len(groups) + limit - 1) // limit
+        page = min(page, pages or 1)
+        selected = groups[(page-1)*limit:page*limit]
+        return dict(query=q, count=len(all_results), page=page, page_size=limit,
+                    total_pages=pages, results=[item for group in selected for item in group])
     total = len(all_results)
     total_pages = max(1, (total + limit - 1) // limit) if total else 0
     if page > total_pages and total_pages:

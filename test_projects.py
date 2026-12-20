@@ -71,6 +71,38 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(stale.exception.status_code,409)
         self.assertEqual(p.snapshot(self.j,self.u)["stage"],4)
 
+    def test_supplier_comparison(self):
+        from types import SimpleNamespace
+        from model_index import comparison_groups
+        engine=se.PartnerSyncEngine()
+        req=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(catalog=engine)))
+        rows=[("ST4000VX016","HDD","A",80,"Немає"),("B1","HDD ST 4000 VX016","B",110,"В наявності"),("C1","ST4000VХ016","C",100,"10+"),("D1","ST4000VX0160","D",20,"10+")]
+        with engine._connect() as c:
+            c.executemany("INSERT INTO products(sku,name,site_name,price,in_stock) VALUES(?,?,?,?,?)",rows)
+        groups=comparison_groups("ST4000VX016",[dict(sku=k,name=n,site=s,price=v,stock=t,chars="") for k,n,s,v,t in rows])
+        self.assertEqual(len(groups),2)
+        self.assertEqual([x["site"] for x in groups[0] if x["best"]],["C"])
+        item=p.CatalogAddition(rev=1,site="B",sku="B1",name=rows[1][1],price=110,qty=2)
+        for actor in (self.tech,self.other):
+            with self.assertRaises(HTTPException) as denied:
+                p.add_catalog_item(self.j,item,req,actor)
+            self.assertEqual(denied.exception.status_code,403)
+        p.add_catalog_item(self.j,item,req,self.u)
+        with self.assertRaises(HTTPException) as stale:
+            p.add_catalog_item(self.j,item,req,self.u)
+        self.assertEqual(stale.exception.status_code,409)
+        item.rev=2
+        p.add_catalog_item(self.j,item,req,self.u)
+        result=p.snapshot(self.j,self.u)["items"]
+        self.assertEqual(len(result),3)
+        self.assertEqual(result["B1||B||HDD ST 4000 VX016"]["qty"],4)
+        self.assertTrue(result["b"]["is_work"])
+        item.rev=3
+        item.price=90
+        with self.assertRaises(HTTPException) as changed:
+            p.add_catalog_item(self.j,item,req,self.u)
+        self.assertEqual(changed.exception.status_code,409)
+
     def test_costs(self):
         f = p.detail(self.j, self.u)["finance"]
         self.assertEqual((f["total"], f["profit"], f["work"]), (315, 75, 75))

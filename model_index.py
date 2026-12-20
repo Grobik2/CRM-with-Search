@@ -85,10 +85,42 @@ def rebuild(conn):
     conn.execute("INSERT INTO model_version VALUES(2)")
 
 
-def find(conn, model, suffix, values, query, limit, indexed):
-    pattern = re.compile(
+def pattern_for(model):
+    return re.compile(
         r"(?<![a-z0-9])" + r" *".join(model) + r"(?![a-z0-9])", re.I | re.ASCII
     )
+
+
+def comparison_groups(query, offers):
+    """Group before pagination. Never infer identity from fuzzy name matches."""
+    import catalog_search
+
+    def code(value):
+        value = compact(value)
+        if 5 <= len(value) <= 64 and value.isascii() and value.isalnum() and not value.isalpha() and not value.isdigit():
+            return value
+
+    model = code(query)
+    pattern = pattern_for(model) if model else None
+    groups = {}
+    for i, offer in enumerate(offers):
+        key = code(offer["sku"])
+        if pattern and any(pattern.search(normalize(field)) for field in
+                           (offer["sku"], offer["name"], model_field(offer["chars"]))):
+            key = model
+        offer["available"] = catalog_search._in_stock(offer["stock"])
+        offer["model"] = key.upper() if key else ""
+        groups.setdefault(key or i, []).append(offer)
+    for group in groups.values():
+        group.sort(key=lambda x: (not (x["available"] and x["price"] > 0), x["price"] <= 0, x["price"]))
+        lowest = group[0]["price"]
+        for offer in group:
+            offer["best"] = bool(len(group)>1 and offer["available"] and lowest>0 and offer["price"]==lowest)
+    return list(groups.values())
+
+
+def find(conn, model, suffix, values, query, limit, indexed):
+    pattern = pattern_for(model)
     conn.create_function(
         "MODEL_MATCH",
         1,

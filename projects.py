@@ -270,6 +270,49 @@ def update(jid: int, data: Estimate, u=user):
         return write(c, u, data, jid)
 
 
+class CatalogAddition(BaseModel):
+    rev: int = Field(ge=1)
+    site: str
+    sku: str
+    name: str
+    price: float = Field(gt=0, allow_inf_nan=False)
+    qty: float = Field(gt=0, le=1000000, allow_inf_nan=False)
+
+
+@router.post("/{jid:int}/catalog-item")
+def add_catalog_item(jid: int, data: CatalogAddition, request: Request, u=user):
+    manager(u)
+    with closing(request.app.state.catalog._connect()) as catalog:
+        row = catalog.execute(
+            """SELECT in_stock,url,characteristics,category FROM products
+               WHERE site_name=? AND coalesce(sku,'')=? AND name=? AND price=? LIMIT 1""",
+            (data.site, data.sku, data.name, data.price),
+        ).fetchone()
+    if not row:
+        raise HTTPException(409, "Прайс змінився. Повторіть пошук.")
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        record, p = read(c, jid, u)
+        items = p["items"]
+        if data.rev != record["rev"]:
+            raise HTTPException(409, "Оновіть список проєктів.")
+        key = "||".join((data.sku, data.site, data.name))
+        if key in items:
+            old = items[key]
+            if old.get("is_work") or old.get("price") != data.price or any(
+                old.get(field, "") != getattr(data, field) for field in ("sku","site","name")
+            ):
+                raise HTTPException(409, "Позиція вже має інші параметри. Відкрийте кошторис.")
+            old["qty"] = float(Decimal(str(old.get("qty") or 1)) + Decimal(str(data.qty)))
+        else:
+            if len(items) >= 1000:
+                raise HTTPException(422, "У кошторисі вже 1000 позицій.")
+            items[key] = dict(sku=data.sku, site=data.site, name=data.name, qty=data.qty,
+                              price=data.price, stock=row[0], url=row[1], chars=row[2],
+                              category=row[3], unit="шт", markup=None)
+        return write(c, u, Estimate(**p, rev=data.rev), jid)
+
+
 class StageChange(BaseModel):
     rev: int = Field(ge=1)
     stage: int = Field(ge=0, lt=len(STAGES))

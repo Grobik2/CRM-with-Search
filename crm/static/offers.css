@@ -1,0 +1,124 @@
+.offer-group {
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  overflow: hidden;
+  margin: 16px 0;
+  background: var(--surface);
+  box-shadow: 0 8px 22px #1924740a;
+}
+.offer-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px 18px;
+  flex-wrap: wrap;
+  padding: 17px 20px;
+  background: color-mix(in srgb, var(--link) 10%, var(--surface));
+  font-size: 13px;
+  color: var(--secondary);
+}
+.offer-heading strong {
+  font-size: 19px;
+  letter-spacing: 0.015em;
+  color: var(--ink);
+  margin-right: auto;
+  overflow-wrap: anywhere;
+}
+#results .offer-group .card {
+  border: 0;
+  border-top: 1px solid var(--edge);
+  border-radius: 0;
+  box-shadow: none;
+  margin: 0;
+  padding: 16px 20px;
+}
+#results .offer-group .offer-best {
+  box-shadow: inset 4px 0 #29aa86;
+}
+.offer-label {
+  background: #cff5e7;
+  color: #11634e;
+  font-weight: 650;
+  padding: 4px 10px;
+  border-radius: 14px;
+  font-size: 12px;
+}
+.offer-chart {
+  border: none;
+  cursor: pointer;
+  color: var(--link);
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  padding: 4px;
+}
+#results .card .actions [data-act="estimate"],
+#offer-dialog button[type="submit"] {
+  background: #564ec1;
+  color: white;
+  border-color: transparent;
+}
+#offer-dialog {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 22px;
+  padding: 24px;
+  width: min(460px, 94vw);
+  margin: auto;
+  overflow-wrap: anywhere;
+}
+#offer-dialog::backdrop {
+  background: #15183366;
+  backdrop-filter: blur(4px);
+}
+#offer-dialog :is(form, .offer-fields, label) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+#offer-dialog :is(h2, p) {
+  margin: 0;
+}
+#offer-dialog :is(button, input, select) {
+  padding: 11px;
+  font: inherit;
+  border-radius: 12px;
+  background: var(--well);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  min-width: 0;
+}
+#offer-dialog button {
+  cursor: pointer;
+}
+#offer-dialog button:disabled {
+  opacity: 0.6;
+}
+#offer-dialog svg {
+  color: var(--link);
+  width: 100%;
+}
+#offer-dialog a {
+  color: var(--link);
+}
+.price-log {
+  max-height: 170px;
+  overflow: auto;
+}
+.price-log div {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--edge);
+}
+@media (max-width: 600px) {
+  .offer-heading strong {
+    width: 100%;
+  }
+  #results .offer-group .card {
+    padding: 13px;
+  }
+  .offer-heading {
+    padding: 14px;
+  }
+}

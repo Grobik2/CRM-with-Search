@@ -592,6 +592,8 @@
     .review-option,.review-note {display:block;margin:12px 0;color:var(--muted);font-size:.85rem}
     .review-option input {width:auto;accent-color:#2463cc}
   </style>
+  <link rel="stylesheet" href="/crm/static/offers.css">
+  <script defer src="/crm/static/offers.js"></script>
 </head>
 <body>
   <header>
@@ -1062,9 +1064,10 @@
         results.innerHTML = '<div class="empty">Нічого не знайдено в каталозі.</div>';
         return;
       }
-      results.innerHTML = list.map((p, i) => {
+      const cards = list.map((p, i) => {
 
         const idx = i;
+        const catalog = !editMode && typeof p.available === "boolean";
         const key = pickKey(p);
         const stored = pickLoad()[key] || {};
         const checked = pickHas(key) ? "checked" : "";
@@ -1085,33 +1088,53 @@
             <span class="sale-price">${money(sp)}</span>
           </div>` : "");
         return `
-        <div class="card">
+        <div class="card ${catalog && p.best ? "offer-best" : ""}">
           <div class="pick">
             <input type="checkbox" data-pick="${idx}" ${checked} title="Додати до пропозиції" />
             <div style="flex:1;min-width:0">
               <div class="name">${escapeHtml(p.name)}</div>
               <div class="row">
-                <span class="price">${money(p.price)}</span>
+                <span class="price">${catalog && p.price>0 ? Number(p.price).toLocaleString("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2})+" ₴" : money(p.price)}</span>
+                ${catalog && p.best ? '<span class="offer-label">Найнижча в наявності</span>' : ''}
                 ${stockBadge(p.stock)}
                 <span class="supplier">${escapeHtml(p.site)}</span>
-                ${p.sku && p.site ? '<a class="link" href="/projects?'+escapeHtml(new URLSearchParams({sku:p.sku,site:p.site}).toString())+'">Історія цін</a>' : ''}
+                ${catalog && p.sku && p.site ? '<button class="offer-chart" data-act="history" data-i="'+idx+'">Історія цін ↗</button>' : p.sku && p.site ? '<a class="link" href="/projects?'+escapeHtml(new URLSearchParams({sku:p.sku,site:p.site}).toString())+'">Історія цін</a>' : ''}
                 ${p.sku ? '<span class="sku">арт. ' + escapeHtml(p.sku) + '</span>' : ''}
                 ${p.url ? '<a class="link" href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener">Відкрити</a>' : ''}
               </div>
               ${editBlock}
               <div class="actions">
+                ${catalog && p.price>0 ? '<button type="button" data-act="estimate" data-i="'+idx+'">＋ До проєкту</button>' : ''}
                 <button type="button" data-act="copy" data-i="${idx}">Копіювати для клієнта</button>
                 <button type="button" data-act="chat" data-i="${idx}">У чат</button><button type="button" data-act="card" data-i="${idx}">Картка</button>
               </div>
             </div>
           </div>
         </div>`;
-      }).join("");
+      });
+      const blocks = [];
+      for(let i=0;i<list.length;){
+        const first = list[i];
+        let end=i+1;
+        if(!editMode && first.model) while(end<list.length && list[end].model===first.model) end++;
+        if(end===i+1) blocks.push(cards[i]);
+        else {
+          const group=list.slice(i,end);
+          const sites=new Set(group.map(x=>x.site)).size;
+          const available=group.filter(x=>x.available).length;
+          blocks.push(`<section class="offer-group"><div class="offer-heading"><strong>${escapeHtml(first.model)}</strong>
+            <span>Постачальників · ${sites}</span><span>У наявності · ${available} з ${group.length}</span></div>
+            ${cards.slice(i,end).join("")}</section>`);
+        }
+        i=end;
+      }
+      results.innerHTML=blocks.join("");
       results.querySelectorAll("button[data-act]").forEach(btn => {
         btn.addEventListener("click", () => {
           const p = lastResults[Number(btn.getAttribute("data-i"))];
           if (!p) return;
-          if (btn.getAttribute("data-act") === "copy") copyText(clientText(p), btn);
+          if (btn.dataset.act==="estimate" || btn.dataset.act==="history") window.showOffer(p,btn.dataset.act==="history");
+          else if (btn.getAttribute("data-act") === "copy") copyText(clientText(p), btn);
           else if(btn.dataset.act==="chat"){sessionStorage.setItem("chatProduct",[p.name,p.sku,p.site].filter(Boolean).join(" · ")); location.href="/projects?chat"}
           else openProduct(p);
         });
@@ -1175,7 +1198,7 @@
       btn.disabled = true;
       status.textContent = "Шукаю…";
       try {
-        const res = await fetch("/api/search?q=" + encodeURIComponent(q) + "&page=" + currentPage + "&limit=" + PAGE_SIZE + filterParams());
+        const res = await fetch("/api/search?compare=true&q=" + encodeURIComponent(q) + "&page=" + currentPage + "&limit=" + PAGE_SIZE + filterParams());
         const data = await res.json();
         status.textContent = data.count ? ("Знайдено: " + data.count + (data.count >= 100 ? " (показано до 100)" : "")) : "Знайдено: 0";
         updatePager(data);
