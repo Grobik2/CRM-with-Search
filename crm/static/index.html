@@ -462,6 +462,8 @@ $('#loginForm').onsubmit = async e => {
 
 async function start(){
   try { S.me = await api('/me'); } catch { return; }
+  S.users = [];
+  $('#newTaskBtn').disabled = true;
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#who').textContent = S.me.name;
   $('#whoRole').textContent = S.me.role==='admin' ? 'Адміністратор' : 'Співробітник';
@@ -474,7 +476,7 @@ async function start(){
   if (!window.updateDashboard && S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href^="/projects"])').forEach(a=>a.style.display="none");
   const finish = window.cvitUI.busy();
   try {
-    await loadUsers();
+    try { await loadUsers(); } finally { $('#newTaskBtn').disabled = false; }
     await refresh();
     openFromHash();
   } catch (err) {
@@ -641,7 +643,13 @@ function readForm(form){
     status:f.get('status'), priority:f.get('priority'), due_date: f.get('due_date') || null };
 }
 
-$('#newTaskBtn').onclick = () => {
+$('#newTaskBtn').onclick = async () => {
+  if (!S.users.length) {
+    $('#newTaskBtn').disabled = true;
+    try { await loadUsers(); }
+    catch (err) { toast(err.message || 'Не вдалося завантажити команду', 'error'); return; }
+    finally { $('#newTaskBtn').disabled = false; }
+  }
   // адміністратор обирає виконавця сам (крім фільтра по конкретній людині); співробітник — собі
   const preset = /^\d+$/.test(S.filter) ? +S.filter : (S.me.role==='admin' ? null : S.me.id);
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="taskForm">

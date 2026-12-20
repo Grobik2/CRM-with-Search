@@ -11,8 +11,17 @@
   <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
   <style>
-    .lay{display:grid;grid-template-columns:300px 1fr;gap:16px;align-items:start}
-    @media (max-width:1000px){ .lay{grid-template-columns:1fr} }
+    .lay{display:grid;grid-template-columns:minmax(210px,25%) minmax(0,1fr);gap:16px;align-items:start}
+    .lay > .box, .lay .grid > * { min-width:0; overflow-wrap:anywhere }
+    .lay .logo { flex-wrap:wrap }
+    .lay .logo img { max-width:100% }
+    .lay .btn { max-width:100% }
+    @media (max-width:1200px){ .lay{grid-template-columns:minmax(0,1fr)} }
+    @media (max-width:900px){
+      .lay #list { max-height:25dvh; overflow:auto }
+      .lay .bar { padding:10px }
+      .lay .bar .btn { width:100%; min-height:44px }
+    }
     .list .ti{padding:10px 12px;border-radius:12px;cursor:pointer;border:1px solid transparent}
     .list .ti:hover{background:rgba(59,130,246,.08)}
     .list .ti.on{border-color:var(--line2);background:rgba(59,130,246,.12)}
@@ -45,14 +54,14 @@
     .opts input, .modal td input[type=checkbox], .modal th input[type=checkbox]{width:auto;margin:0}
     .in.warn{border-color:var(--amber)}
     .addrow{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-    .addrow .rel{flex:1;min-width:260px}
+    .addrow .rel{flex:1 1 260px;min-width:0}
   </style>
 </head>
-<body>
+<body class="work-page">
 <div class="wrap">
   <div class="ph">
     <div>
-      <h1>🗂️ Шаблони <span class="g">КП</span></h1>
+      <h1>Шаблони КП</h1>
       <div class="sub">Набір товарів, ціни й вигляд комерційної пропозиції під конкретного замовника</div>
     </div>
   </div>
@@ -114,7 +123,7 @@
         <span class="sp"></span>
         <span class="s" id="upd"></span>
         <a class="btn hidden" id="open" href="#">Відкрити в пропозиції</a>
-        <button class="btn primary" id="save" type="button">💾 Зберегти</button>
+        <button class="btn primary" id="save" data-cv-save type="button" disabled>Зберегти</button>
       </div>
     </div>
   </div>
@@ -142,13 +151,22 @@ async function loadList(sel){
       <div class="nm">${esc(t.name)}</div><div class="s">${esc(t.customer_name || "без замовника")} · ${t.n_items} поз.${t.updated_at ? " · " + esc(t.updated_at) : ""}</div></div>`).join("")
     || `<div class="s" style="padding:10px">Шаблонів ще немає</div>`;
   document.querySelectorAll(".ti").forEach(el => el.onclick = () => openTpl(el.dataset.id));
-  document.querySelectorAll("#ed input, #ed textarea, #ed button:not(#open)").forEach(el => { if (el.id !== "q") el.disabled = !canEdit; });
+  document.querySelectorAll("#ed input, #ed textarea, #ed button:not(#open)").forEach(el => { if (el.id !== "q") el.disabled = !canEdit || el.hasAttribute("aria-busy"); });
   $("#q").disabled = !canEdit;
+  const saved = j.results?.find(t => t.id === sel);
+  if (saved && cur.id === sel) {
+    cur.updated_at = saved.updated_at;
+    cur.updated_by = saved.updated_by;
+    showUpdated();
+  }
 }
 async function openTpl(id){
   const t = id ? await api("/api/kp-templates/" + id) : blank();
   if (id && !t.id) { toast(t.message || "Шаблон не знайдено"); return; }
   cur = t; fill(); loadList(t.id);
+}
+function showUpdated(){
+  $("#upd").textContent = cur.updated_at ? `змінено ${cur.updated_at}${cur.updated_by ? " · " + cur.updated_by : ""}` : "";
 }
 function fill(){
   TEXT.forEach(k => $("#"+k).value = cur[k] || "");
@@ -159,7 +177,7 @@ function fill(){
   $("#logoImg").classList.toggle("hidden", !cur.logo); if (cur.logo) $("#logoImg").src = "/static/kp_logos/" + cur.logo + "?" + Date.now();
   $("#delete").classList.toggle("hidden", !cur.id || !canEdit);
   $("#open").classList.toggle("hidden", !cur.id); $("#open").href = "/proposal?tpl=" + (cur.id || "");
-  $("#upd").textContent = cur.updated_at ? `змінено ${cur.updated_at}${cur.updated_by ? " · " + cur.updated_by : ""}` : "";
+  showUpdated();
   renderItems();
 }
 function collect(){
@@ -289,10 +307,31 @@ $("#customer").oninput = () => { clearTimeout(t2); t2 = setTimeout(async () => {
 
 $("#new").onclick = () => { cur = blank(); fill(); loadList(null); $("#name").focus(); };
 $("#save").onclick = async () => {
+  const save = $("#save");
+  if (!canEdit || save.disabled) return;
   collect();
-  const j = await api("/api/kp-templates", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(cur) });
-  if (!j.ok) { toast(j.message || "Не вдалося зберегти"); return; }
-  toast(`Збережено (${j.items} поз.)`); await openTpl(j.id);
+  if (!cur.name.trim()) { toast("Вкажіть назву шаблону"); $("#name").focus(); return; }
+  const draft = cur;
+  save.disabled = true;
+  save.setAttribute("aria-busy", "true");
+  try {
+    const j = await api("/api/kp-templates", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(draft) });
+    if (!j.ok) { toast(j.message || "Не вдалося зберегти"); return; }
+    draft.id = j.id;
+    toast(`Збережено (${j.items} поз.)`);
+    if (cur !== draft) return;
+    $("#open").href = "/proposal?tpl=" + j.id;
+    $("#open").classList.remove("hidden");
+    $("#delete").classList.remove("hidden");
+    $("#upd").textContent = "";
+    try { await loadList(j.id); }
+    catch { toast("Шаблон збережено. Не вдалося оновити список."); }
+  } catch {
+    toast("Не вдалося підтвердити збереження. Перевірте список шаблонів.");
+  } finally {
+    save.removeAttribute("aria-busy");
+    save.disabled = !canEdit;
+  }
 };
 $("#delete").onclick = async () => {
   if (!cur.id || !confirm(`Видалити шаблон «${cur.name}»?`)) return;

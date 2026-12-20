@@ -1,0 +1,165 @@
+"""Exercise the real CRM over loopback with disposable databases and synthetic data."""
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parent
+SERVER = """
+import socket
+from contextlib import closing
+from pathlib import Path
+import uvicorn
+from app import app, engine
+with closing(engine._connect()) as c, c:
+    c.execute("INSERT INTO products(sku,name,site_name,price,in_stock) VALUES(?,?,?,?,?)",
+              ("ST4000VX016", "Seagate SkyHawk", "Demo", 4100, "10+"))
+    engine._reindex(c)
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    class TestServer(uvicorn.Server):
+        async def startup(self, sockets=None):
+            await super().startup(sockets=sockets)
+            if self.started:
+                Path("port.tmp").write_text(str(sock.getsockname()[1]))
+                Path("port.tmp").replace("port")
+    TestServer(uvicorn.Config(app, log_level="error", access_log=False)).run(sockets=[sock])
+"""
+
+
+@unittest.skipUnless(os.getenv("CRM_CHROMIUM_PATH"), "Set CRM_CHROMIUM_PATH for UI checks")
+class WorkspaceFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        tmp = Path(folder.name)
+        for pattern in ("*.py", "crm/*.py", "static/*", "crm/static/*", "templates/*.html"):
+            for src in ROOT.glob(pattern):
+                if src.is_file() and src.suffix in {".py", ".css", ".html", ".js", ".webmanifest", ".svg", ".png"}:
+                    dest = tmp / src.relative_to(ROOT)
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, dest)
+        env = {k: v for k, v in os.environ.items() if k.upper() in {
+            "PATH", "SYSTEMROOT", "USERPROFILE", "HOME", "LOCALAPPDATA", "TEMP", "TMP", "LANG"}}
+        cls.password = secrets.token_urlsafe()
+        env.update(CRM_ADMIN_PASSWORD=cls.password, ADMIN_PASSWORD=cls.password,
+                   SYNC_INTERVAL_HOURS="0", PYTHONUTF8="1")
+        server = subprocess.Popen([sys.executable, "-c", SERVER], cwd=tmp, env=env)
+        cls.addClassCleanup(server.wait, timeout=10)
+        cls.addClassCleanup(server.terminate)
+        for _ in range(300):
+            if server.poll() is not None:
+                raise RuntimeError("Test server exited")
+            if (tmp / "port").exists() and (tmp / "port").read_text():
+                break
+            time.sleep(.05)
+        else:
+            raise RuntimeError("Test server startup timed out")
+        cls.url = "http://127.0.0.1:" + (tmp / "port").read_text()
+        pw = sync_playwright().start()
+        cls.addClassCleanup(pw.stop)
+        cls.browser = pw.chromium.launch(executable_path=os.environ["CRM_CHROMIUM_PATH"])
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = page = self.browser.new_page(
+            base_url=self.url, viewport={"width": 1280, "height": 850},
+            http_credentials={"username": "admin", "password": self.password, "origin": self.url})
+        self.addCleanup(page.close)
+        page.set_default_timeout(5000)
+        self.errors = []
+        page.on("pageerror", lambda e: self.errors.append((page.url, str(e))))
+        page.on("response", lambda r: self.errors.append((r.url, r.status)) if r.status >= 500 else None)
+        page.goto("/crm/")
+        page.locator("#loginForm [name=login]").fill("admin")
+        page.locator("#loginForm [name=password]").fill(self.password)
+        page.locator("#loginForm [name=password]").press("Enter")
+        page.locator(".dash-hero").wait_for()
+
+    def tearDown(self):
+        self.assertEqual(self.errors, [])
+
+    def test_navigation_and_layout(self):
+        page = self.page
+        paths = [
+            "/crm/", "/crm/?view=board", "/search", "/clients", "/projects", "/projects?chat",
+            "/excel", "/proposal", "/bulk", "/templates", "/admin", "/portals", "/crm/manage",
+            "/nomenclature",
+        ] + ["/projects?section=" + key for key in ("finance", "warehouse", "dashboard", "orders", "manage")]
+        for path in paths:
+            with self.subTest(path=path):
+                self.assertTrue(page.goto(path).ok)
+                page.locator("body.cvit-shell").wait_for()
+                active = page.locator(".cvit-sb .sb-item.active")
+                expect(active).to_have_count(1)
+                expect(active).to_have_attribute("href", path)
+                if path.startswith("/projects"):
+                    expect(page.locator("#screen")).not_to_have_text("Завантаження…")
+                for width in (1280, 375, 320):
+                    page.set_viewport_size({"width": width, "height": 812})
+                    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))")
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width, path)
+
+    def test_template_shortcut_and_persistence(self):
+        page = self.page
+        page.goto("/templates")
+        page.locator("#save:enabled").wait_for()
+        page.set_viewport_size({"width": 320, "height": 812})
+        name = page.locator("#name")
+        name.press("Control+Enter")
+        expect(name).to_be_focused()
+        expect(page.locator(".toast").last).to_contain_text("Вкажіть назву")
+        name.fill("Шаблон офісу")
+        page.locator("#intro").fill("Встановлення камер")
+        page.locator("#intro").press("Control+Enter")
+        expect(page.locator(".ti.on .nm")).to_have_text("Шаблон офісу")
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
+        name.fill("Шаблон офісу 2")
+        page.locator("#save").click()
+        expect(page.locator(".ti .nm")).to_have_text("Шаблон офісу 2")
+        page.reload()
+        page.locator(".ti").click()
+        expect(name).to_have_value("Шаблон офісу 2")
+        expect(page.locator("#intro")).to_have_value("Встановлення камер")
+
+    def test_task(self):
+        page = self.page
+        pending = []
+        page.route("**/crm/api/users", lambda route: pending.append(route), times=1)
+        with page.expect_request("**/crm/api/users"):
+            page.locator('.cvit-sb a[href="/crm/?view=board"]').first.click()
+        expect(page.locator("#newTaskBtn")).to_be_disabled()
+        pending.pop().continue_()
+        page.locator("#newTaskBtn").click()
+        form = page.locator("#taskForm")
+        form.locator("[name=assignee_id]").select_option("1")
+        title = form.locator("[name=title]")
+        title.fill("Тестова задача")
+        title.press("Control+Enter")
+        card = page.locator(".card[data-id]").filter(has_text="Тестова задача")
+        card.click()
+        title.fill("Оновлена задача")
+        title.press("Control+Enter")
+        page.locator(".card[data-id]").filter(has_text="Оновлена задача").wait_for()
+        page.reload()
+        page.locator(".card[data-id]").filter(has_text="Оновлена задача").wait_for()
+
+    def test_search(self):
+        page = self.page
+        page.set_viewport_size({"width": 375, "height": 812})
+        page.locator('.cvit-tabbar a[href="/search"]').click()
+        page.locator("#q").fill("ST4000VX016")
+        page.locator("#q").press("Enter")
+        page.get_by_text("Seagate SkyHawk", exact=False).first.wait_for()
+        page.locator("#q").fill("MISSING999")
+        page.locator("#q").press("Enter")
+        page.locator("#status").filter(has_text="Знайдено: 0").wait_for()
+        self.assertEqual(page.get_by_text("Seagate SkyHawk", exact=False).count(), 0)

@@ -1237,7 +1237,7 @@ document.addEventListener("keydown", event => {
   const modal = [...document.querySelectorAll("dialog[open], #modalRoot .overlay, .modal, .overlay")].filter(visible).pop();
   const scope = modal || event.target.closest("form[data-order]") || document;
   const candidates = [...scope.querySelectorAll("button")].filter(b =>
-    visible(b) && (b.matches('#saveNow, [data-fn="save"], #taskForm button.primary[type="submit"]') ||
+    visible(b) && (b.matches('[data-cv-save], #saveNow, [data-fn="save"], #taskForm button.primary[type="submit"]') ||
       (b.form?.id === "taskForm" && b.type === "submit") ||
       /^Зберегти( зміни)?$/i.test(b.textContent.trim())));
   event.preventDefault();
