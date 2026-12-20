@@ -309,6 +309,9 @@
         <h3>Бази й обслуговування</h3>
         ${s.databases.map(d=>row(d.name,badge(d.state))).join("")}
         ${row("Щоденна копія",badge(b.state,b.state==="ok"?"Готова":""),b.day)}
+        ${b.external ? row("Зовнішня копія", badge(b.external, {
+          ok:"Перевірена", off:"Ще немає звіту", error:"Збій або понад 30 год"
+        }[b.external]), "Останній звіт планувальника Windows") : ""}
         ${row("Telegram",badge(s.telegram),"Сповіщення про збої")}
         <h3>Позицій у прайсах · ${total}</h3>
         <p>${syncName}${sync.at ? " · "+escape(sync.at) : ""}</p>

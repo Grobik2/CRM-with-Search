@@ -21,11 +21,11 @@ DBS = {
 }
 
 
-def configure(source, target):
+def configure(source, target, *, restored=False):
     if source == target or source in target.parents or target in source.parents:
         raise SystemExit("Use separate, non-nested CRM directories")
     env = source / ".env"
-    if not env.is_file() or not (source / "app.py").is_file():
+    if not env.is_file() or (not restored and not (source / "app.py").is_file()):
         raise SystemExit("Expected the old CRM directory with app.py and .env")
     if (target / ".env").exists():
         raise SystemExit("Use a clean destination without .env")
@@ -229,7 +229,7 @@ def main():
             parser.error("Use --from-dir and optionally --port on the first run only")
         config = json.loads(marker.read_text(encoding="utf8"))
         port = config["port"]
-        configure(Path(config["source"]), ROOT)
+        configure(Path(config["source"]), ROOT, restored=config.get("restored", False))
         if args.brain_test is not None:
             import brain_api
             brain_api.report()

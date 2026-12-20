@@ -43,7 +43,7 @@ class MonitoringTests(unittest.TestCase):
             (folder/"work-v1").write_text(json.dumps(dict(company=m.COMPANY, files=["crm","catalog"])))
             (folder/"crm.db").touch()
             self.assertEqual(m.daily(root, now)["state"], "missing")
-            (folder/"partner_prices.db").touch()
+            (folder/"catalog.db").touch()
             self.assertEqual(m.daily(root, now + 1)["state"], "ok")
             self.assertEqual(m.daily(root, now + 31*3600)["state"], "late")
 

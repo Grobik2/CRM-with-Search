@@ -11,7 +11,7 @@ import unittest
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-REQUIRED = {"test_release", "test_backup_crm", "test_update_crm", "test_ui_flow",
+REQUIRED = {"test_release", "test_backup_primary", "test_backup_crm", "test_update_crm", "test_ui_flow",
             "test_frontend_views", "test_commercial", "test_performance", "test_projects", "test_release_check"}
 
 
