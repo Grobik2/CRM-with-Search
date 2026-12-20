@@ -202,7 +202,7 @@ async def require_crm_login(request: Request, call_next):
     if who:
         rights = who["rights"]
         if (not rights["chat"] and path.startswith(("/api/projects/chat", "/api/projects/groups"))) or (
-            not rights["customers"] and path.startswith("/api/projects/client")
+            not rights["customers"] and (path == "/clients" or path.startswith("/api/projects/client"))
         ):
             return JSONResponse(status_code=403, content={"detail":"Доступ обмежено адміністратором"})
     if who and not crm_can(who, "manage_projects") and path not in ("/","/crm","/projects","/projects/") and not (path == "/api/projects" or path.startswith("/api/projects/")):
@@ -1233,6 +1233,11 @@ async def api_nomenclature(
     except Exception as e:
         return JSONResponse(status_code=500, content={"ok": False, "error": str(e)})
     return data
+
+
+@app.get("/clients", response_class=HTMLResponse)
+async def clients_page(request: Request):
+    return templates.TemplateResponse(request, "clients.html", {})
 
 
 @app.get("/nomenclature", response_class=HTMLResponse)

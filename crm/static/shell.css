@@ -275,18 +275,50 @@ html[data-theme] .cvit-sb .sb-item[data-cvwork="search"] {
   .cvit-sb,.cvit-sb .sb-item{transition:none!important}
 }
 
-.cv-work .cv-metrics {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 8px}
-.cv-work .cv-metrics div {background:var(--selection);border-radius:14px;padding:14px}
-.cv-work .cv-metrics b {display:block;margin-top:6px;font-size:clamp(16px,3vw,21px)}
-.cv-work .cv-tabs {display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 8px}
-.cv-work .cv-tabs button {flex:auto;font-size:13px}
-.cv-work article,.cv-work details {padding:12px 0;border-bottom:1px solid var(--edge)}
-.cv-work article p {white-space:pre-wrap;margin:6px 0}
-.cv-work .cv-review summary {color:var(--link);font-weight:600}
-.cv-work textarea {font:inherit;color:inherit;background:var(--surface);width:100%;box-sizing:border-box;resize:vertical;min-height:80px;padding:12px;border:1px solid var(--edge);border-radius:12px;margin-bottom:8px}
-.cv-work .cv-content {overflow-wrap:anywhere}
-.cv-work [data-view][hidden] {display:none}
-.cv-work [data-reminder] span {width:100%}
-@media(max-width:540px){
-  .cv-work .cv-tabs {display:grid;grid-template-columns:1fr 1fr}
+/* Shared workspace surfaces and navigation */
+:root[data-theme] {
+  --cv-radius:18px;
+  --cv-control:12px;
+  --cv-accent:#bcb7ff;
+  --cv-soft:#2e3353;
+  --cv-action:linear-gradient(120deg,#525aba,#6d56bd);
+  --cv-shadow:0 6px 22px #10173414;
+}
+:root[data-theme=light] {
+  --cv-accent:#5148a8;
+  --cv-soft:#eeedff;
+  --cv-shadow:0 5px 20px #34366008;
+}
+html[data-theme] body.cvit-shell :is(.panel,.tile,.box,.card,.login-box,.cl-panel,.insight section){
+  border-radius:var(--cv-radius);box-shadow:var(--cv-shadow)
+}
+html[data-theme] body.cvit-shell :is(.btn.primary,button.primary,a.primary,.cl-primary){
+  border-radius:var(--cv-control);background:var(--cv-action)!important;color:white!important
+}
+body.cvit-shell :is(button,a,select,input,textarea,summary):focus-visible{
+  outline:2px solid var(--cv-accent);outline-offset:2px
+}
+html[data-theme] body .cvit-sb{background:var(--surface);border-color:var(--edge)}
+html[data-theme] body .cvit-sb .sb-brand{padding:18px 40px 16px 18px;min-height:72px}
+.cvit-sb .sb-brand>div:last-child{min-width:0}
+.cvit-sb .sb-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cvit-sb .sb-logo{flex:none}
+.cvit-sb nav.sb-nav{gap:3px;scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+.cvit-sb .sb-fold{display:none}
+html[data-theme] body .cvit-sb .sb-nav .sb-item{min-height:40px;padding:8px 10px;border-radius:var(--cv-control);gap:9px;font-size:14px;color:var(--ink);line-height:1.25}
+html[data-theme] body .cvit-sb .sb-nav .sb-item:hover{background:var(--well);color:var(--cv-accent)}
+html[data-theme] body .cvit-sb .sb-nav .sb-item.active{background:var(--cv-soft);color:var(--cv-accent);font-weight:650}
+.cvit-sb .sb-sec{padding:14px 10px 5px;color:var(--secondary);font-weight:650;letter-spacing:.09em}
+.cvit-sb .sb-nav .sb-item kbd{margin-left:auto;white-space:nowrap;font:11px system-ui;color:var(--secondary)}
+@media(min-width:901px){
+  .cvit-sb .sb-fold{display:grid;place-items:center;position:absolute;right:10px;top:21px;width:30px;height:30px;padding:0;border:none;border-radius:9px;background:var(--well);color:var(--secondary);cursor:pointer}
+  body.cvit-compact{--sb-w:76px}
+  html[data-theme] body.cvit-compact .cvit-sb .sb-brand{padding:14px 0 4px;justify-content:center;min-height:54px}
+  .cvit-compact .cvit-sb .sb-fold{position:static;align-self:center;flex:none;margin:6px 0;transform:rotate(180deg)}
+  .cvit-compact .cvit-sb :is(.sb-brand>div:last-child,.sb-item>span:not(.ic):not(.sb-badge),.sb-theme span:last-child,.sb-item kbd,.sb-user>div){display:none}
+  .cvit-compact .cvit-sb .sb-sec{font-size:0;height:1px;background:var(--edge);padding:0;margin:6px 8px;flex:none}
+  html[data-theme] body.cvit-compact .cvit-sb .sb-nav .sb-item,.cvit-compact .cvit-sb .sb-theme{justify-content:center;padding:8px}
+  .cvit-compact .sb-user{flex-direction:column;gap:5px;padding:6px}
+  .cvit-compact .sb-user .sb-out{margin:0}
+  .cvit-compact .cvit-sb .sb-badge{position:absolute;top:0;right:0;font-size:10px;min-width:16px;height:16px;padding:0 4px}
 }

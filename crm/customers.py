@@ -113,6 +113,39 @@ def complete(note_id: int, u=user):
     return {"ok": True}
 
 
+@router.get("/client/directory")
+def directory(q: str = "", page: int = 1, limit: int = 25, sort: str = "name", u=user):
+    check_access(u)
+    fields = {"name": "name_norm", "code": "code", "edrpou": "edrpou", "ipn": "ipn"}
+    key = sort.removeprefix("-")
+    if key not in fields or limit not in (25, 50, 100) or not 1 <= page <= 10**7 or len(q) > 200:
+        raise HTTPException(422, "Перевірте параметри довідника")
+    order = fields[key] + (" DESC" if sort.startswith("-") else " ASC") + ", ref_key"
+    args, where = [], ""
+    q = q.strip()
+    if q:
+        def pattern(value):
+            return "%" + value.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        where = """AND (name_norm LIKE ? ESCAPE '!' OR lower(code) LIKE ? ESCAPE '!'
+                        OR edrpou LIKE ? ESCAPE '!' OR ipn LIKE ? ESCAPE '!')"""
+        args = [pattern(onec.norm_name(q) or q), pattern(q.lower()), pattern(q), pattern(q)]
+    with closing(onec.connect()) as src:
+        result = partner_index.query(src, f"""
+            WITH filtered AS (
+              SELECT ref_key,name,name_norm,code,edrpou,ipn FROM onec_partners
+              WHERE deleted=0 AND is_folder=0 {where}
+            ), portion AS (
+              SELECT * FROM filtered ORDER BY {order} LIMIT ? OFFSET ?
+            )
+            SELECT portion.*, totals.n FROM (SELECT COUNT(*) n FROM filtered) totals
+            LEFT JOIN portion ON 1=1 ORDER BY {order}
+            """, (*args, limit, (page - 1) * limit))
+    return dict(total=result[0]["n"], rows=[
+        {k: r[k] for k in ("ref_key", "name", "code", "edrpou", "ipn")}
+        for r in result if r["ref_key"] is not None
+    ])
+
+
 @router.get("/client/reminders")
 def reminders(u=user):
     check_access(u)

@@ -19,8 +19,9 @@
     "M3 7h5m4 0h9M3 17h10m4 0h4 M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
   ];
   function icon(x) {
-    return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${paths[[...MAIN,...MORE].indexOf(x)]}"/></svg>`;
+    return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${x===clients?"M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5":paths[[...MAIN,...MORE].indexOf(x)]}"/></svg>`;
   }
+  const clients = {href:"/clients",label:"Клієнти"};
   const PICK_KEY = "cvit_picked_v2";
   const MAIN = [
     { href: "/crm/", label: "Головна", short: "Огляд", home: true },
@@ -83,110 +84,25 @@
     const task=t=>item("/crm/#task-"+t.id,t.title,[t.assignee,t.due_date,t.status==="done"?"Виконано":""].filter(Boolean).join(" · "));
     const job=j=>item("/projects?job="+j.id,j.name,j.stage?j.stage+" · "+money(j.total):j.customer||"Проєкт");
     dialog.addEventListener("click",e=>{if(e.target.closest("a"))dialog.close()});
-    async function client(ref,back,panel=0){
-      const d=await request("/api/projects/client?ref="+encodeURIComponent(ref)),p=d.partner;
-      title(p.name);
-      body.innerHTML=`<button id="cvBack">← До пошуку</button>
-      <p>${esc([p.code&&"Код "+p.code,p.edrpou&&"ЄДРПОУ "+p.edrpou,p.ipn&&"ІПН "+p.ipn].filter(Boolean).join(" · "))}</p>
-      <details><summary>Відомості з 1С</summary>${Object.entries(p.details||{}).map(([k,v])=>`<p>${esc(k)} · ${esc(v)}</p>`).join("")||"Немає додаткових даних"}</details>
-      <div class="cv-metrics">
-        <div><small>Оборот · покупки</small><b>${money(d.stats.turnover/100)}</b></div>
-        <div><small>Валовий прибуток</small><b>${d.stats.profit===null?"—":money(d.stats.profit/100)}</b></div>
-      </div>
-      <small>Собівартість вказано для ${d.stats.covered} з ${d.sales.length} покупок. Прибуток враховує лише ці документи.</small>
-      ${d.duplicates.length?`<details class="cv-review"><summary>Можливі дублікати · ${d.duplicates.length}</summary>
-        <small>Збіг назви, ЄДРПОУ або ІПН. Перевірте дані в 1С.</small>
-        ${d.duplicates.map((x,i)=>`<button class="cv-item" data-match="${i}">${esc(x.name)}<small>${esc([x.code,x.edrpou,x.ipn].filter(Boolean).join(" · "))}</small></button>`).join("")}</details>`:""}
-      <nav class="cv-tabs">${["Нотатки","Проєкти","КП","Покупки"].map((label,i)=>`<button data-panel="${i}">${label} · ${[d.notes,d.jobs,d.quotes,d.sales][i].length}</button>`).join("")}</nav>
-      <small>${me.role==="admin"?"Усі менеджери":"Ваші записи та доступні проєкти"}</small>
-      <section data-view>
-        <form id="cvNote">
-          <textarea name="body" required maxlength="2000" placeholder="Про що домовились із клієнтом?" aria-label="Нотатка"></textarea>
-          <label>Нагадати в CRM (за бажанням)<input type="date" name="due"></label>
-          <button class="primary">Зберегти нотатку</button>
-        </form>
-        ${d.notes.map(n=>`<article><small>${esc(n.stamp)} · ${esc(n.by_name||"#"+n.author)}</small><p>${esc(n.body)}</p>
-          ${n.due?`<small>${n.done?"Виконано":"Нагадати"} · ${esc(n.due)}</small> ${n.done?"":`<button data-finish="${n.id}">Виконано</button>`}`:""}</article>`).join("")}
-      </section>
-      <section data-view>${d.jobs.map(job).join("")||"<p>Ще немає доступних проєктів із цією прив’язкою 1С.</p>"}</section>
-      <section data-view><p>Сформовані документи · без підтвердження надсилання</p>
-        ${d.quotes.map(q=>`<article><small>${esc(q.stamp)} · ${esc(q.kind)} · ${esc(q.by_name||"#"+q.author)}</small><p>${esc(q.title)} № ${esc(q.number)}</p><b>${money(q.cents/100)}</b></article>`).join("")||"Експортів поки немає"}</section>
-      <section data-view>
-        <details><summary>＋ Додати покупку вручну</summary><form id="cvSale">
-          <input required name="day" aria-label="Дата покупки" type="date" value="${dateKey(new Date())}">
-          <input required name="document" maxlength="120" placeholder="Номер документа">
-          <input required name="description" maxlength="500" placeholder="Що придбали">
-          <input required name="amount" type="number" min=".01" step=".01" placeholder="Сума продажу, грн">
-          <input name="cost" type="number" min="0" step=".01" placeholder="Собівартість, грн (за наявності)">
-          <button class="primary">Зберегти покупку</button>
-        </form></details>
-        ${d.sales.map(s=>`<article><small>${esc(s.day)} · №${esc(s.document)}</small><p>${esc(s.description)} · <b>${money(s.cents/100)}</b></p>
-          <small>Собівартість · ${s.cost_cents===null?"не вказано":money(s.cost_cents/100)}</small></article>`).join("")}
-      </section>`;
-      dialog.scrollTop=0;
-      find("#cvBack").onclick=back;
-      function select(index){
-        body.querySelectorAll("[data-view]").forEach((el,i)=>el.hidden=i!==index);
-        body.querySelectorAll("[data-panel]").forEach((el,i)=>{
-          el.setAttribute("aria-pressed",i===index);
-          el.onclick=()=>select(i);
-        });
-      }
-      select(panel);
-      body.querySelectorAll("[data-match]").forEach(el=>el.onclick=()=>client(d.duplicates[el.dataset.match].ref_key,back).catch(error));
-      async function submit(btn,url,data,index){
-        btn.disabled=true;
-        try{
-          await request("/api/projects/client"+url,data);
-        }catch(err){btn.disabled=false;error(err);return}
-        await client(ref,back,index).catch(error);
-      }
-      body.querySelectorAll("[data-finish]").forEach(el=>el.onclick=()=>submit(el,"/notes/"+el.dataset.finish+"/done",{},0));
-      find("#cvNote").onsubmit=e=>{
-        e.preventDefault();
-        const f=Object.fromEntries(new FormData(e.target));
-        submit(find("#cvNote button"),"/notes",{ref,body:f.body,due:f.due||null},0);
-      };
-      find("#cvSale").onsubmit=e=>{
-        e.preventDefault();
-        const f=Object.fromEntries(new FormData(e.target));
-        submit(find("#cvSale button"),"",{...f,ref,cents:Math.round(Number(f.amount)*100),
-          cost_cents:f.cost===""?null:Math.round(Number(f.cost)*100)},3);
-      };
-    }
     function search(value=""){
-      const only=mode==="clients";
-      title(only?"Клієнти з 1С":"Пошук у CRM");
-      body.innerHTML=`<input type="search" placeholder="${only?"Назва, код або ЄДРПОУ":"Товар, задача, проєкт або клієнт"}"><div id="cvResults"></div>`;
+      title("Пошук у CRM");
+      body.innerHTML='<input type="search" placeholder="Товар, задача, проєкт або клієнт"><div id="cvResults"></div>';
       const input=find("input"),out=find("#cvResults");input.value=value;input.focus();
       let timer,seq=0;
       input.oninput=()=>{
         clearTimeout(timer);const n=++seq,q=input.value.trim(),key=encodeURIComponent(q);
         if(!q){
           out.textContent="Введіть запит для пошуку";
-          if(only)request("/api/projects/client/reminders").then(rows=>{
-            if(n!==seq||!rows.length)return;
-            const today=dateKey(new Date());
-            out.innerHTML="<h3>Мої нагадування</h3>"+rows.map((r,i)=>
-              `<button class="cv-item" data-reminder="${i}"><b>${esc(r.customer)}</b>
-              <small>${r.due<today?"Прострочено · ":r.due===today?"Сьогодні · ":""}${esc(r.due)}</small>
-              <span>${esc(r.body)}</span></button>`).join("");
-            out.onclick=e=>{
-              const el=e.target.closest("[data-reminder]");
-              if(el)client(rows[el.dataset.reminder].ref,()=>search()).catch(error);
-            };
-          }).catch(error);
           return
         }
         out.textContent="Шукаю…";
         timer=setTimeout(async()=>{
-          const [a,b,c]=await Promise.allSettled([only?null:request("/api/projects/workspace?q="+key),me.role==="installer"?null:request("/api/1c/partners?q="+key),only||q.length<2?null:request("/api/projects/stock?q="+key)]);
+          const [a,b,c]=await Promise.allSettled([request("/api/projects/workspace?q="+key),me.role==="installer"||me.rights?.customers===false?null:request("/api/1c/partners?q="+key),q.length<2?null:request("/api/projects/stock?q="+key)]);
           if(seq!==n)return;
           const people=b.value?.results||[];
           const section=(name,rows)=>rows.length?"<h3>"+name+"</h3>"+rows.join(""):"";
-          out.innerHTML=section("Задачі",(a.value?.tasks||[]).map(task))+section("Проєкти",(a.value?.jobs||[]).map(job))+section("Клієнти",people.map((p,i)=>`<button class="cv-item" data-person="${i}">${esc(p.name)}<small>${esc(p.edrpou||p.code)}</small></button>`))+section("Товари",(c.value||[]).map(x=>item("/projects?catalog="+encodeURIComponent(x.sku||q),x.name,[x.site,x.sku,x.price?money(x.price):""].filter(Boolean).join(" · "))))||"Збігів немає";
+          out.innerHTML=section("Задачі",(a.value?.tasks||[]).map(task))+section("Проєкти",(a.value?.jobs||[]).map(job))+section("Клієнти",people.map(p=>item("/clients?ref="+encodeURIComponent(p.ref_key),p.name,p.edrpou||p.code)))+section("Товари",(c.value||[]).map(x=>item("/projects?catalog="+encodeURIComponent(x.sku||q),x.name,[x.site,x.sku,x.price?money(x.price):""].filter(Boolean).join(" · "))))||"Збігів немає";
           if([a,b,c].some(x=>x.status==="rejected"))out.append(" Деякі джерела недоступні.");
-          out.onclick=e=>{const el=e.target.closest("[data-person]");if(el)client(people[el.dataset.person].ref_key,()=>search(q)).catch(error)}
         },250)
       };input.oninput();
       input.onkeydown=e=>{if(e.key==="Enter")out.querySelector(".cv-item")?.click()}
@@ -238,13 +154,14 @@
     sb.className = "cvit-sb";
     sb.innerHTML = `
       <a class="sb-brand" href="/crm/"><div class="sb-logo">C</div><div><div class="sb-name">CVIT <span>CRM</span></div><div class="sb-sub">Робочий простір</div></div></a>
-      <nav class="sb-nav">
-        <button class="sb-item cv-tool" data-cvwork="search">Пошук у CRM <kbd>Ctrl K</kbd></button>
+      <button class="sb-fold" type="button"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 4h18v16H3z M9 4v16 M16 9l-3 3 3 3"/></svg></button>
+      <nav class="sb-nav" aria-label="Основна навігація">
+        <button class="sb-item cv-tool" data-cvwork="search"><span class="ic">${icon(MAIN[3])}</span><span>Пошук у CRM</span><kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
-        <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span>Календар</button>
+        <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span><span>Календар</span></button>
         ${me.rights?.chat===false?"":item(MAIN[2])}
         <div class="sb-sec">Робота</div>
-        ${tech||me.rights?.customers===false?"":'<button class="sb-item cv-tool" data-cvwork="clients"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5"/></svg></span>Клієнти</button>'}
+        ${tech||me.rights?.customers===false?"":item(clients)}
         ${item(MAIN[6])}
         ${tech?"":item(MAIN[3])+item(MAIN[5])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
         ${section("warehouse","Склад","M3 21V8l9-5 9 5v13H3z M7 21V11h10v10 M7 15h10")}
@@ -258,11 +175,32 @@
         <button class="sb-out" title="Вийти">⏻</button>
       </div>`;
     sb.querySelectorAll("[data-cvwork]").forEach(b=>b.onclick=()=>{sb.classList.remove("open");workspace(b.dataset.cvwork,me)});
+    sb.querySelectorAll(".sb-item").forEach(el=>{
+      const label=el.querySelector("span:not(.ic)")?.textContent;
+      if(label){el.title=label;el.setAttribute("aria-label",label)}
+      if(el.classList.contains("active"))el.setAttribute("aria-current","page");
+    });
+    const fold=sb.querySelector(".sb-fold");
+    const pref="cvit.compact."+me.id;
+    function compact(flag){
+      document.body.classList.toggle("cvit-compact",flag);
+      fold.title=flag?"Розгорнути меню":"Згорнути меню";
+      fold.setAttribute("aria-label",fold.title);
+      fold.setAttribute("aria-expanded",String(!flag));
+    }
+    try{compact(localStorage.getItem(pref)==="1")}catch{compact(false)}
+    fold.onclick=()=>{
+      const flag=!document.body.classList.contains("cvit-compact");
+      compact(flag);
+      try{localStorage.setItem(pref,flag?"1":"0")}catch{}
+    };
     document.body.prepend(sb);
+    const selected=sb.querySelector(".sb-item.active");
+    if(selected)selected.scrollIntoView({block:"nearest",inline:"nearest"});
     const bd = document.createElement("div");
     bd.className = "cvit-sb-backdrop";
     sb.after(bd);
-    bd.onclick = () => sb.classList.remove("open");
+    bd.onclick = () => {sb.classList.remove("open");tb.querySelector("[data-more]").focus()};
 
     const tb = document.createElement("div");
     tb.className = "cvit-tabbar";
@@ -270,11 +208,16 @@
         ${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`).join("") +
       `<button type="button" data-more><span class="ic">☰</span>Ще</button>`;
     document.body.appendChild(tb);
-    tb.querySelector("[data-more]").onclick = () => sb.classList.add("open");
+    tb.querySelector("[data-more]").onclick = () => {
+      sb.classList.add("open");
+      (selected||sb.querySelector(".sb-brand")).focus();
+    };
+    sb.onkeydown=e=>{if(e.key==="Escape"&&sb.classList.contains("open"))bd.click()};
 
     const themeBtn = sb.querySelector(".sb-theme");
     const themeLabel = () => {
       const light = window.cvitTheme && window.cvitTheme.get() === "light";
+      themeBtn.title=light?"Темна тема":"Світла тема";
       themeBtn.innerHTML = light ? '<span class="ic">🌙</span><span>Темна тема</span>' : '<span class="ic">☀️</span><span>Світла тема</span>';
     };
     themeLabel();
@@ -371,7 +314,7 @@
   }
   function hide() {
     inboxSocket?.close();
-    document.body.classList.remove("cvit-shell");
+    document.body.classList.remove("cvit-shell","cvit-compact");
     document.querySelectorAll(".cvit-sb,.cvit-tabbar,.cvit-sb-backdrop").forEach(x => x.remove());
   }
   function updateBadge() {

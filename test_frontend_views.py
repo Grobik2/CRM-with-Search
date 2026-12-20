@@ -62,3 +62,25 @@ class FrontendViews(unittest.TestCase):
         page.locator(".ins-tools button").click()
         self.assertEqual(page.locator(".ins-job").count(), 2)
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 375)
+
+    def test_clients_directory_and_detail(self):
+        page = self.page
+        customer = {"ref_key": "code:2", "name": "Офіс", "code": "002", "edrpou": "12345678"}
+        page.route("https://crm.test/clients*", lambda r: r.fulfill(
+            content_type="text/html", body='<main id="clients"></main>'))
+        page.route("https://crm.test/api/projects/client/directory*", lambda r: r.fulfill(
+            json={"rows": [customer], "total": 26}))
+        page.route("https://crm.test/api/projects/client/reminders", lambda r: r.fulfill(json=[]))
+        page.route("https://crm.test/api/projects/client?ref=*", lambda r: r.fulfill(json={
+            "partner": customer, "duplicates": [], "notes": [], "jobs": [], "quotes": [],
+            "sales": [], "stats": {"turnover": 0, "profit": None, "covered": 0}}))
+        page.goto("https://crm.test/clients?q=Офіс&page=2")
+        page.add_script_tag(path=ASSETS / "clients.js")
+        page.locator(".cl-row").click()
+        page.wait_for_url("**/clients?*ref=code%3A2")
+        page.add_script_tag(path=ASSETS / "clients.js")
+        page.locator(".cl-profile").wait_for()
+        self.assertEqual(page.locator("h1").inner_text(), "Офіс")
+        page.locator(".cl-back").click()
+        page.wait_for_url("**/clients?*page=2*")
+        self.assertNotIn("ref=", page.url)

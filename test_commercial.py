@@ -356,6 +356,10 @@ class MigrationTest(unittest.TestCase):
         self.assertEqual(onec.search_partners("12345678")[0]["ref_key"], "code:A1")
         self.assertEqual(onec.get_partner("code:A1")["details"]["Телефон"], "101")
         self.assertFalse(onec.search_partners("!!!"))
+        from crm.customers import directory
+        admin = {"role": "admin", "id": 1}
+        self.assertEqual(directory("КАМЕЛІЯ", sort="-code", u=admin)["rows"][0]["code"], "A2")
+        self.assertEqual(directory("9876", u=admin)["total"], 1)
         with store.connect() as pg:
             self.assertEqual(
                 pg.execute("SELECT count(*) AS n FROM partner_directory").fetchone()[
