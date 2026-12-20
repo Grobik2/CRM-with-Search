@@ -29,3 +29,25 @@ prices/
 
 *.cvit
 *.cvit.partial
+
+# Frontend dependencies
+/frontend/node_modules/
+
+# DB Browser for SQLite portable distribution (Windows)
+/DB Browser for SQLite.exe
+/DB Browser for SQLCipher.exe
+/Qt5*.dll
+/libcrypto-1_1-x64.dll
+/libssl-1_1-x64.dll
+/sqlcipher.dll
+/sqlite3.dll
+/translations/qt*.qm
+/bearer/qgenericbearer.dll
+/extensions/formats.dll
+/extensions/math.dll
+/extensions/sqlean.dll
+/iconengines/qsvgicon.dll
+/imageformats/q*.dll
+/platforms/qwindows.dll
+/printsupport/windowsprintersupport.dll
+/styles/qwindowsvistastyle.dll
