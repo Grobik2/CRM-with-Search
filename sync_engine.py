@@ -121,6 +121,9 @@ class PartnerSyncEngine:
     def _init_db(self):
         conn = self._connect()
         cursor = conn.cursor()
+        # Existing searches keep their snapshot while the importer publishes the next catalog.
+        if not hasattr(self, "_stage"):
+            cursor.execute("PRAGMA journal_mode=WAL").fetchone()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,

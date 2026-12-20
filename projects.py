@@ -17,7 +17,7 @@ import os
 import shutil
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import quote, urlsplit
@@ -44,6 +44,12 @@ import sync_engine
 router = APIRouter(prefix="/api/projects")
 user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
+
+# SQLite admits a single writer. Queue chat submissions before opening connections
+# instead of letting concurrent busy handlers repeatedly race for the write lock.
+_chat_writer = threading.Lock()
+# Bound simultaneous materialization of large SQLite row sets in worker threads.
+_bulk_reads = threading.Lock()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS receiving_drafts(oid INTEGER PRIMARY KEY, counts TEXT, author INTEGER, stamp TEXT);
 CREATE TABLE IF NOT EXISTS barcode_map(vendor TEXT, code TEXT, product TEXT, actor INTEGER, PRIMARY KEY(vendor,code));
@@ -394,8 +400,7 @@ def copy_job(jid: int, rev: int, files: bool = False, u=user):
         return result
 
 
-def active_rules():
-    rules = db.q("SELECT * FROM recipes")
+def active_rules(rules):
     if not rules:
         return []
     with partner_index.items() as c:
@@ -419,10 +424,14 @@ def active_rules():
 
 
 @router.get("")
-def overview(u=user):
+def overview(u=user) -> dict:
     rows = []
     tech = u["role"] == "installer"
-    with db.connect() as c:
+    with (nullcontext() if sales_store.DSN else _bulk_reads), db.connect(snapshot_read=True) as c:
+        c.execute("BEGIN")
+        people = [dict(r) for r in c.execute("SELECT id,name,role FROM users WHERE active=1 ORDER BY name")]
+        telegram = c.execute("SELECT 1 FROM dispatch WHERE enabled=1 AND user_id=?", (u["id"],)).fetchone()
+        rules = [] if tech else [dict(r) for r in c.execute("SELECT * FROM recipes")]
         notices = notifications.feed(c, u, recent_only=True)
         for obj in project_views.visible(c, u, True, board=True).values():
             if obj["archived"] and u["role"] != "admin" and obj["owner"] != u["id"]:
@@ -436,12 +445,10 @@ def overview(u=user):
         stages=STAGES,
         role=u["role"],
         uid=u["id"],
-        people=db.q("SELECT id,name,role FROM users WHERE active=1 ORDER BY name"),
+        people=people,
         alerts=notices,
-        telegram=bool(
-            db.q1("SELECT 1 FROM dispatch WHERE enabled=1 AND user_id=?", (u["id"],))
-        ),
-        rules=[] if tech else active_rules(),
+        telegram=bool(telegram),
+        rules=active_rules(rules),
     )
 
 
@@ -995,7 +1002,7 @@ def chat_notify(room, people):
 
 @router.get("/chat")
 def inbox(u=user, preview: bool = False):
-    with db.connect() as c:
+    with (nullcontext() if sales_store.DSN else _bulk_reads), db.connect() as c:
         return project_views.inbox(c,u,preview)
 
 
@@ -1028,13 +1035,13 @@ class Message(BaseModel):
 def send_message(kind: str, target: int, data: Message, u=user):
     if not data.body.strip():
         raise HTTPException(422, "Введіть повідомлення")
-    with db.connect() as c:
+    with (nullcontext() if sales_store.DSN else _chat_writer), db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         room = channel(c, u, kind, target)
         people = chat_members(c, u, kind, target)
         if data.reply is not None:
             check_message(c, room, data.reply)
-        mentions = [uid for uid, name in people.items()
+        mentions = [] if "@" not in data.body else [uid for uid, name in people.items()
                     if uid != u["id"] and re.search(
                         re.escape(f"@{name}#{uid}") + r"(?![0-9])", data.body)]
         mid = c.execute(
@@ -1546,11 +1553,11 @@ def compare_lines(items, lines):
 
 
 @router.get("/orders")
-def procurement(job: int = 0, u=user):
+def procurement(job: int = 0, u=user) -> dict:
     manager(u)
     result = []
     available = []
-    with db.connect(snapshot_read=True) as c:
+    with (nullcontext() if sales_store.DSN else _bulk_reads), db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         if job:
             row, p = read(c, job, u)
@@ -2028,8 +2035,8 @@ def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
 
 
 @router.get("/warehouse")
-def warehouse(u=user):
-    with db.connect(snapshot_read=True) as c:
+def warehouse(u=user) -> list[dict]:
+    with (nullcontext() if sales_store.DSN else _bulk_reads), db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         rows = list(project_views.inventory(c, u))
     warranty_days(rows)
@@ -2045,8 +2052,8 @@ def warranty_days(rows):
 
 
 @router.get("/warehouse/overview")
-def warehouse_overview(u=user):
-    with db.connect(snapshot_read=True) as c:
+def warehouse_overview(u=user) -> dict:
+    with (nullcontext() if sales_store.DSN else _bulk_reads), db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         rows = list(project_views.inventory(c, u))
         tech = u["role"] == "installer"

@@ -202,6 +202,8 @@ async def require_crm_login(request: Request, call_next):
         return await call_next(request)
     who = await asyncio.to_thread(crm_user_from_request, request) if not path.startswith(_OPEN_PATHS) else None
     if who:
+        # Share this request's validated identity with FastAPI dependencies only.
+        request.state.crm_user = who
         rights = who["rights"]
         if (not rights["chat"] and path.startswith(("/api/projects/chat", "/api/projects/groups"))) or (
             not rights["customers"] and (path == "/clients" or path.startswith("/api/projects/client"))

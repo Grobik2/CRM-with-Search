@@ -38,6 +38,10 @@ def create_session(user: dict) -> str:
 
 
 def current_user(request: Request) -> dict:
+    if isinstance(request, Request):
+        verified = getattr(request.state, "crm_user", None)
+        if verified is not None:
+            return verified
     token = request.cookies.get(COOKIE)
     if not token:
         raise HTTPException(401, "Потрібно увійти")

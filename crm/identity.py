@@ -132,8 +132,13 @@ def issue(token, u, expires):
 def resolve(token):
     if not sales_store.DSN:
         return db.q1(
-            USER + """ JOIN sessions s ON s.user_id=u.id
-             WHERE s.token=? AND s.expires_at>? AND u.active=1""",
+            """SELECT u.*,v.version AS auth_version,assignment.value AS assignment_json,
+                       profiles.value AS profiles_json
+               FROM sessions s JOIN users u ON u.id=s.user_id
+               JOIN identity_versions v ON v.user_id=u.id
+               LEFT JOIN kv assignment ON assignment.key='admin.user.'||u.id
+               LEFT JOIN kv profiles ON profiles.key='admin.roles' AND assignment.value IS NOT NULL
+               WHERE s.token=? AND s.expires_at>? AND u.active=1""",
             (token, db.now()),
         )
     with connection() as pg:
