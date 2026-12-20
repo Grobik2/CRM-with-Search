@@ -189,6 +189,42 @@ class WorkspaceFlow(unittest.TestCase):
         text = "".join(p.extract_text() for p in pdf.pages)
         self.assertIn("Seagate", text)
 
+    def test_assign_position_and_reload(self):
+        page = self.page
+        response = page.request.post("/crm/api/users", data=dict(
+            login="test-job", name="Denis", password=secrets.token_urlsafe(), role="member"))
+        self.assertTrue(response.ok)
+        uid = response.json()["id"]
+        self.addCleanup(page.request.patch, f"/crm/api/users/{uid}", data={"active": False})
+        page.goto("/crm/manage")
+        page.locator("#tabs button", has_text="Ролі").click()
+        page.locator('#edit [name="menu"]').select_option("projects")
+        expect(page.locator('#edit [name="title"]')).to_have_value("Проджект-менеджер")
+        page.locator('#edit [name="title"]').fill("Власна назва")
+        page.locator('#edit [name="menu"]').select_option("service")
+        expect(page.locator('#edit [name="title"]')).to_have_value("Власна назва")
+        page.locator("#tabs button", has_text="Працівники").click()
+        page.locator("#person").select_option(str(uid))
+        expect(page.locator("#role optgroup").first.locator("option")).to_have_count(6)
+        page.locator("#role").select_option("job:projects")
+        page.locator('[name="costs"]').uncheck()
+        expect(page.locator("#effective")).to_contain_text("режим монтажника")
+        expect(page.locator('[name="customers"]')).to_be_disabled()
+        page.locator("#edit .save").click()
+        expect(page.locator("#person option:checked")).to_have_text("Denis · Проджект-менеджер")
+        page.reload()
+        expect(page.locator("#person")).to_have_value(str(uid))
+        expect(page.locator("#role")).to_have_value("job:projects")
+        expect(page.locator('[name="costs"]')).not_to_be_checked()
+        page.locator('[name="costs"]').check()
+        expect(page.locator('[name="customers"]')).to_be_checked()
+        page.locator("#role").select_option("job:purchasing")
+        page.locator("#edit .save").click()
+        expect(page.locator("#person option:checked")).to_have_text("Denis · Закупівельник")
+        page.reload()
+        expect(page.locator("#role")).to_have_value("job:purchasing")
+        expect(page.locator('[name="costs"]')).to_be_checked()
+
     def test_service_profile_to_unsent_dm(self):
         page = self.page
         password = secrets.token_urlsafe()
@@ -213,6 +249,9 @@ class WorkspaceFlow(unittest.TestCase):
         with page.expect_response("**/api/manage/users/"+str(uid)) as saved:
             page.locator("#edit .save").click()
         self.assertTrue(saved.value.ok)
+        expect(page.locator("#person option:checked")).to_contain_text("Сервіс магазинів")
+        page.reload()
+        expect(page.locator("#role")).to_have_value(key)
         self.assertTrue(page.request.post("/crm/api/logout").ok)
         page.goto("/crm/")
         page.locator("#loginForm [name=login]").fill("service-test")
@@ -424,6 +463,7 @@ class WorkspaceFlow(unittest.TestCase):
         page = self.page
         page.set_viewport_size({"width": 375, "height": 812})
         page.locator('.cvit-tabbar a[href="/search"]').click()
+        page.wait_for_url("**/search", wait_until="load")
         page.locator("#q").fill("ST4000VX016")
         page.locator("#q").press("Enter")
         page.get_by_text("Seagate SkyHawk", exact=False).first.wait_for()

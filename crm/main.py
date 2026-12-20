@@ -217,15 +217,18 @@ def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.curr
 
 @app.get("/api/users")
 async def list_users(u=Depends(auth.current_user)):
-    rows = work.q("""SELECT u.*,
+    rows = work.q("""SELECT u.*, policy.value AS policy,
                    (SELECT dm_chat_id IS NOT NULL FROM tg_users g WHERE g.id=u.tg_user_id) AS bot_started
-                   FROM users u ORDER BY u.active DESC, u.name""")
+                   FROM users u LEFT JOIN kv policy ON policy.key='admin.user.'||u.id
+                   ORDER BY u.active DESC, u.name""")
     if u["role"] != "admin":
         # співробітнику потрібен лише список людей, щоб передати задачу
         return [{"id": r["id"], "name": r["name"], "active": r["active"], "avatar_url": db.avatar_url(r)}
                 for r in rows if r["active"]]
     counts = {r["assignee_id"]:r["n"] for r in work.q("SELECT assignee_id,count(*) n FROM tasks WHERE status!='done' GROUP BY assignee_id")}
-    return [{**auth.public_user(r), "open_tasks": counts.get(r["id"],0), "bot_started": bool(r["bot_started"])}
+    profiles = administration.get("roles", {})
+    return [{**auth.public_user(r), "profile_name": administration.profile_name(r, profiles),
+             "open_tasks": counts.get(r["id"],0), "bot_started": bool(r["bot_started"])}
             for r in rows]
 
 

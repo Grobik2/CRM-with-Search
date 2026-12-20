@@ -40,6 +40,29 @@ class Role(Rights):
     name: str = Field(min_length=1, max_length=48)
 
 
+# Stable IDs cannot collide with the hexadecimal keys of company profiles.
+POSITIONS = {
+    "job:" + menu: Role(name=name, menu=menu, costs=menu != "installer",
+                        customers=menu != "installer").model_dump()
+    for menu, name in (
+        ("projects", "Проджект-менеджер"), ("service", "Сервіс-менеджер"),
+        ("purchasing", "Закупівельник"), ("installer", "Монтажник"),
+        ("estimator", "Кошторисник"), ("accounting", "Бухгалтер"),
+    )
+}
+
+
+def assigned_profile(profiles, key):
+    return POSITIONS.get(key) or profiles.get(key, {})
+
+
+def profile_name(user, profiles):
+    if user["role"] == "admin":
+        return None
+    policy = json.loads(user.get("policy") or "{}")
+    return assigned_profile(profiles, policy.get("role")).get("name")
+
+
 class Assignment(BaseModel):
     role: str = ""
     restrict: Rights = Field(default_factory=Rights)
@@ -86,7 +109,7 @@ def panel(u=admin):
         raw=user.pop("policy")
         user["assignment"] = json.loads(raw) if raw else Assignment().model_dump()
     return dict(
-        profile=profile(), logo=get("logo", ""), users=users, roles=get("roles", {})
+        profile=profile(), logo=get("logo", ""), users=users, roles=get("roles", {}), positions=POSITIONS
     )
 
 
@@ -160,7 +183,7 @@ def assign(uid: int, data: Assignment, u=admin):
     target = db.q1("SELECT name,role FROM users WHERE id=?", (uid,))
     if not target or target["role"] == "admin":
         raise HTTPException(400, "Оберіть працівника без прав адміністратора")
-    if data.role and data.role not in get("roles", {}):
+    if data.role and not assigned_profile(get("roles", {}), data.role):
         raise HTTPException(404, "Роль не знайдено")
     save("user." + str(uid), data.model_dump(), u, "Змінено доступ — " + target["name"])
     return {"ok": True}

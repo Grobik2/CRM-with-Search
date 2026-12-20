@@ -121,7 +121,7 @@
     customers: "Історія клієнтів і продажі",
     costs: "Закупівельні ціни та прибуток",
   };
-  function checks(v, cap = {}) {
+  function checks(v, cap = null) {
     return (
       Object.entries(rights)
         .map(
@@ -129,14 +129,14 @@
             '<label class="tick"><input type="checkbox" name="' +
             k +
             '" ' +
-            (v[k] !== false && cap[k] !== false ? "checked " : "") +
-            (cap[k] === false ? "disabled " : "") +
+            (v[k] !== false && cap?.[k] !== false ? "checked " : "") +
+            (cap?.[k] === false ? "disabled " : "") +
             ">" +
             label +
             "</label>",
         )
         .join("") +
-      '<p class="muted">Без доступу до цін працівник працює в режимі монтажника. Редагування кошторисів, закупівлі та історія клієнтів недоступні. Вміст вкладених файлів не змінюється.</p>'
+      (cap ? "" : '<p class="muted">Без доступу до цін працівник працює в режимі монтажника. Редагування кошторисів, закупівлі та історія клієнтів недоступні. Вміст вкладених файлів не змінюється.</p>')
     );
   }
   function permissions(form, prior = {}) {
@@ -151,7 +151,7 @@
   }
   function roles(key = "") {
     panel.innerHTML =
-      '<h2>Профілі доступу</h2><p>Профіль звужує права базової ролі. Зміни стосуються всіх працівників із цим профілем.</p><select id="role" aria-label="Профіль"><option value="">+ Нова роль</option>' +
+      '<h2>Профілі доступу</h2><p>Готові посади можна призначити одразу на вкладці «Працівники». Тут створюйте власні профілі. Зміна профілю діє на всіх, кому його призначено.</p><select id="role" aria-label="Профіль"><option value="">+ Нова роль</option>' +
       options(Object.entries(data.roles).map(([k, r]) => [k, r.name])) +
       '</select><form id="edit" style="margin-top:16px"></form>';
     const select = $("#role"),
@@ -164,13 +164,18 @@
         escape(r.name) +
         '"></label>' +
         '<label>Меню за посадою<select name="menu">' +
-        options([["auto","За базовою роллю"], ["projects","Проджект-менеджер"],
-          ["service","Сервіс-менеджер"], ["purchasing","Закупівельник"],
-          ["installer","Монтажник"], ["estimator","Кошторисник"], ["accounting","Бухгалтер"]]) +
+        options([["auto","За базовою роллю"], ...Object.values(data.positions).map(p=>[p.menu,p.name])]) +
         '</select></label><p class="muted">Визначає перші розділи й нижню панель на телефоні. Права доступу задаються нижче. У режимі монтажника діє меню монтажника. Фінанси доступні лише адміністраторам.</p>' +
         checks(r) +
         '<button class="save">Зберегти роль</button>';
-      form.elements.menu.value = r.menu || "auto";
+      const {menu, title} = form.elements;
+      menu.value = r.menu || "auto";
+      let suggested = "";
+      menu.onchange = () => {
+        if (select.value || (title.value.trim() && title.value !== suggested)) return;
+        suggested = menu.value === "auto" ? "" : menu.selectedOptions[0].text;
+        title.value = suggested;
+      };
     };
     select.onchange();
     form.onsubmit = handle(async () => {
@@ -183,7 +188,13 @@
       notify("Роль збережено");
     });
   }
-  function staff() {
+  function staff(selected) {
+    const profiles = {...data.positions, ...data.roles};
+    const label = u => [
+      u.name,
+      profiles[u.assignment.role]?.name || (u.role === "installer" ? "Монтажник" : "Менеджер"),
+      ...(!u.active ? ["вимкнено"] : []),
+    ].join(" · ");
     const users = data.users.filter((u) => u.role !== "admin");
     if (!users.length) {
       panel.textContent =
@@ -191,45 +202,60 @@
       return;
     }
     panel.innerHTML =
-      '<h2>Індивідуальний доступ</h2><p>Права адміністратора тут не змінюються. Сірі перемикачі обмежені профілем або базовою роллю.</p><div class="grid"><label>Працівник<select id="person">' +
-      options(
-        users.map((u) => [
-          u.id,
-          u.name +
-            " · " +
-            (u.role === "installer" ? "монтажник" : "менеджер") +
-            (u.active ? "" : " · вимкнено"),
-        ]),
-      ) +
-      '</select></label><label>Профіль<select id="role"><option value="">Базові права</option>' +
-      options(Object.entries(data.roles).map(([k, r]) => [k, r.name])) +
+      '<h2>Посада та доступ</h2><p>Оберіть готову посаду або профіль компанії та збережіть доступ. Індивідуальні обмеження залишаються чинними.</p><div class="grid"><label>Працівник<select id="person">' +
+      options(users.map(u => [u.id, label(u)])) +
+      '</select></label><label>Посада або профіль<select id="role"><option value="">Базові права</option>' +
+      '<optgroup label="Готові посади">' + options(Object.entries(data.positions).map(([k,r])=>[k,r.name])) + '</optgroup>' +
+      (Object.keys(data.roles).length ? '<optgroup label="Профілі компанії">' + options(Object.entries(data.roles).map(([k,r])=>[k,r.name])) + '</optgroup>' : '') +
       '</select></label></div><form id="edit" style="margin-top:20px"></form>';
     const person = $("#person"),
       role = $("#role"),
       form = $("#edit"),
       user = () => users[person.selectedIndex];
-    role.onchange = () => {
-      const cap = { ...data.roles[role.value] };
+    let draft;
+    function draw() {
+      const cap = {...profiles[role.value]};
       if (user().role === "installer") cap.costs = false;
-      if (cap.costs === false) cap.customers = false;
-      form.innerHTML =
-        checks(user().assignment.restrict, cap) +
-        '<button class="save">Зберегти доступ</button>';
-    };
+      const limited = cap.costs === false || draft.costs === false;
+      if (limited) cap.customers = false;
+      form.innerHTML = checks(draft, cap) +
+        '<p id="effective" role="status"></p><button class="save">Зберегти доступ</button>';
+      const reason = user().role === "installer" ? "Базові права монтажника" :
+        cap.costs === false ? "Обмеження профілю" : "Вимкнено доступ до закупівельних цін";
+      $("#effective").textContent = limited
+        ? reason + ". Діє режим монтажника. Закупівлі та історія клієнтів недоступні."
+        : "Базові права менеджера. Фінанси доступні лише адміністраторам.";
+      form.onchange = event => {
+        draft = permissions(form, draft);
+        if (event.target.name === "costs") {
+          draw();
+          form.elements.costs.focus();
+        }
+      };
+    }
+    role.onchange = draw;
     person.onchange = () => {
+      history.replaceState(null, "", "#staff-" + user().id);
       role.value = user().assignment.role;
-      role.onchange();
+      draft = {...user().assignment.restrict};
+      draw();
     };
+    if (users.some(u => String(u.id) === selected)) person.value = selected;
     person.onchange();
     form.onsubmit = handle(async () => {
-      const payload = {
-        role: role.value,
-        restrict: permissions(form, user().assignment.restrict),
-      };
       const u = user();
-      await api("/users/" + u.id, "PUT", payload);
-      u.assignment = payload;
-      notify("Доступ оновлено");
+      const payload = {role: role.value, restrict: permissions(form, draft)};
+      person.disabled = role.disabled = true;
+      form.inert = true;
+      try {
+        await api("/users/" + u.id, "PUT", payload);
+        u.assignment = payload;
+        person.selectedOptions[0].text = label(u);
+        notify("Збережено · " + label(u));
+      } finally {
+        person.disabled = role.disabled = false;
+        form.inert = false;
+      }
     });
   }
   function license(info) {
@@ -453,9 +479,17 @@
   titles.forEach((title, i) => {
     const b = document.createElement("button");
     b.textContent = title;
-    b.onclick = () => show(i);
+    b.onclick = () => {
+      if (location.hash.startsWith("#staff-")) history.replaceState(null, "", location.pathname + location.search);
+      show(i);
+    };
     tabs.append(b);
   });
-  window.addEventListener("hashchange", () => show(location.hash === "#monitor" ? 7 : location.hash === "#license" ? 6 : 0));
-  show(location.hash === "#monitor" ? 7 : location.hash === "#license" ? 6 : 0);
+  function openTab() {
+    const match = location.hash.match(/^#staff-(\d+)$/);
+    if (match) return show(2, match[1]);
+    return show(location.hash === "#monitor" ? 7 : location.hash === "#license" ? 6 : 0);
+  }
+  window.addEventListener("hashchange", openTab);
+  openTab();
 })();
