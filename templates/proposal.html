@@ -92,7 +92,7 @@
     {% if project %}<b>{{ project.name|e }}</b><span role="status" id="projectState">Версія {{ project.rev }}</span>
     {% else %}<b>Локальна чернетка</b>{% endif %}
     <button type="button" id="saveNow" class="btn small{% if not project %} hidden{% endif %}">Зберегти</button>
-    <button type="button" id="asJob" class="btn small">{% if project %}Зберегти копію{% else %}Зберегти як проєкт{% endif %}</button>
+    <button type="button" id="asJob" class="btn small{% if can_create is false %} hidden{% endif %}">{% if project %}Зберегти копію{% else %}Зберегти як проєкт{% endif %}</button>
     <button type="button" id="appendDraft" class="btn small{% if not project %} hidden{% endif %}">Додати з чернетки</button>
     <button type="button" id="suggest" class="btn small">Підібрати роботи й матеріали</button>
   </div>

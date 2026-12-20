@@ -496,6 +496,9 @@ def active_user(uid: int) -> dict:
 
 @app.post("/api/tasks")
 async def create_task(data: TaskIn, u=Depends(auth.current_user)):
+    access.require_action(u, "task_create")
+    if data.assignee_id and data.assignee_id != u["id"]:
+        access.require_action(u, "task_assign")
     if data.priority not in PRIORITIES or data.status not in STATUSES:
         raise HTTPException(400, "Невірний статус або пріоритет")
     assignee_id = data.assignee_id
@@ -572,6 +575,7 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
 
     new_assignee = f.pop("assignee_id", old["assignee_id"])
     if new_assignee != old["assignee_id"]:
+        access.require_action(u, "task_assign")
         if new_assignee is None:
             if not is_admin(u):
                 raise HTTPException(400, "Оберіть, кому передати задачу")
@@ -620,6 +624,7 @@ class TransferIn(BaseModel):
 @app.post("/api/tasks/transfer")
 async def transfer_tasks(data: TransferIn, u=Depends(auth.current_user)):
     """Передати одну або кілька задач іншому співробітнику (наприклад, коли не виходиш на роботу)."""
+    access.require_action(u, "task_assign")
     to_user = active_user(data.to_user_id)
     reason = (data.reason or "").strip()
     done, skipped = [], []

@@ -13,6 +13,7 @@ const money = (x) =>
   x == null
     ? "Неповні дані"
     : Number(x).toLocaleString("uk-UA", { maximumFractionDigits: 2 }) + " ₴";
+const permitted = key => state?.rights?.[key] !== false;
 const btn = (label, fn, cls = "") =>
   `<button class="${cls}" data-fn="${fn}">${esc(label)}</button>`;
 const panel = (html) => `<section class="panel">${html}</section>`;
@@ -67,7 +68,7 @@ async function reload() {
   state = await api();
   tech = state.role === "installer";
   admin = state.role === "admin";
-  $("#create").hidden = tech || !!state.license?.readonly;
+  $("#create").hidden = tech || !permitted("project_create") || !!state.license?.readonly;
   const tabs = [
     ["list", "Проєкти"],
     ...(included("chat") ? [["chat", "Чати"]] : []),
@@ -136,7 +137,7 @@ function list() {
           (j) =>
             `<div class="line"><strong>${esc(j.name)}<small>№${j.id} · ${esc(byId(j.lead))} · v${j.rev}</small></strong>
       <span class="badge">${state.stages[j.stage]}</span>${tech ? "" : money(j.total)}
-      ${j.archived ? btn("Відновити", "restore:" + j.id) : btn("Відкрити", "open:" + j.id)}</div>`,
+      ${j.archived ? (permitted("project_archive") ? btn("Відновити", "restore:" + j.id) : "") : btn("Відкрити", "open:" + j.id)}</div>`,
         )
         .join("") || '<p class="muted">Список порожній</p>';
   }
@@ -162,7 +163,7 @@ async function detail(id) {
   else {
     const f = p.finance;
     html +=
-      `<div class="actions"><a class="action primary" href="/proposal?project=${id}">Редагувати КП · v${p.rev}</a>${btn("Закупівлі", "buy:" + id)}${btn("Копіювати", "copy")}${owner ? btn("У кошик", "trash") : ""}</div>` +
+      `<div class="actions">${permitted("project_edit") ? `<a class="action primary" href="/proposal?project=${id}">Редагувати КП · v${p.rev}</a>` : ""}${btn("Закупівлі", "buy:" + id)}${permitted("project_create") ? btn("Копіювати", "copy") : ""}${owner && permitted("project_archive") ? btn("У кошик", "trash") : ""}</div>` +
       tiles([
         ["Товари", money(f.goods)],
         ["Роботи", money(f.work)],
@@ -216,7 +217,7 @@ async function detail(id) {
           p.versions
             .map(
               (v) =>
-                `<div class="line"><strong>v${v.rev} · ${esc(byId(v.author))}<small>${esc(v.stamp)}</small></strong>${v.rev === p.rev ? "Поточна" : btn("Відновити", "version:" + v.rev)}</div>`,
+                `<div class="line"><strong>v${v.rev} · ${esc(byId(v.author))}<small>${esc(v.stamp)}</small></strong>${v.rev === p.rev ? "Поточна" : !permitted("project_edit") ? "" : btn("Відновити", "version:" + v.rev)}</div>`,
             )
             .join("") +
           "</details>",
@@ -235,6 +236,14 @@ async function detail(id) {
       )
       .join(""));
   drawFiles(p.files);
+  if (!permitted("project_edit")) {
+    screenEl.querySelectorAll("#name,#stage,#lead,#expires,#travel,#expenses,.team,[data-fn=save]")
+      .forEach(el => el.disabled = true);
+  }
+  if (!permitted("project_files")) {
+    $("#camera").closest("label").hidden = $("#file").hidden = true;
+    return;
+  }
   $("#camera").onchange = $("#file").onchange = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -501,7 +510,7 @@ async function action(code) {
   if (op === "buy") return purchases(id);
   if (op === "copy") {
     const files =
-      !!current.files.length &&
+      permitted("project_files") && !!current.files.length &&
       confirm(
         "Додати до копії також усі вкладення? Натисніть «Скасувати», щоб скопіювати лише кошторис.",
       );
@@ -603,7 +612,7 @@ async function action(code) {
         )
         .join("") +
       '<div id="compat" class="panel"></div>' +
-      btn("Створити з вибраних", "assemble");
+      (permitted("project_create") ? btn("Створити з вибраних", "assemble") : "");
     const verify = () => {
       let channels = 0,
         ports = 0,
@@ -1500,8 +1509,8 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
   screenEl.innerHTML =
     `<div class="row"><h2>${j ? esc(j.name) : "Замовлення постачальникам"}</h2>
       <div>${j ? btn("До проєкту", "open:" + job) : btn("Обрати проєкт", "tab:list")} <button id="poCheck">Прийняти за ТТН</button></div></div>
-      <p class="muted">Після погодження проєкту CRM формує внутрішні чернетки. Надсилайте замовлення постачальникам окремо.</p>` +
-    (d.available.length
+      <p class="muted">${permitted("order_create") ? "Після погодження проєкту CRM формує внутрішні чернетки. Надсилайте замовлення постачальникам окремо." : "Створення замовлень і чернеток вимкнено у правах доступу."}</p>` +
+    (permitted("order_create") && d.available.length
       ? `<details class="panel po-add" ${!d.orders.length ? "open" : ""}>
       <summary>До закупівлі · ${d.available.length} поз. ${pending.length < d.available.length ? "· Перевірте ціни та постачальників" : ""}</summary>
       ${d.approved && pending.length ? '<button class="primary" id="poPrepare">Створити чернетки за постачальниками</button>' : ""}
@@ -1514,6 +1523,7 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
         .join("")}</details>`
       : "") +
     `<div class="po-layout"><cvit-orders></cvit-orders><div id="shipments"></div></div>`;
+  $("#poCheck").hidden = !permitted("receive");
   $("#poCheck").onclick = () => {
     if (
       !$("#shipments [data-busy]") &&
@@ -1575,7 +1585,7 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
       return true;
     }
     const counted = x.lines.filter((_, i) => x.remaining[i] === 0).length;
-    const canCount =
+    const canCount = permitted("receive") &&
       x.status !== 4 &&
       !x.posted &&
       /^[0-9]{14}$/.test((x.tracking || "").replace(/\s/g, ""));
@@ -1606,7 +1616,7 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
       <button data-resume="${x.id}" ${canCount ? "" : "hidden"}>${x.draft ? "Відновити підрахунок" : x.partial ? "Прийняти залишок" : "Звірити за ТТН"}</button>`
       }</div>
       ${x.watch ? `<p data-np>Нова пошта · ${esc(x.watch.status || "Очікується перевірка")} · ${esc(x.watch.checked)}</p>` : ""}
- <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
+ <form data-order="${x.id}"><fieldset style="border:0;padding:0;min-width:0" ${x.status === 4 || !permitted("order_edit") ? "disabled" : ""}><div class="grid"><label>Статус<select name="status">${options(
    d.states.map((name, id) => ({ name, id })),
    x.status,
  )}</select></label>
@@ -1617,7 +1627,9 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
  <small>Сканування та Enter одразу зберігають ТТН і вмикають Нову пошту.</small><output style="display:block" aria-live="polite"></output></div>
  <div><label><input type="checkbox" name="nova" ${x.watch ? "checked" : ""}> Нова пошта · відстежувати ТТН</label><small>${d.nova_ready ? "Перевірка кожні 5 хв для замовлених та відправлених" : "Потрібен NOVA_POSHTA_API_KEY у .env"}</small>
  <label>Примітка<input name="note" maxlength="500" value="${esc(x.note)}"></label></div></div>
- <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`);
+ <small>${esc(byId(x.actor))} · ${esc(x.updated)}</small> ${x.status === 4 || !permitted("order_edit") ? "" : '<button class="primary">Зберегти</button>'}</fieldset></form>`);
+    if (!permitted("receive") && x.status !== 3)
+      box.querySelector('select[name=status] option[value="3"]').disabled = true;
     const prices = box.querySelector("[data-check-price]");
     if (prices)
       prices.onclick = async () => {
@@ -1795,7 +1807,7 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
           )
         )
           return;
-        const post_all = form.get("status") === "3" && !x.posted;
+        const post_all = permitted("receive") && form.get("status") === "3" && !x.posted;
         if (
           post_all &&
           !confirm(
@@ -1845,6 +1857,8 @@ async function warehouse() {
   window.mountWarehouse(screenEl.firstElementChild, data, {
     api,
     tech,
+    canEdit: permitted("stock_edit"),
+    canReceive: permitted("receive"),
     people: state.people,
     byId,
     receive: receiving,

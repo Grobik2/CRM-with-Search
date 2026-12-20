@@ -464,6 +464,8 @@ $('#loginForm').onsubmit = async e => {
 async function start(){
   try { S.me = await api('/me'); } catch { return; }
   S.users = [];
+  $('#newTaskBtn').classList.toggle('hidden', S.me.rights?.task_create === false);
+  $('#passAllBtn').classList.toggle('hidden', S.me.rights?.task_assign === false);
   $('#newTaskBtn').disabled = true;
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#who').textContent = S.me.name;
@@ -629,6 +631,8 @@ function userOptions(sel, exclude, mustChoose){
     S.users.filter(u=>(u.active || u.id===sel) && u.id!==exclude).map(u=>`<option value="${u.id}" ${u.id===sel?'selected':''}>${esc(u.name)}</option>`).join('');
 }
 function assigneeField(t){
+  if (S.me.rights?.task_assign === false)
+    return `<input disabled value="${esc(t.id ? t.assignee_name || 'Без виконавця' : S.me.name)}">`;
   if (!t.id) return `<select name="assignee_id" required>${userOptions(t.assignee_id ?? null, null, true)}</select>`;
   if (S.me.role==='admin') return `<select name="assignee_id">${userOptions(t.assignee_id ?? null)}</select>`;
   return `<div style="display:flex;gap:6px;align-items:center"><input value="${esc(t.assignee_name||'—')}" disabled>

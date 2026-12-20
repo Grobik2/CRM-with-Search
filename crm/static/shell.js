@@ -558,7 +558,7 @@
         </section>
         <section class="cal-agenda"><div class="cal-summary" aria-live="polite"></div>
           <div class="cal-events"></div>
-          ${me.license?.readonly?"":`<form class="cal-add">
+          ${me.license?.readonly||me.rights?.task_create===false?"":`<form class="cal-add">
             <label>Тип<select name="type"><option>Зустріч</option><option>Монтаж</option><option>Задача</option></select></label>
             <label>Час<input type="time" name="time"></label>
             <input aria-label="Назва події" required maxlength="250" name="title" placeholder="Що запланувати для себе?">

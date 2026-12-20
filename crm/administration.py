@@ -33,6 +33,17 @@ class Rights(BaseModel):
     chat: bool = True
     customers: bool = True
     costs: bool = True
+    task_create: bool = True
+    task_assign: bool = True
+    task_delete: bool = True
+    project_create: bool = True
+    project_edit: bool = True
+    project_archive: bool = True
+    project_files: bool = True
+    order_create: bool = True
+    order_edit: bool = True
+    receive: bool = True
+    stock_edit: bool = True
 
 
 class Role(Rights):

@@ -112,7 +112,19 @@ def exercise_accounts(case):
     )
     me = worker.get("/api/me").json()
     case.assertEqual(me["role"], "installer")
-    case.assertFalse(any(me["rights"].values()))
+    case.assertEqual({k for k, v in me["rights"].items() if v},
+                     {"task_create", "task_assign", "task_delete", "project_files"})
+    custom = admin.put("/api/manage/roles", json={
+        "name": "Оцінка", "order_create": False, "task_assign": False,
+    }).json()["key"]
+    case.assertEqual(admin.put(endpoint, json={"role": custom, "restrict": {
+        "task_create": False, "project_edit": False, "order_create": True,
+    }}).status_code, 200)
+    rights = worker.get("/api/me").json()["rights"]
+    for key in ("task_create", "task_assign", "order_create", "project_edit"):
+        case.assertFalse(rights[key])
+    case.assertTrue(rights["costs"])
+    case.assertEqual(worker.post("/api/tasks", json={"title":"Test"}).status_code, 403)
     case.assertEqual(
         admin.put("/api/manage" + path.removeprefix("/api"), json={}).status_code, 200
     )
