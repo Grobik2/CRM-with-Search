@@ -5,6 +5,8 @@ import json
 import math
 import os
 import re
+import socket
+import ssl
 import threading
 import time
 from urllib.parse import quote, urlencode, urlsplit
@@ -34,7 +36,21 @@ _next = 0.0
 _auth_pause = 0.0
 
 
+class TransportError(BrainError):
+    """Transient read failure, without the request URL or session identifier."""
+
+
 def _request(method, path, form=None):
+    for attempt in range(2):
+        try:
+            return _send(method, path, form)
+        except TransportError:
+            if method != "GET" or attempt:
+                raise
+            time.sleep(0.5)
+
+
+def _send(method, path, form):
     # SID appears in the URL. Avoid URL logging, redirects and proxy inheritance.
     global _next
     # Only fixed route names are safe to report. Never print SID, URL or response.
@@ -45,18 +61,31 @@ def _request(method, path, form=None):
         _next = time.monotonic() + 0.36
         conn = HTTPSConnection("api.brain.com.ua", timeout=15)
         try:
-            conn.request(method, "/" + path, urlencode(form) if form else None,
-                         {"Content-Type": "application/x-www-form-urlencoded"} if form else {})
+            headers = {"Accept": "application/json", "User-Agent": "CVIT-CRM/1.0",
+                       "Connection": "close"}
+            if form:
+                headers["Content-Type"] = "application/x-www-form-urlencoded"
+            step = "підключення"
+            conn.request(method, "/" + path, urlencode(form) if form else None, headers)
+            step = "очікування заголовків"
             response = conn.getresponse()
+            step = "читання відповіді"
             if response.status == 429:
                 _next = time.monotonic() + 2
                 raise BrainError(f"{label} HTTP 429 · Повторіть пізніше.")
             status = response.status
             if status != 200 and not 400 <= status < 500:
                 raise BrainError(f"{label} HTTP {status}")
-            raw = response.read(16 * 1024 * 1024)
-        except (OSError, HTTPException, ValueError):
-            raise BrainError(f"{label} · Немає відповіді через HTTPS") from None
+            cap = 16 * 1024 * 1024
+            raw = response.read(cap + 1)
+            if len(raw) > cap:
+                raise BrainError(f"{label} · Завелика відповідь")
+        except ssl.SSLError as exc:
+            raise BrainError(f"{label} · TLS · {type(exc).__name__}") from None
+        except (OSError, HTTPException, ValueError) as exc:
+            reason = ("тайм-аут" if isinstance(exc, TimeoutError) else
+                      "DNS" if isinstance(exc, socket.gaierror) else type(exc).__name__)
+            raise TransportError(f"{label} · {step} · {reason}") from None
         finally:
             conn.close()
     try:
@@ -141,12 +170,30 @@ class Catalog:
 
     def find_exact(self, sku, report):
         # Bound the interactive fallback even if the directory is very large.
-        _, roots = self.categories()
-        deadline = time.monotonic() + 20
-        for root in roots:
+        names, roots = self.categories()
+        # Narrow queries first for common Seagate/WD hard drive part numbers.
+        priority = []
+        if re.match(r"^(ST|WD)\d", sku, re.I):
+            priority = [key for key, name in names.items()
+                        if re.search(r"жорстк.*диск|жестк.*диск|\bhdd\b", name, re.I)][:3]
+        order = list(dict.fromkeys(priority + roots))
+        deadline = time.monotonic() + 45
+        last_failure = None
+        failures = 0
+        for root in order:
             if time.monotonic() > deadline:
+                if last_failure:
+                    raise last_failure
                 raise BrainError("Brain GET products · Перевірено лише частину категорій")
-            page = self.get(f"products/{root}", search=sku, limit=100)
+            try:
+                page = self.get(f"products/{root}", search=sku, limit=20)
+            except TransportError as exc:
+                failures += 1
+                last_failure = TransportError(f"{exc} · категорія {root}")
+                if failures >= 2:
+                    raise last_failure from None
+                report(str(last_failure))
+                continue
             if not isinstance(page, dict) or not isinstance(page.get("list"), list):
                 raise BrainError("Brain GET products · Невідомий формат каталогу")
             for row in page["list"]:
@@ -156,6 +203,8 @@ class Catalog:
                        for k in ("articul", "product_code")):
                     report("Brain GET products OK · точний збіг")
                     return row
+        if last_failure:
+            raise last_failure
         raise BrainError("Brain GET products · Точний збіг серед перевірених позицій не знайдено")
 
     def pages(self):

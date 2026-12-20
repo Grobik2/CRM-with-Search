@@ -94,6 +94,15 @@ def _stock_rank(value):
     return 2 if "менше 5" in status or "закінчується" in status else 6
 
 
+class SyncStopped(Exception):
+    """The server requested shutdown before the live catalog was updated."""
+
+
+def _check_stop(stop):
+    if stop is not None and stop.is_set():
+        raise SyncStopped()
+
+
 class PartnerSyncEngine:
     def _connect(self):
         conn = sqlite3.connect(getattr(self, "_stage", DB_PATH), timeout=30)
@@ -155,7 +164,8 @@ class PartnerSyncEngine:
         import asyncio
         await asyncio.to_thread(self._load_all_prices)
 
-    def _load_all_prices(self):
+    def _load_all_prices(self, stop=None):
+        _check_stop(stop)
         xlsx_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx")))
         xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
         xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
@@ -190,10 +200,13 @@ class PartnerSyncEngine:
                     previous = live.execute("SELECT count(*) FROM products WHERE site_name='Brain'").fetchone()[0]
                 try:
                     stage._init_db()
-                    count = stage._load_brain_api()
+                    count = stage._load_brain_api(stop)
                     if not count or count < previous * 0.7:
                         raise brain_api.BrainError("Підозріло малий каталог")
+                except SyncStopped:
+                    raise
                 except Exception as exc:
+                    _check_stop(stop)
                     reason = str(exc) if isinstance(exc, brain_api.BrainError) else "Помилка імпорту"
                     logger.warning("Brain API: %s", reason)
                     if previous:
@@ -209,6 +222,7 @@ class PartnerSyncEngine:
                     jobs = [job for job in jobs if job[0] != "Brain"]
                     batches["Brain"] = [stage._stage]
             for i,(group,method,arg) in enumerate(jobs):
+                _check_stop(stop)
                 stage = copy.copy(self)
                 stage._stage = os.path.join(td, str(i)+".db")
                 try:
@@ -221,6 +235,7 @@ class PartnerSyncEngine:
                 except Exception:
                     logger.exception("Не вдалося оновити %s",group)
                     failures.append(group)
+            _check_stop(stop)
             # Avoid incomplete replacement when a supplier spans multiple files.
             with closing(self._connect()) as live, live:
                 live.execute("BEGIN IMMEDIATE")
@@ -419,15 +434,17 @@ class PartnerSyncEngine:
         print(f"Мегатек: завантажено {len(batch)} товарів")
         return len(batch)
 
-    def _load_brain_api(self):
+    def _load_brain_api(self, stop=None):
         from contextlib import closing
         count = 0
         with closing(self._connect()) as conn, conn, brain_api.Catalog() as api:
             for rows in api.pages():
+                _check_stop(stop)
                 conn.executemany(
                     "INSERT INTO products(sku,name,site_name,price,in_stock,url,characteristics,category) "
                     "VALUES(?,?,?,?,?,?,?,?)", rows)
                 count += len(rows)
+                _check_stop(stop)
         return count
 
     def _load_brain_xlsx(self, filepath):

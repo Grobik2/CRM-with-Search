@@ -20,7 +20,7 @@ from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from sync_engine import PartnerSyncEngine, PRICES_DIR, AI_MODEL, AI_URL
+from sync_engine import SyncStopped, PartnerSyncEngine, PRICES_DIR, AI_MODEL, AI_URL
 from offer_review import ReviewRequest, review
 from web_search_util import search_web, format_web_context
 from html_price_compare import (
@@ -235,6 +235,11 @@ async def _crm_start():
 
 @app.on_event("shutdown")
 async def _crm_stop():
+    _sync_stop.set()
+    worker = getattr(app.state, "price_worker", None)
+    if worker is not None:
+        await asyncio.to_thread(worker.join)
+        app.state.price_worker = None
     app.state.maintenance.cancel()
     await asyncio.gather(app.state.maintenance,return_exceptions=True)
     await crm_shutdown()
@@ -242,6 +247,7 @@ security = HTTPBasic()
 engine = PartnerSyncEngine()
 last_sync_info = {"ok": None, "message": "Ще не синхронізовано", "at": None, "products": 0}
 _sync_lock = threading.Lock()
+_sync_stop = threading.Event()
 
 
 def run_sync(source: str = "manual") -> dict:
@@ -253,7 +259,7 @@ def run_sync(source: str = "manual") -> dict:
             "products": last_sync_info.get("products") or 0,
         }
     try:
-        failures = engine._load_all_prices()
+        failures = engine._load_all_prices(stop=_sync_stop)
         projects.observe(engine)
         message = "Збережено попередні прайси: " + ", ".join(failures) if failures else f"OK ({source})"
         if failures:
@@ -271,6 +277,8 @@ def run_sync(source: str = "manual") -> dict:
             "products": count,
             "at": last_sync_info["at"],
         }
+    except SyncStopped:
+        return {"ok": False, "message": "Оновлення зупинено разом із сервером"}
     except Exception as e:
         projects.sync_alert("Не вдалося оновити прайси")
         last_sync_info = {
@@ -285,19 +293,20 @@ def run_sync(source: str = "manual") -> dict:
 
 
 def _auto_sync_loop(interval_sec: int):
-    time.sleep(45)
-    while True:
+    delay = 45
+    while not _sync_stop.wait(delay):
         try:
             print("[auto-sync] старт…")
             run_sync(source="auto")
             print(f"[auto-sync] {last_sync_info}")
         except Exception as e:
             print(f"[auto-sync] помилка: {e}")
-        time.sleep(interval_sec)
+        delay = interval_sec
 
 
 @app.on_event("startup")
 def _start_auto_sync():
+    _sync_stop.clear()
     try:
         hours = float(os.getenv("SYNC_INTERVAL_HOURS", "6") or "6")
     except ValueError:
@@ -306,7 +315,8 @@ def _start_auto_sync():
         print("[auto-sync] вимкнено (SYNC_INTERVAL_HOURS<=0)")
         return
     sec = max(300, int(hours * 3600))
-    threading.Thread(target=_auto_sync_loop, args=(sec,), daemon=True).start()
+    app.state.price_worker = threading.Thread(target=_auto_sync_loop, args=(sec,), name="price-sync", daemon=False)
+    app.state.price_worker.start()
     print(f"[auto-sync] увімкнено, інтервал {hours} год")
 
 

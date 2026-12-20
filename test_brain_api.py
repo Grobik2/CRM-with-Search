@@ -158,3 +158,49 @@ class BrainTests(unittest.TestCase):
             self.assertIn("GET product/articul HTTP 404", str(messages))
             self.assertNotIn("privateSID", str(messages))
             self.assertEqual(factory.call_count, 5)
+
+    def test_stop_mid_sync_preserves_previous_catalog(self):
+        import threading
+        stop = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(se, "PRICES_DIR", tmp), \
+                patch.object(se, "DB_PATH", str(Path(tmp) / "catalog.db")):
+            engine = se.PartnerSyncEngine()
+            with closing(engine._connect()) as conn, conn:
+                conn.execute("INSERT INTO products(site_name,name) VALUES('Brain','original')")
+            def pages():
+                yield [("a", "first", "Brain", 1, "", "", "", "")]
+                stop.set()
+                yield [("b", "second", "Brain", 2, "", "", "", "")]
+            with patch.object(brain, "_request", side_effect=[ok("sid"), ok(1)]) as call, \
+                    patch.object(brain.Catalog, "pages", side_effect=pages), \
+                    patch.object(tempfile, "tempdir", tmp):
+                with self.assertRaises(se.SyncStopped):
+                    engine._load_all_prices(stop=stop)
+                self.assertEqual(call.call_args.args, ("POST", "logout/sid"))
+            self.assertFalse(list(Path(tmp).rglob("brain.db")))
+            with closing(engine._connect()) as conn:
+                self.assertEqual(conn.execute("SELECT name FROM products").fetchall(), [("original",)])
+
+    def test_transient_read_and_no_repeated_login(self):
+        with patch.object(brain, "HTTPSConnection") as factory, patch.object(brain.time, "sleep"):
+            connection = factory.return_value
+            connection.getresponse.side_effect = ConnectionResetError("sensitive")
+            with self.assertRaises(brain.TransportError) as error:
+                brain._request("GET", "products/123/private")
+            self.assertEqual(connection.close.call_count, 2)
+            self.assertIn("ConnectionResetError", str(error.exception))
+            self.assertNotIn("private", str(error.exception))
+            self.assertNotIn("sensitive", str(error.exception))
+            with self.assertRaises(brain.TransportError):
+                brain._request("POST", "auth")
+            self.assertEqual(connection.close.call_count, 3)
+
+    def test_hdd_prioritized_and_failed_category_skipped(self):
+        cats = CATS + [dict(categoryID=56, parentID=11, name="Жорсткі диски")]
+        with patch.object(brain, "_request", side_effect=[
+            ok("sid"), brain.ProductMissing("404"), ok(cats),
+            brain.TransportError("timeout"), ok(dict(list=[ITEM])), ok(1)
+        ]) as call:
+            self.assertEqual(brain.lookup("ST4000VX016")["sku"], "ST4000VX016")
+            self.assertTrue(call.call_args_list[3].args[1].startswith("products/56/"))
+            self.assertTrue(call.call_args_list[4].args[1].startswith("products/10/"))
