@@ -491,6 +491,22 @@
         height: 48px;
         max-height: 20vh;
       }
+      #filters {flex-wrap:wrap}
+      #chatReply:not([hidden]), #mentionMenu:not([hidden]) {
+        display:flex; align-items:center; gap:8px; margin:6px 16px;
+        padding:6px 10px; border-radius:10px; background:var(--selection);
+      }
+      #chatReply span {flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+      #mentionMenu {overflow:auto; max-height:18dvh; flex-wrap:wrap}
+      #mentionMenu button,#chatReply button {font-size:13px; padding:5px 9px}
+      .chat-quote {border-left:3px solid currentColor; padding:6px 10px; margin:5px 0 8px; background:#809ed02e; border-radius:5px; font-size:13px}
+      .mine .chat-quote {background:#ffffff22}
+      .chat-file {display:block; color:inherit; font-weight:600; margin-top:4px}
+      .chat-mention {color:var(--link); background:var(--selection); border-radius:6px; padding:2px 6px}
+      #thread .receipt {text-align:right; margin:4px 0 0; font-size:11px}
+      #thread .receipt:empty {display:none}
+      #conversation > .actions {flex-wrap:wrap}
+      #conversation > .actions > .action {cursor:pointer}
       #chatStatus {
         padding: 0 16px;
       }

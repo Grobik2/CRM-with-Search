@@ -169,8 +169,12 @@ def inbox(c, u, preview):
     ) """
     args = {"uid": u["id"], "admin": u["role"] == "admin"}
     if preview:
-        sql = rooms + """SELECT r.label,m.room,m.id,m.stamp,substr(m.body,1,90) snippet
-            FROM rooms r JOIN messages m ON m.id=(
+        sql = rooms + """SELECT r.label,m.room,m.id,m.stamp,substr(m.body,1,90) snippet,
+            EXISTS(SELECT 1 FROM messages x JOIN chat_links l ON l.mid=x.id
+                   WHERE x.room=r.room AND x.id>coalesce(s.upto,0)
+                   AND EXISTS(SELECT 1 FROM json_each(l.mentions) WHERE value=:uid)) mentioned
+            FROM rooms r LEFT JOIN chat_seen s ON s.room=r.room AND s.uid=:uid
+            JOIN messages m ON m.id=(
               SELECT id FROM messages WHERE room=r.room ORDER BY id DESC LIMIT 1)"""
         result = {}
         for row in c.execute(sql, args):

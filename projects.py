@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS dispatch(user_id INTEGER PRIMARY KEY, enabled INTEGER
 def init():
     with local_db.connect() as c:
         c.executescript(SCHEMA)
+        c.execute(db.CHAT_DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.executescript(wh.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         project_views.migrate(c, financial)
     sales_store.init()
@@ -902,6 +903,33 @@ def channel(c, u, kind, target):
     raise HTTPException(404, "Чат недоступний")
 
 
+def chat_members(c, u, kind, target):
+    # Use the same visibility rules for suggestions, notifications and receipts.
+    if kind == "group":
+        ids = set(circle(c, target, u)["members"])
+    elif kind == "dm":
+        ids = {target, u["id"]}
+    elif kind == "project":
+        row, project = read(c, target, u)
+    elif kind != "team":
+        raise HTTPException(404)
+    people = {}
+    for person in c.execute("SELECT id,name,role FROM users WHERE active=1"):
+        if kind == "project":
+            if not allowed(dict(person), row, project):
+                continue
+        elif kind != "team" and person["id"] not in ids:
+            continue
+        people[person["id"]] = person["name"]
+    return people
+
+
+def chat_notify(room, people):
+    notify_room(room)
+    for uid in people:
+        notify_room(f"inbox:{uid}")
+
+
 @router.get("/chat")
 def inbox(u=user, preview: bool = False):
     with db.connect() as c:
@@ -914,15 +942,22 @@ def messages(kind: str, target: int, after: int = 0, before: int = 0, u=user):
         room = channel(c, u, kind, target)
         order = "ASC" if after else "DESC"
         rows = c.execute(
-            f"""SELECT m.id,m.author,m.body,m.stamp,u.name,(SELECT mime FROM media WHERE mid=m.id) mime FROM messages m
+            f"""SELECT m.id,m.author,m.body,m.stamp,u.name,(SELECT mime FROM media WHERE mid=m.id) mime,
+            original.id reply, substr(original.body,1,160) quote, sender.name quoted_by,
+            l.mentions FROM messages m
+            LEFT JOIN chat_links l ON l.mid=m.id
+            LEFT JOIN messages original ON original.id=l.reply AND original.room=m.room
+            LEFT JOIN users sender ON sender.id=original.author
             LEFT JOIN users u ON u.id=m.author WHERE m.room=? AND m.id>? AND m.id<?
             ORDER BY m.id {order} LIMIT 50""",
             (room, after, before or 9223372036854775807),
         ).fetchall()
-        return [dict(x) for x in (rows if after else reversed(rows))]
+        return [dict(x, mentions=json.loads(x["mentions"] or "[]"))
+                for x in (rows if after else reversed(rows))]
 
 
 class Message(BaseModel):
+    reply: int | None = Field(None, gt=0)
     body: str = Field(min_length=1, max_length=4000)
 
 
@@ -933,11 +968,20 @@ def send_message(kind: str, target: int, data: Message, u=user):
     with db.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         room = channel(c, u, kind, target)
+        people = chat_members(c, u, kind, target)
+        if data.reply is not None:
+            check_message(c, room, data.reply)
+        mentions = [uid for uid, name in people.items()
+                    if uid != u["id"] and re.search(
+                        re.escape(f"@{name}#{uid}") + r"(?![0-9])", data.body)]
         mid = c.execute(
             "INSERT INTO messages(room,author,body,stamp) VALUES(?,?,?,?)",
             (room, u["id"], data.body.strip(), db.now()),
         ).lastrowid
-    notify_room(room)
+        if data.reply or mentions:
+            c.execute("INSERT INTO chat_links(mid,reply,mentions) VALUES(?,?,?)",
+                      (mid, data.reply, json.dumps(mentions)))
+    chat_notify(room, people)
     return {"id": mid}
 
 
@@ -945,12 +989,15 @@ def send_message(kind: str, target: int, data: Message, u=user):
 def mark_seen(kind: str, target: int, upto: int, u=user):
     with db.connect() as c:
         room = channel(c, u, kind, target)
-        c.execute(
+        changed = c.execute(
             """INSERT INTO chat_seen SELECT ?,room,id FROM messages WHERE room=? AND id=?
             ON CONFLICT(uid,room) DO UPDATE SET upto=excluded.upto WHERE chat_seen.upto<excluded.upto""",
             (u["id"], room, upto),
-        )
-        return {"ok": True}
+        ).rowcount
+    if changed:
+        notify_room(room)
+        notify_room(f"inbox:{u['id']}")
+    return {"ok": True}
 
 
 def circle(c, gid, u, public=False):
@@ -1096,11 +1143,17 @@ def chat_info(kind: str, target: int, first: int, last: int, u=user):
             if kind == "group"
             else None
         )
+        people = chat_members(c, u, kind, target)
         return dict(
+            members=[dict(id=uid, name=name) for uid, name in people.items() if uid != u["id"]],
+            readers=[dict(uid=x["uid"], upto=x["upto"]) for x in c.execute(
+                "SELECT uid,upto FROM chat_seen WHERE room=? AND uid<>?", (room, u["id"])
+            ) if x["uid"] in people],
             pin=pin[0] if pin else None,
             online=[
                 x[0]
                 for x in c.execute("SELECT uid FROM presence WHERE t>?", (now - 40,))
+                if x[0] in people
             ],
             reactions=[
                 dict(x)
@@ -1113,9 +1166,15 @@ def chat_info(kind: str, target: int, first: int, last: int, u=user):
 
 
 @router.post("/chat/{kind}/{target}/media")
-def add_media(kind: str, target: int, file: UploadFile, u=user):
+def add_media(kind: str, target: int, file: UploadFile, u=user, reply: int | None = None):
     mime = file.content_type.split(";")[0] if file.content_type else ""
-    if mime not in (
+    name = Path((file.filename or "").replace(chr(92), "/")).name
+    document = Path(name).suffix.lower() in {".pdf", ".docx", ".xlsx", ".dwg", ".dxf"}
+    if document:
+        if len(name) > 240 or any(ord(ch) < 32 for ch in name):
+            raise HTTPException(422, "Перевірте назву файлу")
+        mime = "application/octet-stream"
+    elif mime not in (
         "image/jpeg",
         "image/png",
         "image/webp",
@@ -1123,7 +1182,7 @@ def add_media(kind: str, target: int, file: UploadFile, u=user):
         "audio/webm",
         "audio/ogg",
     ):
-        raise HTTPException(422, "Оберіть JPG, PNG, WebP або голосове повідомлення")
+        raise HTTPException(422, "Оберіть фото, аудіо, PDF, DOCX, XLSX, DWG або DXF")
     data = file.file.read(10485761)
     if not data or len(data) > 10485760:
         raise HTTPException(413, "Ліміт 10 МБ")
@@ -1135,12 +1194,19 @@ def add_media(kind: str, target: int, file: UploadFile, u=user):
             (
                 room,
                 u["id"],
-                "Фото" if mime.startswith("image") else "Голосове повідомлення",
+                name if document else ("Фото" if mime.startswith("image") else "Голосове повідомлення"),
                 db.now(),
             ),
         ).lastrowid
+        if reply is not None:
+            if reply >= mid:
+                raise HTTPException(404)
+            check_message(c, room, reply)
+            c.execute("INSERT INTO chat_links(mid,reply,mentions) VALUES(?,?,?)",
+                      (mid, reply, "[]"))
         c.execute("INSERT INTO media VALUES(?,?,?)", (mid, mime, data))
-    notify_room(room)
+        people = chat_members(c, u, kind, target)
+    chat_notify(room, people)
     return {"id": mid}
 
 
@@ -1148,7 +1214,7 @@ def add_media(kind: str, target: int, file: UploadFile, u=user):
 def get_media(kind: str, target: int, mid: int, u=user):
     with db.connect() as c:
         check_message(c, channel(c, u, kind, target), mid)
-        r = c.execute("SELECT * FROM media WHERE mid=?", (mid,)).fetchone()
+        r = c.execute("SELECT media.*,m.body FROM media JOIN messages m ON m.id=media.mid WHERE mid=?", (mid,)).fetchone()
         if not r:
             raise HTTPException(404)
         return Response(
@@ -1157,6 +1223,8 @@ def get_media(kind: str, target: int, mid: int, u=user):
             headers={
                 "Cache-Control": "no-store",
                 "X-Content-Type-Options": "nosniff",
+                **({"Content-Disposition": "attachment; filename*=UTF-8''" + quote(r["body"])}
+                   if r["mime"] == "application/octet-stream" else {}),
                 "Content-Security-Policy": "default-src 'none'; sandbox",
             },
         )
@@ -1179,6 +1247,8 @@ def live_access(ws, kind, target):
     u = auth.current_user(ws)
     if not u["rights"]["chat"]:
         raise HTTPException(403, "Чати вимкнено")
+    if kind == "inbox" and target == 0:
+        return f"inbox:{u['id']}"
     with db.connect() as c:
         return channel(c, u, kind, target)
 
@@ -1215,6 +1285,10 @@ async def live(ws: WebSocket, kind: str, target: int):
                 break
             if changed not in done:
                 changed.cancel()
+                if kind == "inbox":
+                    if await asyncio.to_thread(live_access, ws, kind, target) != room:
+                        break
+                    continue
             event.clear()
             if await asyncio.to_thread(live_access, ws, kind, target) != room:
                 break

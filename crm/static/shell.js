@@ -291,6 +291,8 @@
     };
     document.body.classList.add("cvit-shell");
     refreshUnread();
+    if(me.rights?.chat!==false) listenInbox();
+    else inboxSocket?.close();
   }
 
   function showUnread(n) {
@@ -313,6 +315,26 @@
       if(r.ok) showUnread(Object.values(await r.json()).reduce((a,b)=>a+b,0));
     } catch {}
   }
+  let inboxSocket;
+  function listenInbox() {
+    if (inboxSocket?.readyState < 2 || !document.querySelector('.cvit-sb a[href="/projects?chat"]')) return;
+    const url = new URL("/api/projects/chat/inbox/0/live", location.href);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    const ws = inboxSocket = new WebSocket(url);
+    ws.onopen = ws.onmessage = () => {
+      refreshUnread();
+      window.dispatchEvent(new Event("cvit:inbox"));
+    };
+    ws.onclose = e => {
+      if (e.code !== 1008 && ws === inboxSocket) setTimeout(listenInbox,12000);
+    };
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+      refreshUnread();
+      window.dispatchEvent(new Event("cvit:inbox"));
+    }
+  });
   setInterval(refreshUnread,20000);
   let logoUrl;
   const company = fetch("/crm/api/company")
@@ -348,6 +370,7 @@
     } catch (e) { hide(); }
   }
   function hide() {
+    inboxSocket?.close();
     document.body.classList.remove("cvit-shell");
     document.querySelectorAll(".cvit-sb,.cvit-tabbar,.cvit-sb-backdrop").forEach(x => x.remove());
   }

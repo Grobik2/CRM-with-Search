@@ -72,6 +72,7 @@ def verify_storage(*, catalog=False):
         tables = (
             *work.TABLES,
             *work.warehouse.TABLES,
+            "chat_links",
             *work.TASK_TABLES,
             *work.profile_schema.TABLES,
             "kv",

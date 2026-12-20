@@ -85,10 +85,19 @@ async function reload() {
 }
 function list() {
   if (tab === "list" && window.mountProjects) {
-    window.mountProjects(screenEl, state, async (job, stage) => {
-      const saved = await api("/" + job.id + "/stage", { stage, rev: job.rev }, "PATCH");
-      return saved.rev;
-    }, money);
+    window.mountProjects(
+      screenEl,
+      state,
+      async (job, stage) => {
+        const saved = await api(
+          "/" + job.id + "/stage",
+          { stage, rev: job.rev },
+          "PATCH",
+        );
+        return saved.rev;
+      },
+      money,
+    );
     return;
   }
   const jobs = state.jobs.filter((j) => !!j.archived === (tab === "bin"));
@@ -258,7 +267,11 @@ createForm.onsubmit = async (event) => {
   }
   submitJob.disabled = true;
   try {
-    await newJob({name, travel: Number(fields.get("travel")), expenses: Number(fields.get("expenses"))});
+    await newJob({
+      name,
+      travel: Number(fields.get("travel")),
+      expenses: Number(fields.get("expenses")),
+    });
   } catch (err) {
     createError.textContent = err.message;
     submitJob.disabled = false;
@@ -681,6 +694,7 @@ async function refreshCounts() {
     opt.textContent = opt.dataset.label + (n ? " (" + n + ")" : "");
   }
 }
+window.addEventListener("cvit:inbox", () => refreshCounts().catch(() => {}));
 setInterval(() => refreshCounts().catch(() => {}), 10000);
 let filter = "all",
   term = "",
@@ -722,7 +736,9 @@ async function openChat(room = "team/0", initial = false) {
  )}
  </select><div id="chatInfo" hidden><div class="actions" id="controls"></div><small id="online"></small><p id="audience" class="muted"></p></div><button id="older" hidden>Показати попередні</button>
  <div id="pin" style="max-height:100px;overflow:auto"></div><div id="thread" role="log" aria-label="Повідомлення"></div>
- <div class="actions"><label class="action">📷 Фото<input hidden type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label><button id="mic">🎙 Запис</button><button hidden id="share"></button></div><form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small></div>`);
+ <div id="chatReply" hidden><span></span><button aria-label="Скасувати відповідь">×</button></div>
+ <div id="mentionMenu" hidden></div>
+ <div class="actions"><button id="mentionBtn" title="Згадати учасника">@</button><label class="action">Файл<input hidden type="file" id="documentFile" accept=".pdf,.xlsx,.docx,.dwg,.dxf"></label><label class="action">Фото<input hidden type="file" id="photo" accept="image/jpeg,image/png,image/webp"></label><button id="mic">🎙 Запис</button><button hidden id="share"></button></div><form id="compose"><textarea rows="2" placeholder="Повідомлення…" required maxlength="4000"></textarea><button class="primary">Надіслати</button></form><small id="chatStatus"></small></div>`);
   const select = $("#rooms"),
     log = $("#thread"),
     form = $("#compose"),
@@ -765,6 +781,7 @@ async function openChat(room = "team/0", initial = false) {
   const filters = [
     ["all", "Усі"],
     ["new", "Нові"],
+    ["mentions", "@ Мене"],
     ["dm", "Люди"],
     ["group", "Групи"],
     ["project", "Проєкти"],
@@ -803,9 +820,11 @@ async function openChat(room = "team/0", initial = false) {
       .filter(
         (o) =>
           (filter === "all" ||
-            (filter === "new"
-              ? counts[o.value]
-              : o.value.startsWith(filter + "/"))) &&
+            (filter === "mentions"
+              ? previews[o.value]?.mentioned
+              : filter === "new"
+                ? counts[o.value]
+                : o.value.startsWith(filter + "/"))) &&
           label(o).toLowerCase().includes(term.trim().toLowerCase()),
       )
       .sort(
@@ -819,7 +838,7 @@ async function openChat(room = "team/0", initial = false) {
           const key = o.value,
             m = previews[key],
             pinned = fav.includes(key);
-          return `<div class="entry ${key === room ? "selected" : ""}"><button data-room="${key}">${avatar(o)}<span class="summary"><b>${esc(label(o))}</b><small>${esc(m?.snippet || o.parentNode.label)}</small></span><span class="meta"><small>${esc(m?.stamp?.slice(11, 16) || "")}</small>${counts[key] ? `<i>${counts[key]}</i>` : ""}</span></button><button title="${pinned ? "Відкріпити" : "Закріпити"}" data-fav="${key}">${pinned ? "★" : "☆"}</button></div>`;
+          return `<div class="entry ${key === room ? "selected" : ""}"><button data-room="${key}">${avatar(o)}<span class="summary"><b>${esc(label(o))}</b><small>${esc(m?.snippet || o.parentNode.label)}</small></span><span class="meta"><small>${esc(m?.stamp?.slice(11, 16) || "")}</small>${counts[key] ? `<i>${m?.mentioned ? "@ " : ""}${counts[key]}</i>` : ""}</span></button><button title="${pinned ? "Відкріпити" : "Закріпити"}" data-fav="${key}">${pinned ? "★" : "☆"}</button></div>`;
         })
         .join("") || '<p class="muted">Немає розмов за цим фільтром</p>';
   };
@@ -830,10 +849,88 @@ async function openChat(room = "team/0", initial = false) {
     ? "Лише ви та співрозмовник"
     : room.startsWith("project")
       ? "Команда проєкту й адміністратори, включно з майбутніми учасниками"
-      : "Усі працівники, включно з монтажниками";
+      : g
+        ? "Учасники групи, включно з майбутніми учасниками"
+        : "Усі працівники, включно з монтажниками";
   field.value = drafts.get(room) || "";
-  field.oninput = () => drafts.set(room, field.value);
+  const replyBox = $("#chatReply"),
+    menu = $("#mentionMenu");
+  let members = [],
+    reply = null;
+  function setReply(article) {
+    reply = article ? Number(article.dataset.mid) : null;
+    replyBox.hidden = !reply;
+    replyBox.querySelector("span").textContent = article
+      ? article.querySelector(".sender").textContent +
+        " · " +
+        article.querySelector(".body").textContent.slice(0, 160)
+      : "";
+    field.focus();
+  }
+  replyBox.querySelector("button").onclick = () => setReply(null);
+  function suggestions() {
+    const match = /(?:^|\s)@([^@\n]*)$/.exec(
+      field.value.slice(0, field.selectionStart),
+    );
+    const people = match
+      ? members.filter((x) =>
+          x.name.toLowerCase().includes(match[1].toLowerCase()),
+        )
+      : [];
+    menu.hidden = !people.length;
+    menu.replaceChildren(
+      ...people.map((person) => {
+        const btn = document.createElement("button");
+        btn.textContent = person.name + " · №" + person.id;
+        const end = field.selectionStart;
+        btn.onclick = () => {
+          field.setRangeText(
+            "@" + person.name + "#" + person.id + " ",
+            end - match[1].length - 1,
+            end,
+            "end",
+          );
+          drafts.set(room, field.value);
+          menu.hidden = true;
+          field.focus();
+        };
+        return btn;
+      }),
+    );
+  }
+  $("#mentionBtn").onclick = () => {
+    if (!members.length) {
+      status.textContent = "У чаті немає інших учасників";
+      return;
+    }
+    if (!menu.hidden) {
+      menu.hidden = true;
+      return;
+    }
+    const before = field.value.slice(0, field.selectionStart);
+    field.setRangeText(
+      before && !/\s$/.test(before) ? " @" : "@",
+      field.selectionStart,
+      field.selectionEnd,
+      "end",
+    );
+    field.focus();
+    field.oninput();
+  };
+  field.oninput = () => {
+    drafts.set(room, field.value);
+    suggestions();
+  };
   field.onkeydown = (e) => {
+    if (e.key === "Escape") {
+      menu.hidden = true;
+      return;
+    }
+    if (!menu.hidden && e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      menu.firstElementChild.click();
+      return;
+    }
     if (
       e.key === "Enter" &&
       !e.shiftKey &&
@@ -903,16 +1000,25 @@ async function openChat(room = "team/0", initial = false) {
   }
   const media = async (file) => {
     const fd = new FormData();
-    fd.append("file", file, "media");
+    if (file.size > 10485760) {
+      status.textContent = "Ліміт файлу 10 МБ";
+      return;
+    }
+    fd.append("file", file, file.name || "media");
     try {
-      await api(path + "/media", fd);
+      const parent = reply;
+      await api(path + "/media" + (parent ? "?reply=" + parent : ""), fd);
+      if (reply === parent) {
+        reply = null;
+        replyBox.hidden = true;
+      }
       jump = true;
       await poll();
     } catch (e) {
       report(e);
     }
   };
-  $("#photo").onchange = (e) => {
+  $("#documentFile").onchange = $("#photo").onchange = (e) => {
     const file = e.target.files[0];
     if (file) media(file);
     e.target.value = "";
@@ -963,20 +1069,12 @@ async function openChat(room = "team/0", initial = false) {
     const article = b.closest("article"),
       op = b.dataset.op;
     try {
+      if (op === "reply") {
+        setReply(article);
+        return;
+      }
       if (op === "task") {
-        const title = prompt(
-          "Назва задачі для себе. Її також бачитимуть адміністратори CRM.",
-          article.querySelector(".body").textContent.slice(0, 300),
-        );
-        if (!title?.trim()) return;
-        const r = await fetch("/crm/api/tasks", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title, assignee_id: state.uid }),
-        });
-        if (!r.ok) throw Error("Не вдалося створити задачу");
-        b.textContent = "Задача №" + (await r.json()).id;
-        b.disabled = true;
+        chatTask(b, article.querySelector(".body").textContent, members);
         return;
       }
       await api(
@@ -995,6 +1093,16 @@ async function openChat(room = "team/0", initial = false) {
   async function info() {
     const d = await api(path + "/info?first=" + first + "&last=" + last);
     if (!log.isConnected) return;
+    members = d.members;
+    for (const el of log.querySelectorAll(".receipt")) {
+      const id = Number(el.closest("article").dataset.mid);
+      const readers = d.readers.filter((x) => x.upto >= id);
+      el.textContent = readers.length
+        ? "✓✓ Прочитано" +
+          (room.startsWith("dm/") ? "" : " · " + readers.length)
+        : "✓ Надіслано";
+      el.title = readers.map((x) => byId(x.uid)).join(", ");
+    }
     pin.textContent = d.pin ? "📌 " + d.pin : "";
     online.textContent = "У чатах онлайн · " + d.online.map(byId).join(", ");
     for (const b of log.querySelectorAll("[data-emoji]")) {
@@ -1005,6 +1113,24 @@ async function openChat(room = "team/0", initial = false) {
       )?.n;
       b.textContent = b.dataset.op + (n ? " " + n : "");
     }
+  }
+  function renderMessage(m) {
+    const mine = m.author === state.uid,
+      url = "/api/projects" + path + "/media/" + m.id;
+    const media = !m.mime
+      ? ""
+      : m.mime.startsWith("image")
+        ? `<img style="display:block;max-width:100%;max-height:300px" src="${url}" alt="Фото">`
+        : m.mime.startsWith("audio")
+          ? `<audio controls style="max-width:100%" src="${url}"></audio>`
+          : `<a class="chat-file" href="${url}" download>↓ Завантажити файл</a>`;
+    const quote = m.reply
+      ? `<div class="chat-quote"><strong>${esc(m.quoted_by)}</strong> · ${esc(m.quote)}</div>`
+      : "";
+    const tools = ["👍", "❤️", "✅"]
+      .map((x) => `<button data-emoji data-op="${x}">${x}</button>`)
+      .join("");
+    return `<article data-mid="${m.id}" class="${mine ? "mine" : ""}"><small><b class="sender">${esc(m.name || "Працівник")}</b> · ${esc(m.stamp)}${m.mentions.includes(state.uid) ? ' <b class="chat-mention">@ Вас згадали</b>' : ""}</small>${quote}<span class="body">${esc(m.body)}</span>${media}<div class="msg-tools">${tools}${isAdmin ? '<button data-op="pin" title="Закріпити або зняти">📌</button>' : ""}<button data-op="reply">Відповісти</button><button data-op="task">+ Задача</button></div>${mine ? '<small class="receipt"></small>' : ""}</article>`;
   }
   let pendingRefresh = false;
   async function poll(back = false) {
@@ -1023,12 +1149,7 @@ async function openChat(room = "team/0", initial = false) {
         follow = jump || bottom();
       if (back || !last) older.hidden = rows.length < 50;
       if (rows.length) {
-        const html = rows
-          .map(
-            (m) =>
-              `<article data-mid="${m.id}" class="${m.author === state.uid ? "mine" : ""}"><small>${esc(m.name || "Працівник")} · ${esc(m.stamp)}</small><span class="body">${esc(m.body)}</span>${m.mime ? (m.mime.startsWith("image") ? `<img style="display:block;max-width:100%;max-height:300px" src="/api/projects${path}/media/${m.id}" alt="Фото">` : `<audio controls style="max-width:100%" src="/api/projects${path}/media/${m.id}"></audio>`) : ""}<div class="msg-tools">${["👍", "❤️", "✅"].map((x) => `<button data-emoji data-op="${x}">${x}</button>`).join("")}${isAdmin ? '<button data-op="pin" title="Закріпити або зняти">📌</button>' : ""}<button data-op="task">+ Задача</button></div></article>`,
-          )
-          .join("");
+        const html = rows.map(renderMessage).join("");
         log.insertAdjacentHTML(back ? "afterbegin" : "beforeend", html);
         if (!first || back) first = rows[0].id;
         if (back) log.scrollTop += log.scrollHeight - height;
@@ -1039,6 +1160,7 @@ async function openChat(room = "team/0", initial = false) {
         }
       }
       await info();
+      if (!back && rows.length && follow) log.scrollTop = log.scrollHeight;
       status.textContent = !last
         ? "Тут ще немає повідомлень"
         : bottom()
@@ -1054,8 +1176,7 @@ async function openChat(room = "team/0", initial = false) {
       if (e.denied) {
         socket?.close();
         pin.textContent = "";
-        log.remove();
-        form.remove();
+        log.closest("#conversation").replaceChildren(status);
         clearInterval(timer);
       }
     } finally {
@@ -1066,13 +1187,19 @@ async function openChat(room = "team/0", initial = false) {
       }
     }
   }
+  log.onscroll = () => {
+    if (!busy && last > seen && bottom()) poll();
+  };
   older.onclick = () => poll(true);
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (!field.value.trim() || field.disabled) return;
     field.disabled = true;
     try {
-      await api(path, { body: field.value });
+      await api(path, { body: field.value, reply });
+      replyBox.hidden = true;
+      reply = null;
+      menu.hidden = true;
       drafts.delete(room);
       field.value = "";
       jump = true;
@@ -1118,6 +1245,48 @@ async function openChat(room = "team/0", initial = false) {
   connect();
   await refreshCounts();
   await poll();
+}
+function chatTask(button, body, members) {
+  const dialog = document.createElement("dialog");
+  const uid = state.uid;
+  dialog.innerHTML = `<form><h2>Задача з повідомлення</h2>
+  <label>Назва<textarea name="title" maxlength="300" required></textarea></label>
+  <label>Виконавець<select name="assignee"><option value="${uid}">Я</option>${members.map((x) => `<option value="${x.id}">${esc(x.name)} · №${x.id}</option>`).join("")}</select></label>
+  <div class="grid"><label>Термін<input type="date" name="due"></label><label>Пріоритет<select name="priority"><option value="normal">Звичайний</option><option value="high">Високий</option><option value="low">Низький</option></select></label></div>
+  <p class="muted">Назву бачитимуть виконавець і адміністратори CRM. Перевірте, чи можна передати цей текст. Вкладення залишаться в чаті.</p>
+  <p role="alert"></p><div class="actions"><button type="button">Скасувати</button><button class="primary">Створити</button></div></form>`;
+  const form = dialog.querySelector("form");
+  form.elements.title.value = body.slice(0, 300);
+  form.querySelector("button").onclick = () => dialog.close();
+  dialog.onclose = () => dialog.remove();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const data = Object.fromEntries(new FormData(form));
+    if (!data.title.trim()) return;
+    const submit = form.querySelector(".primary");
+    submit.disabled = true;
+    try {
+      const r = await fetch("/crm/api/tasks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: data.title,
+          assignee_id: Number(data.assignee),
+          due_date: data.due || null,
+          priority: data.priority,
+        }),
+      });
+      if (!r.ok) throw Error("Не вдалося створити задачу");
+      button.textContent = "Задача №" + (await r.json()).id;
+      button.disabled = true;
+      dialog.close();
+    } catch (err) {
+      form.querySelector("[role=alert]").textContent = err.message;
+      submit.disabled = false;
+    }
+  };
+  document.body.append(dialog);
+  dialog.showModal();
 }
 function groupForm(g = {}) {
   const dialog = document.createElement("dialog");
@@ -1593,7 +1762,12 @@ async function warehouse() {
   if (tab !== "warehouse") return;
   screenEl.innerHTML = "<cvit-warehouse></cvit-warehouse>";
   window.mountWarehouse(screenEl.firstElementChild, data, {
-    api, tech, people: state.people, byId, receive: receiving, print: printLot,
+    api,
+    tech,
+    people: state.people,
+    byId,
+    receive: receiving,
+    print: printLot,
     scan: async () => {
       const field = document.createElement("input");
       await scan(field);
@@ -1748,7 +1922,9 @@ function receiving(resume) {
     lines.innerHTML =
       `<div class="row"><small>${failed ? "Помилка збереження" : saving ? "Зберігаю…" : "Збережено на сервері"}</small>
       <button class="primary" id="confirmStock" ${enabled ? "" : "disabled"}>${complete ? "Оприбуткувати" : "Прийняти частково"}</button></div>` +
-      (complete ? "" : `<div class="po-warning">Ще не зараховано · ${order.lines.filter((x,i)=>counts[i]<order.remaining[i]).length} поз. · ${money(order.lines.reduce((total,x,i)=>total+(order.remaining[i]-counts[i])*x.price,0))}</div>`) +
+      (complete
+        ? ""
+        : `<div class="po-warning">Ще не зараховано · ${order.lines.filter((x, i) => counts[i] < order.remaining[i]).length} поз. · ${money(order.lines.reduce((total, x, i) => total + (order.remaining[i] - counts[i]) * x.price, 0))}</div>`) +
       order.lines
         .map((x, i) => {
           const codes = [...aliases]
@@ -1762,7 +1938,7 @@ function receiving(resume) {
             )
             .join(" · ");
           return `<div class="line"><strong>${esc(x.name)}<small>${esc(x.sku || "Без артикулу")} · замовлено ${x.qty} · прийнято ${+(x.qty - order.remaining[i]).toFixed(10)}</small><small>${codes}</small></strong>
-        <b>Зараз ${counts[i]} / ${order.remaining[i]} ${esc(x.unit)} ${counts[i] === order.remaining[i] ? "✓" : "· бракує "+ +(order.remaining[i]-counts[i]).toFixed(10)}</b>
+        <b>Зараз ${counts[i]} / ${order.remaining[i]} ${esc(x.unit)} ${counts[i] === order.remaining[i] ? "✓" : "· бракує " + +(order.remaining[i] - counts[i]).toFixed(10)}</b>
         ${order.remaining[i] ? `<button data-bind="${i}">Прив’язати код</button><button data-index="${i}">Ввести кількість</button>` : ""}</div>`;
         })
         .join("");
@@ -2010,9 +2186,16 @@ async function printLot(x) {
   const sticker = dlg.querySelector(".sticker");
   sticker.style.cssText =
     "background:white;color:black;text-align:center;padding:10px;max-width:100%;overflow-wrap:anywhere";
-  const svg=sticker.querySelector("svg");
+  const svg = sticker.querySelector("svg");
   svg.style.maxWidth = "100%";
-  if(!svg.hasAttribute("viewBox"))svg.setAttribute("viewBox","0 0 "+parseFloat(svg.getAttribute("width"))+" "+parseFloat(svg.getAttribute("height")));
+  if (!svg.hasAttribute("viewBox"))
+    svg.setAttribute(
+      "viewBox",
+      "0 0 " +
+        parseFloat(svg.getAttribute("width")) +
+        " " +
+        parseFloat(svg.getAttribute("height")),
+    );
   dlg.querySelector("button:last-child").onclick = () => dlg.close();
   dlg.querySelector(".primary").onclick = () => {
     const count = +dlg.querySelector("input").value;

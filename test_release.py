@@ -104,7 +104,7 @@ def exercise(action):
             200,
         )
         check.assertEqual(client.get("/crm/api/me").status_code, 200)
-        check.assertEqual(check_install.verify_storage(catalog=True), 33)
+        check.assertEqual(check_install.verify_storage(catalog=True), 34)
         if action in ("save", "seed"):
             check.assertIsNone(db.get_task(1))
             check.assertEqual(db.create_task(title=company), 1)
@@ -126,7 +126,7 @@ def exercise(action):
         check.assertEqual(app.engine.get_product("SKU1")["name"], company)
         check.assertEqual(onec.search_items("001")[0]["name"], company)
         check.assertEqual(onec.get_partner("2")["name"], company)
-        check.assertEqual(check_install.verify_storage(catalog=True), 33)
+        check.assertEqual(check_install.verify_storage(catalog=True), 34)
         if action == "restore":
             from crm import sales_store
 

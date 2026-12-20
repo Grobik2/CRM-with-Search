@@ -143,7 +143,7 @@ class MigrationTest(unittest.TestCase):
                 exercise_accounts(self)
                 from crm.check_install import verify_storage
 
-                self.assertEqual(verify_storage(), 33)
+                self.assertEqual(verify_storage(), 34)
                 self.check_directory()
                 with self.assertRaisesRegex(RuntimeError, "different CRM"):
                     verify_storage()

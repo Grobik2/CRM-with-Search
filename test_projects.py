@@ -297,6 +297,47 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             p.send_message("project", self.j, m, self.tech)
 
+    def test_thread_context_and_receipts(self):
+        mid = p.send_message("dm", 3, p.Message(body="Тільки тут"), self.u)["id"]
+        with self.assertRaises(HTTPException):
+            p.send_message("team", 0, p.Message(body="quote", reply=mid), self.u)
+        with self.assertRaises(HTTPException):
+            p.send_message("dm", 2, p.Message(body="quote", reply=mid), self.u)
+        reply = p.Message(body="@member#1 @member#2 глянь", reply=mid)
+        rid = p.send_message("dm", 1, reply, self.tech)["id"]
+        row = p.messages("dm", 3, after=mid, u=self.u)[0]
+        self.assertEqual(row["quote"], "Тільки тут")
+        self.assertEqual(row["mentions"], [1])
+        self.assertTrue(p.inbox(self.u, True)["dm/3"]["mentioned"])
+        self.assertFalse(p.inbox(self.other, True))
+        info = p.chat_info("dm", 1, mid, rid, self.tech)
+        self.assertEqual(info["readers"], [])
+        p.mark_seen("dm", 3, rid, self.u)
+        self.assertFalse(p.inbox(self.u, True)["dm/3"]["mentioned"])
+        info = p.chat_info("dm", 1, mid, rid, self.tech)
+        self.assertEqual(info["readers"], [dict(uid=1, upto=rid)])
+        info = p.chat_info("project", self.j, 0, 0, self.u)
+        self.assertEqual([x["id"] for x in info["members"]], [3])
+        p.send_message("project", self.j, p.Message(body="@installer#30 @member#2"), self.u)
+        self.assertFalse(p.inbox(self.tech, True)[f"project/{self.j}"]["mentioned"])
+
+    def test_chat_documents(self):
+        from io import BytesIO
+        from starlette.datastructures import UploadFile
+
+        file = UploadFile(BytesIO(b"%PDF-1.4"), filename="Кошторис.pdf")
+        original = p.send_message("dm", 1, p.Message(body="Документи?"), self.tech)["id"]
+        mid = p.add_media("dm", 3, file, self.u, reply=original)["id"]
+        self.assertEqual(p.messages("dm", 1, u=self.tech)[-1]["quote"], "Документи?")
+        download = p.get_media("dm", 1, mid, self.tech)
+        self.assertEqual(download.body, b"%PDF-1.4")
+        self.assertIn("attachment", download.headers["content-disposition"])
+        self.assertIn(p.quote("Кошторис.pdf"), download.headers["content-disposition"])
+        with self.assertRaises(HTTPException):
+            p.get_media("dm", 1, mid, self.other)
+        with self.assertRaises(HTTPException):
+            p.add_media("dm", 3, UploadFile(BytesIO(b"text"), filename="a.html"), self.u)
+
     def test_team_history(self):
         for i in range(51):
             p.send_message("team", 0, p.Message(body=str(i)), self.u)
