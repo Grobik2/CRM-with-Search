@@ -256,6 +256,12 @@ def _check_tg_unique(tg_user_id, uid=None):
             raise HTTPException(400, f"Цей Telegram уже прив'язаний до: {other['name']}")
 
 
+def _require_unique_login(c, login, uid=0):
+    if any(r["login"].strip().lower() == login.strip().lower()
+           for r in c.execute("SELECT login FROM users WHERE id!=?", (uid,))):
+        raise HTTPException(400, "Такий логін уже є")
+
+
 @app.post("/api/users")
 def create_user(data: UserIn, admin=Depends(auth.admin_user)):
     if data.role not in access.PERMISSIONS:
@@ -271,9 +277,7 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
     hashed = auth.hash_password(data.password)
     with work.connect() as c:
         c.execute("BEGIN IMMEDIATE")
-        if any(r["login"].strip().lower() == data.login.strip().lower()
-               for r in c.execute("SELECT login FROM users")):
-            raise HTTPException(400, "Такий логін уже є")
+        _require_unique_login(c, data.login)
         base_role = data.role
         if data.assignment is not None:
             if base_role == "admin" or not data.assignment.role:
@@ -295,6 +299,7 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
 
 
 class UserPatch(BaseModel):
+    login: Optional[str] = None
     name: Optional[str] = None
     role: Optional[str] = None
     password: Optional[str] = Field(default=None, min_length=6)
@@ -310,7 +315,13 @@ def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
         raise HTTPException(404, "Користувача не знайдено")
     f = data.model_dump(exclude_unset=True)
     sets, params = [], []
-    if "name" in f and f["name"]:
+    if "login" in f:
+        if not f["login"] or len(f["login"].strip()) < 2:
+            raise HTTPException(400, "Логін має містити щонайменше 2 символи")
+        sets.append("login=?"); params.append(f["login"].strip())
+    if "name" in f:
+        if not f["name"] or not f["name"].strip():
+            raise HTTPException(400, "Вкажіть ім’я працівника")
         sets.append("name=?"); params.append(f["name"].strip())
     if "role" in f:
         if f["role"] not in access.PERMISSIONS:
@@ -331,13 +342,20 @@ def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
         sets.append("active=?"); params.append(1 if f["active"] else 0)
     if sets:
         with work.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if "login" in f:
+                _require_unique_login(c, f["login"], uid)
             if f.get("active"):
-                c.execute("BEGIN IMMEDIATE")
                 licensing.require_seat(c, uid)
             c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
-            administration.audit(c,admin["id"],"Оновлено працівника №"+str(uid))
+            action = "Оновлено дані працівника"
+            if "active" in f:
+                action = "Активовано працівника" if f["active"] else "Деактивовано працівника"
+            elif f.get("password"):
+                action = "Змінено пароль працівника"
+            administration.audit(c, admin["id"], f"{action} №{uid}")
     user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
-    moved = db.assign_pending_tasks(user)
+    moved = db.assign_pending_tasks(user) if user["active"] else 0
     return {**auth.public_user(user), "assigned_pending": moved}
 
 

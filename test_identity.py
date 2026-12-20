@@ -180,10 +180,26 @@ def exercise_accounts(case):
                 ],
                 2,
             )
+    for invalid in ({"name": "   "}, {"login": " "}, {"login": " Owner "}):
+        case.assertEqual(admin.patch(path, json=invalid).status_code, 400)
+    case.assertEqual(admin.patch(path, json={"name": "Олег", "login": "manager",
+                                            "tg_username": "@oleh"}).json()["tg_username"], "oleh")
+    case.assertEqual(worker.get("/api/me").status_code, 200)
+    case.assertEqual(admin.patch(path, json={"login": "crew-new"}).status_code, 200)
+    case.assertEqual(worker.get("/api/me").status_code, 401)
+    login(worker, "crew-new", "second-test")
+    changed = admin.patch(path, json={"password":"updated-test"})
+    case.assertEqual(changed.status_code, 200)
+    case.assertNotIn("password_hash", changed.json())
+    case.assertEqual(worker.get("/api/me").status_code, 401)
+    case.assertEqual(worker.post("/api/login", json={"login":"crew-new", "password":"second-test"}).status_code, 401)
+    login(worker, "crew-new", "updated-test")
     case.assertEqual(admin.patch(path, json=dict(active=False)).status_code, 200)
+    case.assertEqual(worker.get("/api/me").status_code, 401)
+    case.assertEqual(worker.post("/api/login", json={"login":"crew-new", "password":"updated-test"}).status_code, 401)
     case.assertEqual(admin.patch(path, json=dict(active=True)).status_code, 200)
     case.assertEqual(worker.get("/api/me").status_code, 401)
-    login(worker, "manager", "second-test")
+    login(worker, "crew-new", "updated-test")
     sessions = admin.get("/api/manage/sessions").json()
     case.assertEqual(len(sessions), 2)
     for entry in sessions:
@@ -192,7 +208,7 @@ def exercise_accounts(case):
         case.assertEqual(status, 400 if entry["current"] else 200)
     case.assertEqual(worker.get("/api/me").status_code, 401)
     case.assertTrue(admin.get("/api/manage/history").json())
-    login(worker, "manager", "second-test")
+    login(worker, "crew-new", "updated-test")
     case.assertEqual(worker.post("/api/logout").status_code, 200)
     case.assertEqual(worker.get("/api/me").status_code, 401)
     case.assertEqual(admin.get("/api/me").status_code, 200)
