@@ -32,6 +32,17 @@ def exercise_accounts(case):
     path = "/api/users/" + str(created.json()["id"])
     for client in (worker, second):
         login(client, "manager", "first-test")
+    workspace = "/api/me/workspace?account=" + str(created.json()["id"])
+    prefs = dict(accent="teal", compact=True, favorites=["/projects"], order=["/search","/crm/"], actions=False)
+    case.assertEqual(worker.put(workspace, json=prefs).status_code, 200)
+    case.assertEqual(admin.put(workspace, json={}).status_code, 409)
+    for invalid in ({"accent":"orange"}, {"favorites":["https://example.org"]},
+                    {"tasks":False,"actions":False}, {"order":["/crm/","/crm/"]}, {"id":1}):
+        case.assertEqual(worker.put(workspace, json=invalid).status_code, 422)
+    restored = second.get("/api/me").json()["workspace"]
+    for key, value in prefs.items():
+        case.assertEqual(restored[key], value)
+    case.assertEqual(admin.get("/api/me").json()["workspace"]["accent"], "indigo")
     case.assertEqual(worker.get("/api/manage").status_code, 403)
     case.assertEqual(
         admin.put(

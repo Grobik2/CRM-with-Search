@@ -136,7 +136,198 @@
       if(button&&!document.querySelector("dialog[open],#modalRoot .overlay")){e.preventDefault();button.click()}
     }
   });
+  const defaults = {
+    accent:"indigo", compact:false, order:[], favorites:[],
+    greeting:true, tasks:true, actions:true,
+  };
+  function appearance(p) {
+    const body = document.body;
+    body.dataset.accent = p.accent;
+    body.classList.toggle("cv-dense", p.compact);
+    for (const key of ["greeting","tasks","actions"])
+      body.classList.toggle("cv-hide-"+key, !p[key]);
+  }
+
+  function personalize(sb, me) {
+    // Move only the already authorized nodes, including their handlers and badges.
+    const nav = sb.querySelector(".sb-nav");
+    const original = [...nav.children];
+    const search = nav.querySelector('[data-cvwork="search"]');
+    const nodes = new Map(original.filter(el=>el!==search && el.matches(".sb-item"))
+      .map(el=>[el.getAttribute("href") || el.dataset.cvwork, el]));
+    const label = key => nodes.get(key).getAttribute("aria-label");
+    const sorted = p => [...new Set([...p.order,...nodes.keys()])].filter(k=>nodes.has(k));
+    function arrange(p) {
+      appearance(p);
+      if (!p.order.length && !p.favorites.length) {
+        nav.replaceChildren(...original);
+        return;
+      }
+      const out = [search];
+      for (const favorite of [true,false]) {
+        const items = sorted(p).filter(k=>p.favorites.includes(k)===favorite);
+        if (!items.length) continue;
+        const title = document.createElement("div");
+        title.className = "sb-sec";
+        title.textContent = favorite ? "Обране" : "Розділи";
+        out.push(title,...items.map(k=>nodes.get(k)));
+      }
+      nav.replaceChildren(...out);
+    }
+    let saved = {...defaults,...me.workspace};
+    arrange(saved);
+    sb.querySelector(".sb-preferences").onclick = () => {
+      if (document.querySelector(".cv-settings")) return;
+      sb.classList.remove("open");
+      const dlg = document.createElement("dialog");
+      dlg.className = "cv-settings";
+      dlg.setAttribute("aria-labelledby","cv-personal-title");
+      dlg.innerHTML = `
+        <form>
+          <div class="cv-settings-head">
+            <h2 id="cv-personal-title">Мій простір</h2>
+            <button type="button" data-close aria-label="Закрити">×</button>
+          </div>
+          <div class="cv-options">
+            <fieldset><legend>Колір акценту</legend><div class="cv-colors"></div></fieldset>
+            <label class="cv-check"><input type="checkbox" name="compact">Компактний режим</label>
+            <fieldset><legend>Головна сторінка</legend>
+              <label class="cv-check"><input type="checkbox" name="greeting">Привітання</label>
+              <label class="cv-check"><input type="checkbox" name="tasks">Мої задачі та показники</label>
+              <label class="cv-check"><input type="checkbox" name="actions">Швидкі дії</label>
+            </fieldset>
+            <fieldset><legend>Бічне меню</legend>
+              <p>Зірочка закріплює розділ угорі. Стрілки змінюють порядок усередині групи.</p>
+              <div class="cv-sort"></div>
+            </fieldset>
+          </div>
+          <p role="alert"></p>
+          <div class="cv-settings-foot">
+            <button type="button" data-defaults>Стандартні</button>
+            <button type="button" data-close>Скасувати</button>
+            <button class="primary" type="submit">Зберегти</button>
+          </div>
+        </form>`;
+      document.body.append(dlg);
+      const form = dlg.querySelector("form");
+      const error = dlg.querySelector('[role="alert"]');
+      const list = dlg.querySelector(".cv-sort");
+      let draft = {...saved}, busy = false;
+      function drawMenu() {
+        list.replaceChildren();
+        const keys = sorted(draft);
+        for (const pinned of [true,false]) {
+          const group = keys.filter(k=>draft.favorites.includes(k)===pinned);
+          if (!group.length) continue;
+          const heading = document.createElement("small");
+          heading.textContent = pinned ? "Обране" : "Розділи";
+          list.append(heading);
+          group.forEach((key,i)=>{
+            const row = document.createElement("div");
+            const name = document.createElement("span");
+            name.textContent = label(key);
+            row.append(name);
+            const add = (symbol,description,disabled,change) => {
+              const b = document.createElement("button");
+              b.type = "button";
+              b.title = description+" · "+label(key);
+              b.setAttribute("aria-label",b.title);
+              b.textContent = symbol;
+              b.disabled = disabled;
+              if(symbol==="★") b.setAttribute("aria-pressed",String(pinned));
+              b.onclick = () => {
+                if (busy) return;
+                change();
+                const index = [...row.children].indexOf(b);
+                drawMenu();
+                const next = list.querySelectorAll("div");
+                const target = [...next].find(r=>r.firstChild.textContent===name.textContent);
+                const control = target.children[index];
+                (control.disabled ? target.children[1] : control).focus();
+              };
+              row.append(b);
+            };
+            add("★",pinned?"Вилучити з обраного":"Додати до обраного",false,()=>{
+              draft.favorites = pinned ? draft.favorites.filter(k=>k!==key) : [...draft.favorites,key];
+            });
+            for (const step of [-1,1]) {
+              const other = group[i+step];
+              add(step===1?"↓":"↑",step===1?"Нижче":"Вище",!other,()=>{
+                const a = keys.indexOf(key), b = keys.indexOf(other);
+                [keys[a],keys[b]] = [keys[b],keys[a]];
+                draft.order = keys;
+              });
+            }
+            list.append(row);
+          });
+        }
+      }
+      for (const [id,text] of Object.entries({indigo:"Індиго",blue:"Синій",teal:"М’ята",berry:"Ягідний"})) {
+        const option = document.createElement("label");
+        option.dataset.accent = id;
+        option.innerHTML = '<input type="radio" name="accent"><i></i>';
+        option.querySelector("input").value = id;
+        option.append(text);
+        form.querySelector(".cv-colors").append(option);
+      }
+      const checks = ["compact","greeting","tasks","actions"];
+      function reset() {
+        form.elements.accent.value = draft.accent;
+        for (const k of checks) form.elements.namedItem(k).checked = draft[k];
+        error.textContent = "";
+        appearance(draft);
+        drawMenu();
+      }
+      reset();
+      form.onchange = () => {
+        draft.accent = form.elements.accent.value;
+        for (const k of checks) draft[k] = form.elements.namedItem(k).checked;
+        if (!draft.tasks && !draft.actions) {
+          error.textContent = "Залиште задачі або швидкі дії.";
+          return;
+        }
+        error.textContent = "";
+        appearance(draft);
+      };
+      form.querySelector("[data-defaults]").onclick = () => {draft={...defaults};reset()};
+      form.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>dlg.close());
+      dlg.oncancel = e=>{if(busy)e.preventDefault()};
+      dlg.onclose = () => {
+        if (sb.isConnected) appearance(saved);
+        dlg.remove();
+      };
+      form.onsubmit = async e=>{
+        e.preventDefault();
+        if (busy || (!draft.tasks && !draft.actions)) return;
+        busy = true;
+        form.inert = true;
+        error.textContent = "Зберігаємо…";
+        try {
+          const r = await fetch("/crm/api/me/workspace?account="+me.id,{
+            method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(draft),
+          });
+          if (!r.ok) throw Error(r.status===409 || r.status===401
+            ? "Оновіть сторінку й перевірте обліковий запис." : "Не вдалося зберегти. Повторіть спробу.");
+          const result = await r.json();
+          if (!sb.isConnected) return;
+          saved = result;
+          arrange(saved);
+          nav.scrollTop = 0;
+          dlg.close();
+          window.cvitUI?.notify("Робочий простір збережено","success");
+        } catch (err) {
+          error.textContent = err.message;
+        } finally {
+          form.inert = false;
+          busy = false;
+        }
+      };
+      dlg.showModal();
+    };
+  }
+
   function render(me) {
+    document.querySelector(".cv-settings")?.remove();
     if (document.querySelector(".cvit-sb")) document.querySelector(".cvit-sb").remove();
     if (document.querySelector(".cvit-tabbar")) document.querySelector(".cvit-tabbar").remove();
     if (document.querySelector(".cvit-sb-backdrop")) document.querySelector(".cvit-sb-backdrop").remove();
@@ -169,7 +360,8 @@
         ${tech?"":'<div class="sb-sec">Інструменти</div>'+item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
       </nav>
-      <button type="button" class="sb-theme" title="Перемкнути світлу / темну тему"></button>
+      <button type="button" class="sb-theme sb-preferences" title="Мій простір" aria-label="Мій простір"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg></span><span>Мій простір</span></button>
+      <button type="button" class="sb-theme sb-palette" title="Перемкнути світлу / темну тему"></button>
       <div class="sb-user" title="Мій профіль і фото">${av}
         <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.profile_name ? esc(me.profile_name) : me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
@@ -180,6 +372,7 @@
       if(label){el.title=label;el.setAttribute("aria-label",label)}
       if(el.classList.contains("active"))el.setAttribute("aria-current","page");
     });
+    personalize(sb,me);
     const fold=sb.querySelector(".sb-fold");
     const pref="cvit.compact."+me.id;
     function compact(flag){
@@ -214,7 +407,7 @@
     };
     sb.onkeydown=e=>{if(e.key==="Escape"&&sb.classList.contains("open"))bd.click()};
 
-    const themeBtn = sb.querySelector(".sb-theme");
+    const themeBtn = sb.querySelector(".sb-palette");
     const themeLabel = () => {
       const light = window.cvitTheme && window.cvitTheme.get() === "light";
       themeBtn.title=light?"Темна тема":"Світла тема";
@@ -304,15 +497,24 @@
     });
   }
   company.then(brand);
+  let requestVersion = 0;
   async function load() {
+    const version = ++requestVersion;
     try {
       const r = await fetch("/crm/api/me", { credentials: "same-origin" });
+      if (version !== requestVersion) return;
       if (!r.ok) { hide(); return; }
-      render(await r.json());
+      const me = await r.json();
+      if (version !== requestVersion) return;
+      render(me);
       company.then(brand);
-    } catch (e) { hide(); }
+    } catch (e) { if (version === requestVersion) hide(); }
   }
   function hide() {
+    requestVersion++;
+    document.querySelector(".cv-settings")?.remove();
+    appearance(defaults);
+    delete document.body.dataset.accent;
     inboxSocket?.close();
     document.body.classList.remove("cvit-shell","cvit-compact");
     document.querySelectorAll(".cvit-sb,.cvit-tabbar,.cvit-sb-backdrop").forEach(x => x.remove());

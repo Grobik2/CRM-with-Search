@@ -322,3 +322,96 @@ html[data-theme] body .cvit-sb .sb-nav .sb-item.active{background:var(--cv-soft)
   .cvit-compact .sb-user .sb-out{margin:0}
   .cvit-compact .cvit-sb .sb-badge{position:absolute;top:0;right:0;font-size:10px;min-width:16px;height:16px;padding:0 4px}
 }
+
+/* Personal workspace. The fold button and device theme remain independent. */
+[data-accent=indigo] { --swatch:#574eb9; --bright:#c5c0ff }
+[data-accent=blue] { --swatch:#195eb7; --bright:#97c6ff }
+[data-accent=teal] { --swatch:#097267; --bright:#7ae1cc }
+[data-accent=berry] { --swatch:#a02b63; --bright:#ffabcf }
+html[data-theme] body[data-accent] {
+  --cv-accent:var(--swatch);
+  --link:var(--cv-accent);
+  --cv-soft:color-mix(in srgb,var(--cv-accent) 11%,var(--surface));
+  --selection:var(--cv-soft);
+  --cv-action:linear-gradient(115deg,var(--swatch),color-mix(in srgb,var(--swatch) 92%,white));
+  --grad-btn:var(--cv-action);
+  --sb-grad-btn:var(--cv-action);
+}
+html[data-theme=dark] body[data-accent] { --cv-accent:var(--bright) }
+html[data-theme] body[data-accent] #overview .dash {
+  --accent:var(--cv-accent);--tint:var(--cv-soft);--hero:var(--selection)
+}
+html[data-theme] body[data-accent] .cvit-tabbar a.on,
+html[data-theme] body[data-accent] .cvit-sb .sb-nav .sb-item.active {
+  background:var(--cv-soft);color:var(--cv-accent)
+}
+html[data-theme] body[data-accent] :is(.doc-tabs button[aria-pressed=true],.kb-editor button[type=submit]) {
+  background:var(--cv-action)
+}
+body.cv-hide-greeting #overview :is(.dash-hero,.overview-top),
+body.cv-hide-tasks #overview :is(.dash-metrics,#metrics,.dash-grid>section:first-child,.overview-grid>:first-child),
+body.cv-hide-actions #overview :is(.dash-grid>section:last-child,.overview-grid>:last-child) {display:none}
+body:is(.cv-hide-actions,.cv-hide-tasks) #overview :is(.dash-grid,.overview-grid) {grid-template-columns:minmax(0,1fr)}
+html[data-theme] body.cv-dense .cvit-sb .sb-nav .sb-item {min-height:34px;padding-block:3px}
+body.cv-dense .cvit-sb .sb-sec {padding-block:8px 2px}
+body.cv-dense #overview :is(.dash-grid,.dash-metrics) {gap:10px;margin-top:12px}
+body.cv-dense #overview :is(.dash-grid section,.dash-metrics button,.dash-hero) {padding:14px}
+body.cv-dense #overview .dash-row {padding-block:8px}
+html[data-theme] body.cv-dense :is(.panel,.box,.search-panel,.tile,.kb-open,.kb-lane) {padding:12px}
+body.cv-dense :is(.kb-board,.po-layout,.wh-stats,.kb-open) {gap:6px}
+body.cv-dense .kb-card {margin-bottom:8px}
+@media(min-width:901px){
+  body.cv-dense :is(.cl-row,.cat-offer,.tw td,.fin td,.tablewrap td) {padding-block:6px}
+}
+.cvit-sb .sb-preferences,.cvit-sb .sb-palette {flex:none}
+.cv-settings {
+  width:min(520px,94vw);margin:auto;padding:0;max-width:100%;
+  color:var(--ink);background:var(--surface);border:1px solid var(--edge);
+  box-sizing:border-box;font:14px/1.45 system-ui;overflow:hidden
+}
+.cv-settings form {display:flex;flex-direction:column;max-height:89dvh;margin:0;gap:0}
+.cv-settings :is(h2,p,fieldset,legend) {margin:0;padding:0;color:inherit;letter-spacing:normal}
+.cv-settings h2 {font-size:19px}
+.cv-settings .cv-settings-head,.cv-settings .cv-settings-foot {
+  display:flex;align-items:center;gap:8px;padding:14px 18px;flex:none
+}
+.cv-settings-head {justify-content:space-between;border-bottom:1px solid var(--edge)}
+.cv-settings-foot {border-top:1px solid var(--edge)}
+.cv-settings-foot [data-defaults] {margin-right:auto}
+.cv-settings .cv-options {padding:16px 20px;min-height:0;overflow:auto;overscroll-behavior:contain}
+.cv-settings fieldset {min-width:0;border:0;margin-bottom:10px}
+.cv-settings fieldset+fieldset,.cv-settings .cv-check+fieldset {margin-top:16px}
+.cv-settings legend {font-size:15px;font-weight:700;margin-bottom:6px}
+.cv-settings fieldset p {color:var(--secondary);font-size:13px}
+.cv-settings .cv-check {display:flex;align-items:center;gap:10px;margin:0;min-height:36px;color:var(--ink);font-size:14px}
+.cv-settings .cv-check input {width:18px;height:18px;padding:0;margin:0;accent-color:var(--swatch)}
+.cv-colors {display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.cv-settings .cv-colors label {
+  position:relative;display:grid;justify-items:center;gap:6px;padding:10px 2px;
+  border:1px solid var(--edge);border-radius:12px;cursor:pointer;font-size:13px;color:var(--ink);margin:0
+}
+.cv-colors label:has(input:checked) {background:var(--selection);border-color:var(--cv-accent)}
+.cv-colors label:focus-within {outline:2px solid var(--cv-accent)}
+.cv-colors input {position:absolute;opacity:0;inset:0;cursor:pointer;width:100%;height:100%;margin:0}
+.cv-colors i {width:26px;height:26px;border-radius:50%;background:var(--swatch);display:grid;place-items:center}
+.cv-colors input:checked+i::after {content:"✓";color:white;font-style:normal}
+.cv-sort small {display:block;color:var(--cv-accent);font-weight:650;margin:14px 0 4px}
+.cv-sort>div {display:flex;align-items:center;gap:4px;padding:5px 0;border-top:1px solid var(--edge)}
+.cv-sort span {flex:1;overflow-wrap:anywhere;min-width:0}
+.cv-settings button {
+  padding:8px 12px;cursor:pointer;font:600 14px system-ui;border:1px solid var(--edge);
+  background:var(--surface);color:var(--ink);border-radius:10px;box-shadow:none;min-width:0
+}
+.cv-settings button:hover {background:var(--well)}
+.cv-settings button:disabled {opacity:.35;cursor:default}
+.cv-settings :is(.cv-sort,.cv-settings-head) button {width:36px;height:36px;font-size:18px;padding:0;flex:none}
+.cv-settings button[aria-pressed=true] {background:var(--selection);color:var(--cv-accent)}
+.cv-settings button[aria-pressed=false] {color:var(--secondary)}
+.cv-settings [role=alert]:not(:empty) {color:var(--danger);padding:8px 18px}
+@media(max-width:490px){
+  .cv-settings .cv-settings-foot {padding:10px;gap:5px;flex-wrap:wrap}
+  .cv-settings .cv-settings-foot button {font-size:13px;padding:10px 7px}
+  .cv-settings .cv-options {padding:12px}
+  .cv-settings .cv-colors label {font-size:12px}
+  .cv-settings .cv-sort button {height:40px;width:40px}
+}

@@ -2,7 +2,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import re
 import secrets
@@ -10,7 +10,7 @@ import secrets
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
@@ -124,9 +124,54 @@ def company():
     return administration.public()
 
 
+MenuItem = Literal[
+    "/crm/", "/crm/?view=board", "calendar", "/projects?chat", "/clients",
+    "/projects", "/search", "/proposal", "/projects?section=orders",
+    "/projects?section=warehouse", "/projects?section=finance",
+    "/projects?section=dashboard", "/projects?section=manage", "/excel",
+    "/bulk", "/nomenclature", "/portals", "/templates", "/admin", "/crm/manage",
+]
+
+
+class Workspace(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    accent: Literal["indigo", "blue", "teal", "berry"] = "indigo"
+    compact: bool = False
+    order: list[MenuItem] = Field(default_factory=list, max_length=32)
+    favorites: list[MenuItem] = Field(default_factory=list, max_length=32)
+    greeting: bool = True
+    tasks: bool = True
+    actions: bool = True
+
+    @model_validator(mode="after")
+    def valid_layout(self):
+        if not self.tasks and not self.actions:
+            raise ValueError("Залиште задачі або швидкі дії")
+        if any(len(keys) != len(set(keys)) for keys in (self.order, self.favorites)):
+            raise ValueError("Пункт меню повторюється")
+        return self
+
+
+def workspace_key(u):
+    return f"workspace.v1.{u['id']}"
+
+
+@app.put("/api/me/workspace")
+def save_workspace(data: Workspace, account: int, u=Depends(auth.current_user)):
+    # A different person might have signed in from another tab.
+    if account != u["id"]:
+        raise HTTPException(409, "Обліковий запис змінився. Оновіть сторінку.")
+    work.kv_set(workspace_key(u), data.model_dump_json())
+    return data
+
+
 @app.get("/api/me")
-async def me(u=Depends(auth.current_user)):
-    return {**auth.public_user(u), "rights":u["rights"], "profile_name":u.get("profile_name"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
+def me(u=Depends(auth.current_user)):
+    try:
+        workspace = Workspace.model_validate_json(work.kv_get(workspace_key(u), "{}"))
+    except ValueError:
+        workspace = Workspace()
+    return {**auth.public_user(u), "workspace": workspace, "rights":u["rights"], "profile_name":u.get("profile_name"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
             "bot_username": (bot.me.get("username") if bot else None)}
 
 

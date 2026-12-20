@@ -206,3 +206,43 @@ class FrontendViews(unittest.TestCase):
           cvitUI.notify('Помилка','error');
         }""")
         self.assertEqual(page.locator("dialog .cv-notice").inner_text().splitlines()[0], "Помилка")
+
+    def test_personal_workspace_keeps_role_boundaries(self):
+        page = self.page
+        profile = dict(id=11, name="Ірина", role="admin", rights={"chat": False}, workspace={})
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(
+            content_type="text/html", body='<section id="overview"><div class="dash-hero">Вітаю</div></section>'))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json=profile))
+
+        def save(route):
+            profile["workspace"] = route.request.post_data_json
+            route.fulfill(json=profile["workspace"])
+
+        page.route("https://crm.test/crm/api/me/workspace?account=11", save)
+        page.goto("https://crm.test/crm/")
+        page.add_style_tag(path=ASSETS / "shell.css")
+        page.add_style_tag(path=ASSETS / "theme.css")
+        page.add_script_tag(path=ASSETS / "theme.js")
+        page.add_script_tag(path=ASSETS / "shell.js")
+        page.locator("[data-more]").click()
+        page.locator(".sb-preferences").click()
+        page.locator('.cv-colors [value="teal"]').check()
+        page.locator('.cv-options [name="compact"]').check()
+        page.locator('.cv-options [name="greeting"]').uncheck()
+        page.get_by_label("Додати до обраного · Проєкти", exact=True).click()
+        page.get_by_label("Додати до обраного · Фінанси", exact=True).click()
+        page.get_by_label("Вище · Фінанси", exact=True).click()
+        page.locator(".cv-settings .primary").click()
+        page.locator(".cv-settings").wait_for(state="detached")
+        self.assertEqual(page.locator(".sb-nav a").first.get_attribute("href"), "/projects?section=finance")
+        self.assertFalse(page.locator(".dash-hero").is_visible())
+        self.assertTrue(profile["workspace"]["compact"])
+        self.assertEqual(profile["workspace"]["accent"], "teal")
+        profile["role"] = "installer"
+        page.evaluate("cvitShell.refresh()")
+        self.assertEqual(page.locator(".sb-nav a").first.get_attribute("href"), "/projects")
+        self.assertEqual(page.locator('.sb-nav a[href*="finance"], .sb-nav a[href*="chat"]').count(), 0)
+        page.evaluate("cvitShell.hide()")
+        self.assertTrue(page.locator(".dash-hero").is_visible())
+        self.assertIsNone(page.locator("body").get_attribute("data-accent"))
