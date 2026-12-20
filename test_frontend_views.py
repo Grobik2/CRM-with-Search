@@ -566,3 +566,38 @@ class FrontendViews(unittest.TestCase):
         page.get_by_role("button", name="Спробувати знову").click()
         page.locator("main").get_by_text("CRM", exact=True).wait_for()
         self.assertEqual(page.url, base + "/projects?job=7")
+
+    def test_project_chat_counts_reuse_notification_total(self):
+        page = self.page
+        root = ASSETS.parents[1]
+        calls = []
+        page.route("https://crm.test/projects?catalog=test", lambda r: r.fulfill(
+            content_type="text/html", path=root / "templates/projects.html"))
+        page.route("https://crm.test/crm/static/*", lambda r: r.fulfill(path=ASSETS / r.request.url.split("/")[-1]))
+        page.route("https://crm.test/static/projects.js", lambda r: r.fulfill(path=root / "static/projects.js"))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json={
+            "id": 5, "role": "member", "name": "Олена", "rights": {"chat": True}}))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/api/projects", lambda r: r.fulfill(json={
+            "uid": 5, "role": "member", "alerts": [], "jobs": [], "people": []}))
+        page.route("https://crm.test/api/projects/notifications", lambda r: r.fulfill(json={
+            "account": 5, "options": {}, "messages": 3, "items": [], "unread": 0}))
+        page.route("https://crm.test/api/projects/stock?*", lambda r: r.fulfill(json=[]))
+
+        def inbox(route):
+            calls.append(route.request.url)
+            route.fulfill(json={"team/0": {"unread": 2}} if "preview" in route.request.url else {})
+
+        page.route("https://crm.test/api/projects/chat*", inbox)
+        page.goto("https://crm.test/projects?catalog=test")
+        page.get_by_text("Чати · 3", exact=True).wait_for()
+        self.assertIsNone(page.evaluate("cvitShell.chatTotal(77)"))
+        calls.clear()
+        page.evaluate("async()=>{await refreshCounts();await refreshCounts()}")
+        self.assertEqual(calls, [])
+        page.evaluate("""async()=>{
+          document.querySelector('#screen').innerHTML='<select id="rooms"><option value="team/0" data-label="Команда"></option></select>';
+          await refreshCounts()
+        }""")
+        self.assertEqual(calls, ["https://crm.test/api/projects/chat?preview=true"])
+        self.assertEqual(page.locator("#rooms option").text_content(), "Команда (2)")

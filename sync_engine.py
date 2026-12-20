@@ -139,6 +139,7 @@ class PartnerSyncEngine:
             cursor.execute("ALTER TABLE products ADD COLUMN category TEXT DEFAULT ''")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sku ON products(sku)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_name ON products(name)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_site_counts ON products(site_name)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_category ON products(category)")
         conn.commit()
         # повнотекстовий індекс для швидкого пошуку (будується один раз, далі — після кожної синхронізації)
@@ -720,6 +721,8 @@ class PartnerSyncEngine:
                 return [r[:7] for r in rows]
 
         sku_match = "sku = ? COLLATE NOCASE" if query.isascii() else "PYLOWER(sku)=?"
+        if getattr(self, "fts", False) and not query.lower().isascii() and "\x00" not in query:
+            sku_match = "sku GLOB '*[^ -~]*' AND PYLOWER(sku)=?"
         cursor.execute(
             "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
             "FROM products WHERE " + sku_match + suffix + " LIMIT ?",
@@ -737,10 +740,19 @@ class PartnerSyncEngine:
                 return re.sub(r"[\s‐‑–—-]+", "", (value or "").lower())
 
             conn.create_function("MODEL_KEY", 1, compact)
+            # Use the trigram index only as a prefilter. Keep the original
+            # separator and exact SKU rules, including after a manual import.
+            prefix, params = "", []
+            if code.isascii() and getattr(self, "model_indexed", False):
+                if not conn.in_transaction:
+                    conn.execute("BEGIN")
+                if not conn.execute("SELECT 1 FROM model_dirty").fetchone():
+                    prefix = "id IN (SELECT rowid FROM model_codes WHERE model_codes MATCH ?) AND "
+                    params.append('"' + code + '"')
             rows = cursor.execute(
                 "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-                "FROM products WHERE MODEL_KEY(sku)=?" + suffix + " LIMIT ?",
-                (code, *values, limit),
+                "FROM products WHERE " + prefix + "MODEL_KEY(sku)=?" + suffix + " LIMIT ?",
+                (*params, code, *values, limit),
             ).fetchall()
             if rows:
                 conn.close()
@@ -750,6 +762,9 @@ class PartnerSyncEngine:
             q_low = query.lower()
             neg = [n for key, words in NEGATIVE_NAME_HINTS.items() if key in q_low for n in words]
             try:
+                # Rank and hydrate from the same catalog even during a sync.
+                if not conn.in_transaction:
+                    conn.execute("BEGIN")
                 return catalog_search.search(
                     conn, clean, limit=limit, price_min=price_min, price_max=price_max, site=site,
                     in_stock_only=in_stock_only, soft=soft, stock_filter=stock_filter,
@@ -906,22 +921,24 @@ class PartnerSyncEngine:
             total, rows = catalog_store.browse(q, site, limit, offset)
         else:
             conn = self._connect()
-            where = ["1=1"]
-            params = []
-            if q:
-                where.append("(PYLOWER(name) LIKE PYLOWER(?) OR PYLOWER(IFNULL(sku,'')) LIKE PYLOWER(?))")
-                params.extend([f"%{q}%", f"%{q}%"])
+            where, params = [], []
             if site:
-                where.append("PYLOWER(site_name) LIKE PYLOWER(?)")
-                params.append(f"%{site}%")
-            wsql = " AND ".join(where)
-            total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {wsql}", params).fetchone()[0]
-            rows = conn.execute(
-                f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-                f"FROM products WHERE {wsql} ORDER BY name LIMIT ? OFFSET ?",
-                (*params, limit, offset),
-            ).fetchall()
-            conn.close()
+                where.append("PYLOWER(site_name) LIKE ?")
+                params.append(f"%{site.lower()}%")
+            if q:
+                where.append("(PYLOWER(name) LIKE ? OR PYLOWER(sku) LIKE ?)")
+                params.extend([f"%{q.lower()}%"] * 2)
+            clause = " WHERE " + " AND ".join(where) if where else ""
+            try:
+                conn.execute("BEGIN")
+                total = conn.execute("SELECT COUNT(*) FROM products" + clause, params).fetchone()[0]
+                rows = conn.execute(
+                    "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                    "FROM products" + clause + " ORDER BY name LIMIT ? OFFSET ?",
+                    (*params, limit, offset),
+                ).fetchall() if offset < total else []
+            finally:
+                conn.close()
         items = []
         for r in rows:
             items.append({

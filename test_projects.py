@@ -511,7 +511,12 @@ class ProjectTests(unittest.TestCase):
         p.send_message("dm", 3, p.Message(body="private"), self.u)
         p.send_message("project", self.j, p.Message(body="project"), self.u)
         self.assertFalse(p.inbox(self.other, True))
-        self.assertEqual(p.inbox(self.tech, True)["dm/1"]["snippet"], "private")
+        preview = p.inbox(self.tech, True)
+        self.assertEqual(preview["dm/1"]["snippet"], "private")
+        self.assertEqual({k:v["unread"] for k,v in preview.items() if v["unread"]}, p.inbox(self.tech))
+        self.assertEqual(p.inbox(self.u, True)["dm/3"]["unread"], 0)
+        p.mark_seen("dm", 1, preview["dm/1"]["id"], self.tech)
+        self.assertEqual(p.inbox(self.tech, True)["dm/1"]["unread"], 0)
         self.assertIn(f"project/{self.j}", p.inbox(self.tech, True))
 
     def test_activity_center(self):

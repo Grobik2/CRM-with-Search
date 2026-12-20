@@ -78,7 +78,8 @@ async function reload() {
   if (!tech) tabs.push(["orders", "Закупівлі"]);
   if (admin) tabs.push(["finance", "Фінанси"], ["dashboard", "Аналітика"]);
   if (admin) tabs.push(["manage", "Налаштування"]);
-  setTimeout(() => refreshCounts().catch(() => {}), 0);
+  // A chat opening below requests the preview itself once its rooms exist.
+  if (tab !== "chat") setTimeout(() => refreshCounts().catch(() => {}), 0);
   $("#tabs").innerHTML = tabs
     .map(([k, v]) => btn(v, "tab:" + k, tab === k ? "active" : ""))
     .join("");
@@ -735,22 +736,53 @@ start().catch(report).finally(window.cvitUI.busy());
 
 let counts = {},
   drafts = new Map();
-async function refreshCounts() {
-  if (document.hidden || !state) return;
-  counts = await api("/chat");
-  if ($("#rooms")) {
-    previews = await api("/chat?preview=true");
-    redraw();
-  }
+function renderChatTotal(total) {
   const badge = $('[data-fn="tab:chat"]');
-  const total = Object.values(counts).reduce((a, b) => a + b, 0);
-  window.cvitShell?.showUnread?.(total);
   if (badge) badge.textContent = "Чати" + (total ? " · " + total : "");
-  for (const opt of document.querySelectorAll("#rooms option")) {
-    const n = counts[opt.value];
-    opt.textContent = opt.dataset.label + (n ? " (" + n + ")" : "");
+}
+function sharedChatTotal() {
+  if (!state || $("#rooms")) return false;
+  const n = window.cvitShell?.chatTotal?.(state.uid);
+  if (n == null) return false;
+  renderChatTotal(n);
+  return true;
+}
+let updatingCounts = false, countsPending = false;
+async function refreshCounts() {
+  if (document.hidden || !state || sharedChatTotal()) return;
+  if (updatingCounts) {
+    countsPending = true;
+    return;
+  }
+  updatingCounts = true;
+  const rooms = $("#rooms"), account = state.uid;
+  try {
+    const result = await api(rooms ? "/chat?preview=true" : "/chat");
+    if (state.uid !== account || rooms !== $("#rooms")) return;
+    if (rooms) {
+      previews = result;
+      counts = Object.fromEntries(Object.entries(result).map(([key, item]) => [key, item.unread]));
+      redraw();
+    } else {
+      if (sharedChatTotal()) return;
+      counts = result;
+    }
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    window.cvitShell?.showUnread?.(total);
+    renderChatTotal(total);
+    for (const opt of document.querySelectorAll("#rooms option")) {
+      const n = counts[opt.value];
+      opt.textContent = opt.dataset.label + (n ? " (" + n + ")" : "");
+    }
+  } finally {
+    updatingCounts = false;
+    if (countsPending) {
+      countsPending = false;
+      refreshCounts().catch(() => {});
+    }
   }
 }
+window.addEventListener("cvit:chat-total", sharedChatTotal);
 window.addEventListener("cvit:inbox", () => refreshCounts().catch(() => {}));
 setInterval(() => refreshCounts().catch(() => {}), 10000);
 let filter = "all",
@@ -1294,7 +1326,7 @@ async function openChat(room = "team/0", initial = false) {
       clearInterval(timer);
       return;
     }
-    if (socket?.readyState !== 1 || Date.now() - lastCheck > 15000) {
+    if (!document.hidden && (socket?.readyState !== 1 || Date.now() - lastCheck > 15000)) {
       lastCheck = Date.now();
       poll();
     }

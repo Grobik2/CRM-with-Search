@@ -162,8 +162,16 @@
     return (item.match ? item.match.test(path) : item.href === path) && (item !== MAIN[1] || board);
   }
 
+  let pickedRaw, pickedCount=0;
   function pickCount() {
-    try { return Object.keys(JSON.parse(localStorage.getItem(PICK_KEY) || "{}")).length; } catch (e) { return 0; }
+    try {
+      const raw=localStorage.getItem(PICK_KEY)||"{}";
+      if(raw!==pickedRaw){
+        pickedCount=Object.keys(JSON.parse(raw)).length;
+        pickedRaw=raw;
+      }
+      return pickedCount;
+    }catch{return 0;}
   }
   function initials(n) {
     const p = String(n || "?").replace(/[^\p{L}\s]/gu, " ").trim().split(/\s+/);
@@ -733,7 +741,11 @@
     };
   }
 
-  let refreshBell, audio, soundOn=false;
+  let refreshBell, audio, soundOn=false, lastChat;
+  function chatTotal(account) {
+    if (lastChat && lastChat.account===account && performance.now()-lastChat.time<30000)
+      return lastChat.count;
+  }
   function unlockBell() {
     if (soundOn && audio?.state !== "running") enableAudio();
   }
@@ -816,7 +828,9 @@
         data=next;
         soundOn=data.options.sound;
         drawBadge(data.unread);
+        lastChat={account:me.id,count:data.messages,time:performance.now()};
         showUnread(data.messages);
+        window.dispatchEvent(new Event("cvit:chat-total"));
         if (dialog?.open) {
           if (feedback.dataset.offline) {feedback.textContent=""; delete feedback.dataset.offline;}
           if (changed || !list.childNodes.length) renderFeed();
@@ -830,7 +844,17 @@
         }
       }
     }
-    refreshBell=refresh;
+    let running=false,queued=false;
+    refreshBell=async()=>{
+      if(running){queued=true;return;}
+      running=true;
+      try{
+        do {
+          queued=false;
+          await refresh();
+        } while(queued && sb.isConnected);
+      }finally{running=false;}
+    };
     async function write(verb,body) {
       if (saving || !sb.isConnected) return;
       saving=true;
@@ -1111,7 +1135,12 @@
     const url = new URL("/api/projects/chat/inbox/0/live", location.href);
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const ws = inboxSocket = new WebSocket(url);
-    ws.onopen = ws.onmessage = () => {
+    ws.onopen = () => {
+      if (lastChat && performance.now()-lastChat.time<1000) return;
+      if (ws===inboxSocket) refreshUnread();
+    };
+    ws.onmessage = () => {
+      if(ws!==inboxSocket)return;
       refreshUnread();
       window.dispatchEvent(new Event("cvit:inbox"));
     };
@@ -1121,6 +1150,7 @@
   }
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
+      updateBadge();
       refreshUnread();
       window.dispatchEvent(new Event("cvit:inbox"));
     }
@@ -1173,6 +1203,7 @@
     probe?.abort();
     probe=null;
     document.querySelector(".cv-connection")?.remove();
+    lastChat=null;
     refreshBell=null;
     soundOn=false;
     document.querySelector(".cv-inbox")?.remove();
@@ -1191,10 +1222,10 @@
     if (n && !document.querySelector("[data-pick-badge]")) load();
   }
 
-  window.cvitShell = { refresh: load, hide, updateBadge, showUnread };
+  window.cvitShell = { refresh: load, hide, updateBadge, showUnread, chatTotal };
   window.addEventListener("storage", e => { if (e.key === PICK_KEY) updateBadge(); });
   // кошик змінюється на цій же сторінці — перевіряємо зрідка
-  setInterval(updateBadge, 1500);
+  setInterval(()=>{if(!document.hidden)updateBadge()},1500);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", load); else load();
 })();
 

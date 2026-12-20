@@ -213,6 +213,8 @@ def inbox(c, u, preview, *, center=False):
         return [dict(row) for row in c.execute(sql, args)]
     if preview:
         sql = rooms + """SELECT r.label,m.room,m.id,m.stamp,substr(m.body,1,90) snippet,
+            (SELECT count(*) FROM messages unread WHERE unread.room=r.room
+             AND unread.id>coalesce(s.upto,0) AND unread.author<>:uid) unread,
             EXISTS(SELECT 1 FROM messages x JOIN chat_links l ON l.mid=x.id
                    WHERE x.room=r.room AND x.id>coalesce(s.upto,0)
                    AND EXISTS(SELECT 1 FROM json_each(l.mentions) WHERE value=:uid)) mentioned

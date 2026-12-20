@@ -171,3 +171,31 @@ class IndexedSearch(SearchFilters):
     def add_item(self, *args, **kwargs):
         super().add_item(*args, **kwargs)
         self.reindex()
+
+    def test_sku_indexes_and_pending_import(self):
+        self.add_item("ЇЖАК-Я", "Інша назва")
+        self.assertEqual(self.search("їжак-я")[0][0], "ЇЖАК-Я")
+        self.add_item("123-456 78", "Other")
+        self.assertEqual(self.search("12345678")[0][0], "123-456 78")
+        # The model index is intentionally stale until the next sync.
+        SearchFilters.add_item(self, "1234-5678", "New", site="Fresh")
+        self.assertEqual(self.search("12345678", site="Fresh")[0][0], "1234-5678")
+
+    def test_rank_before_fetching_descriptions(self):
+        conn = self.engine._connect()
+        try:
+            conn.executemany("INSERT INTO products VALUES(NULL,?,?,?,?,'10+',?,?,?)", (
+                (f"X{i}", "Камера", "A", 2000-i, f"url-{i}", f"spec-{i}", "Відео")
+                for i in range(1100)))
+            conn.commit()
+        finally:
+            conn.close()
+        self.reindex()
+        with patch.object(sync_engine.catalog_search, "_fetch",
+                          wraps=sync_engine.catalog_search._fetch) as read:
+            rows = self.search("камера", limit=3)
+        self.assertEqual([x[0] for x in rows], ["X1099", "X1098", "X1097"])
+        self.assertEqual(rows[0][5:], ("url-1099", "spec-1099"))
+        details = [args[1] for args, _ in read.call_args_list if "characteristics" in args[2]]
+        self.assertEqual([len(ids) for ids in details], [3])
+        self.assertEqual(self.search("камера", limit=1100)[:3], rows)

@@ -350,7 +350,7 @@ def _rows_to_results(rows):
 
 
 @app.get("/search", response_class=HTMLResponse)
-async def index(request: Request):
+def index(request: Request):
     count = 0
     try:
         count = engine.count_products()
@@ -424,8 +424,8 @@ async def api_search(
         in_stock_only=bool(int(in_stock or 0)),
         stock_filter=stock_filter,
     )
-    all_results = _rows_to_results(rows)
     if compare:
+        all_results = _rows_to_results(rows)
         from model_index import comparison_groups
         groups = comparison_groups(q, all_results)
         pages = (len(groups) + limit - 1) // limit
@@ -433,12 +433,12 @@ async def api_search(
         selected = groups[(page-1)*limit:page*limit]
         return dict(query=q, count=len(all_results), page=page, page_size=limit,
                     total_pages=pages, results=[item for group in selected for item in group])
-    total = len(all_results)
+    total = len(rows)
     total_pages = max(1, (total + limit - 1) // limit) if total else 0
     if page > total_pages and total_pages:
         page = total_pages
     start = (page - 1) * limit
-    chunk = all_results[start:start + limit]
+    chunk = _rows_to_results(rows[start:start + limit])
     return {
         "query": q,
         "count": total,
@@ -450,7 +450,7 @@ async def api_search(
 
 
 @app.get("/api/sites")
-async def api_sites():
+def api_sites():
     try:
         sites = engine.list_sites()
     except Exception:
@@ -459,7 +459,7 @@ async def api_sites():
 
 
 @app.get("/api/product")
-async def api_product(sku: str = "", name: str = "", site: str = ""):
+def api_product(sku: str = "", name: str = "", site: str = ""):
     prod = engine.get_product(sku=sku or "", name=name or "", site=site or "")
     if not prod:
         return JSONResponse(status_code=404, content={"ok": False, "error": "Не знайдено"})
@@ -467,7 +467,7 @@ async def api_product(sku: str = "", name: str = "", site: str = ""):
 
 
 @app.get("/api/ai-search")
-async def api_ai_search(q: str = ""):
+def api_ai_search(q: str = ""):
     q = (q or "").strip()
     if not q:
         return {"ok": False, "text": "Введіть запит", "results": [], "count": 0}
@@ -658,7 +658,7 @@ async def api_photo_search(file: UploadFile = File(...)):
 
 
 @app.get("/api/ai-status")
-async def api_ai_status():
+def api_ai_status():
     if not engine.ai_key:
         return {"enabled": False, "message": "AI_API_KEY не задано"}
     try:
@@ -705,7 +705,7 @@ async def api_sync_status():
 
 
 @app.get("/api/export")
-async def api_export(
+def api_export(
     q: str = "",
     site: str = "",
     in_stock: int = 0,
@@ -1221,7 +1221,7 @@ async def api_export_1c(request: Request):
 
 
 @app.get("/api/nomenclature")
-async def api_nomenclature(
+def api_nomenclature(
     q: str = "",
     page: int = 1,
     limit: int = 50,
@@ -1246,7 +1246,7 @@ async def clients_page(request: Request):
 
 
 @app.get("/nomenclature", response_class=HTMLResponse)
-async def nomenclature_page(request: Request):
+def nomenclature_page(request: Request):
     count = 0
     sites = []
     try:

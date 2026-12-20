@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 import sqlite3
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -233,6 +234,8 @@ def ensure_index(conn: sqlite3.Connection) -> bool:
     try:
         conn.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS {INDEX_TABLE} USING fts5(txt, tokenize='trigram case_sensitive 1')")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_sku_nocase ON products(sku COLLATE NOCASE)")
+        # ASCII-only SKUs cannot match a non-ASCII lower-case query.
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_sku_unicode ON products(id) WHERE sku GLOB '*[^ -~]*'")
         conn.commit()
         return True
     except sqlite3.OperationalError:
@@ -271,15 +274,14 @@ def rebuild_index(conn: sqlite3.Connection, *, atomic=False) -> int:
 
 # ---------------- пошук ----------------
 
-COLS = "id, sku, name, site_name, price, in_stock, url, characteristics, category"
+RANK_COLS = "id, sku, name, site_name, price, in_stock, category"
 
 
-def _fetch(conn, ids: List[int]) -> List[tuple]:
-    out = []
+def _fetch(conn, ids: List[int], columns: str):
     for i in range(0, len(ids), 900):
         chunk = ids[i:i + 900]
-        out += conn.execute(f"SELECT {COLS} FROM products WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
-    return out
+        marks = ",".join("?" * len(chunk))
+        yield from conn.execute(f"SELECT {columns} FROM products WHERE id IN ({marks})", chunk)
 
 
 def stock_state(stock):
@@ -309,7 +311,8 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
     q = Query(text)
 
     # 1) точний артикул
-    exact = conn.execute(f"SELECT {COLS} FROM products WHERE sku = ? COLLATE NOCASE LIMIT ?", (text, max(limit, 20))).fetchall()
+    exact = conn.execute(f"SELECT {RANK_COLS} FROM products WHERE sku = ? COLLATE NOCASE LIMIT ?",
+                         (text, max(limit, 20))).fetchall()
 
     groups = [g for g in q.groups if any(len(v) >= 3 for v in g)]
     cand: Dict[int, int] = {}  # id → скільки груп не збіглося (0 = усі)
@@ -331,37 +334,43 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
             for (rid,) in conn.execute(f"SELECT rowid FROM {INDEX_TABLE} WHERE {INDEX_TABLE} MATCH ? LIMIT ?",
                                        (q.match_expr(keep), cap // 2)):
                 cand.setdefault(rid, 2)
-    rows = _fetch(conn, list(cand)) + [r for r in exact if r[0] not in cand]
-    if not rows:
+    if not (cand or exact):
         return []
+
+    def candidates():
+        yield from _fetch(conn, list(cand), RANK_COLS)
+        yield from (r for r in exact if r[0] not in cand)
 
     site_f = (site or "").strip().lower()
     num_res = [re.compile(r"(?<![\d.,])%s(?![\d.,])" % re.escape(n)) for n in q.numbers]
     heads = CATEGORY_HEADS.get(q.head or "", ())
+    # Cache only repeated availability labels inside this single request.
+    classify = lru_cache(maxsize=128)(stock_state)
+    unit_set = {id(g) for g in q.unit_groups}
+    terms = [g for g in q.groups if id(g) not in unit_set]
+    models = [(m, _model_variants(m)[1:]) for m in q.models]
+    text_low = text.lower()
     scored = []
-    for r in rows:
-        pid, sku, name, site_name, price, stock, url, chars, category = r
-        name_low = (name or "").lower().replace("ё", "е")
-        txt = f"{name_low} {(sku or '').lower()}"
-        cat_low = (category or "").lower()
+    for pid, sku, name, site_name, price, stock, category in candidates():
         price = price or 0
         if site_f and site_f not in (site_name or "").lower():
             continue
-        if stock_filter and stock_state(stock) != stock_filter:
+        if stock_filter and classify(stock) != stock_filter:
             continue
-        if in_stock_only and not _in_stock(stock):
+        if in_stock_only and classify(stock) not in ("available", "low"):
             continue
         if price_min and price < price_min:
             continue
         if price_max and price > price_max:
             continue
 
+        name_low = (name or "").lower().replace("ё", "е")
+        sku_low = (sku or "").lower()
+        txt = f"{name_low} {sku_low}"
+        cat_low = (category or "").lower() if cat_frags else ""
         score = 0.0
-        unit_set = {id(g) for g in q.unit_groups}
         matched = 0
-        for g in q.groups:
-            if id(g) in unit_set:
-                continue
+        for g in terms:
             if any(v in txt for v in g):
                 score += 12
                 matched += 1
@@ -374,12 +383,12 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
         for rx in num_res:
             if rx.search(name_low):
                 score += 9
-        for m in q.models:
+        for m, variants in models:
             if m in txt:
                 score += 40
-            elif any(v in txt for v in _model_variants(m)[1:]):
+            elif any(v in txt for v in variants):
                 score += 22
-        if sku and sku.lower() == text.lower():
+        if sku and sku_low == text_low:
             score += 100
         if heads:
             if name_low.startswith(heads):
@@ -393,11 +402,15 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
                 score -= 35
             if negative and any(n in name_low for n in negative):
                 score -= 30
-        if _in_stock(stock):
+        if classify(stock) in ("available", "low"):
             score += 6
         if price <= 0:
             score -= 50
-        scored.append((score, price if price > 0 else 1e12, r))
+        scored.append((-score, price if price > 0 else 1e12, pid))
 
-    scored.sort(key=lambda x: (-x[0], x[1]))
-    return [r[1:8] for _, _, r in scored[:limit]]
+    # Keep the stable order of ties. Fetch long descriptions only for winners.
+    scored.sort(key=lambda x: x[:2])
+    ids = [pid for _, _, pid in scored[:limit]]
+    selected = {r[0]: r[1:] for r in _fetch(
+        conn, ids, "id, sku, name, site_name, price, in_stock, url, characteristics")}
+    return [selected[pid] for pid in ids]
