@@ -476,3 +476,14 @@ dialog.cv-inbox {
   .cv-inbox button {padding:8px;font-size:12px;min-height:40px}
   .cv-inbox .bell-feed {padding:8px}
 }
+
+dialog.cv-work.cv-search {width:min(700px,95vw);padding:clamp(12px,3vw,22px)}
+.cv-search .cv-content {display:flex;flex-direction:column;gap:8px;min-width:0}
+.cv-search .cv-content input {box-sizing:border-box;font-size:16px;padding:12px}
+.cv-search .cv-scopes {display:flex;gap:5px;flex-wrap:wrap}
+.cv-search .cv-scopes button,.cv-search #cvResults button {padding:6px 9px;font-size:13px;margin:0}
+.cv-search #cvResults {overflow:auto;max-height:48dvh;overscroll-behavior:contain}
+.cv-search #cvResults .cv-item {box-sizing:border-box;overflow-wrap:anywhere;padding:11px}
+.cv-search #cvResults .chosen {background:var(--selection);border-color:var(--link)}
+.cv-search #cvResults h3 {margin-top:10px}
+.cv-search [role=alert]:empty {display:none}

@@ -64,7 +64,8 @@
     document.querySelector(".cv-work")?.remove();
     const dialog=document.createElement("dialog");
     dialog.className="cv-work";
-    dialog.innerHTML=`<div class="cv-head"><strong></strong><button aria-label="Закрити">×</button></div><div class="cv-content"></div><p role="alert"></p>`;
+    dialog.setAttribute("aria-labelledby","cv-work-title");
+    dialog.innerHTML=`<div class="cv-head"><strong id="cv-work-title"></strong><button aria-label="Закрити">×</button></div><div class="cv-content"></div><p role="alert"></p>`;
     document.body.append(dialog);
     const find=s=>dialog.querySelector(s),body=find(".cv-content");
     const error=e=>find("[role=alert]").textContent=e.message;
@@ -81,31 +82,126 @@
     const money=n=>Number(n).toLocaleString("uk-UA",{maximumFractionDigits:2})+" ₴";
     const dateKey=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
     const item=(url,text,meta)=>`<a class="cv-item" href="${esc(url)}"><b>${esc(text)}</b><small>${esc(meta)}</small></a>`;
-    const task=t=>item("/crm/#task-"+t.id,t.title,[t.assignee,t.due_date,t.status==="done"?"Виконано":""].filter(Boolean).join(" · "));
-    const job=j=>item("/projects?job="+j.id,j.name,j.stage?j.stage+" · "+money(j.total):j.customer||"Проєкт");
+    const task=t=>item("/crm/?view=board#task-"+t.id,"№"+t.id+" · "+t.title,[t.assignee,t.due_date,t.status==="done"?"Виконано":""].filter(Boolean).join(" · "));
+    const job=j=>item("/projects?job="+j.id,"№"+j.id+" · "+j.name,j.stage?j.stage+" · "+money(j.total):j.customer||"Проєкт");
     dialog.addEventListener("click",e=>{if(e.target.closest("a"))dialog.close()});
-    function search(value=""){
+    function search(){
       title("Пошук у CRM");
-      body.innerHTML='<input type="search" placeholder="Товар, задача, проєкт або клієнт"><div id="cvResults"></div>';
-      const input=find("input"),out=find("#cvResults");input.value=value;input.focus();
-      let timer,seq=0;
-      input.oninput=()=>{
-        clearTimeout(timer);const n=++seq,q=input.value.trim(),key=encodeURIComponent(q);
-        if(!q){
-          out.textContent="Введіть запит для пошуку";
-          return
+      dialog.classList.add("cv-search");
+      body.innerHTML=`<input type="search" aria-label="Пошук у CRM" maxlength="160" autocomplete="off"
+        placeholder="Назва, артикул, номер або ТТН" aria-controls="cvResults">
+        <div class="cv-scopes"></div><small role="status"></small><div id="cvResults"></div>`;
+      const input=find("input"),out=find("#cvResults"),scopes=find(".cv-scopes"),status=find("[role=status]");
+      const manage=me.role!=="installer", customers=manage && me.rights?.customers!==false;
+      const labels={all:"Усі",tasks:"Задачі",jobs:"Проєкти",...(customers?{clients:"Клієнти"}:{}),
+        ...(manage?{orders:"Закупівлі й ТТН",items:"1С"}:{}),stock:"Товари"};
+      let scope="all",timer,controller,active=-1;
+      const enc=encodeURIComponent;
+      function select(index){
+        const links=out.querySelectorAll("a");
+        if(!links.length)return;
+        links[active]?.classList.remove("chosen");
+        active=(index+links.length)%links.length;
+        links[active].classList.add("chosen");
+        links[active].scrollIntoView({block:"nearest"});
+      }
+      function run(){
+        clearTimeout(timer);
+        controller?.abort();
+        active=-1;
+        out.replaceChildren();
+        const q=input.value.trim();
+        for(const b of scopes.children)b.setAttribute("aria-pressed",String(b.dataset.scope===scope));
+        if(!q){status.textContent="Введіть запит · ↑ ↓ вибір · Enter відкрити";return;}
+        if(q.length<2 && ["items","stock"].includes(scope)){
+          status.textContent="Введіть щонайменше два символи";return;
         }
-        out.textContent="Шукаю…";
+        status.textContent="Шукаю…";
+        controller=new AbortController();
+        const {signal}=controller;
         timer=setTimeout(async()=>{
-          const [a,b,c]=await Promise.allSettled([request("/api/projects/workspace?q="+key),me.role==="installer"||me.rights?.customers===false?null:request("/api/1c/partners?q="+key),q.length<2?null:request("/api/projects/stock?q="+key)]);
-          if(seq!==n)return;
-          const people=b.value?.results||[];
-          const section=(name,rows)=>rows.length?"<h3>"+name+"</h3>"+rows.join(""):"";
-          out.innerHTML=section("Задачі",(a.value?.tasks||[]).map(task))+section("Проєкти",(a.value?.jobs||[]).map(job))+section("Клієнти",people.map(p=>item("/clients?ref="+encodeURIComponent(p.ref_key),p.name,p.edrpou||p.code)))+section("Товари",(c.value||[]).map(x=>item("/projects?catalog="+encodeURIComponent(x.sku||q),x.name,[x.site,x.sku,x.price?money(x.price):""].filter(Boolean).join(" · "))))||"Збігів немає";
-          if([a,b,c].some(x=>x.status==="rejected"))out.append(" Деякі джерела недоступні.");
-        },250)
-      };input.oninput();
-      input.onkeydown=e=>{if(e.key==="Enter")out.querySelector(".cv-item")?.click()}
+          const sources=[],groups={},failures=[];
+          function source(keys,url,convert){
+            if(scope!=="all"&&!keys.includes(scope))return;
+            sources.push((async()=>{
+              const pending=new AbortController();
+              const cancel=()=>pending.abort();
+              signal.addEventListener("abort",cancel,{once:true});
+              const timeout=setTimeout(cancel,8000);
+              try{
+                const r=await fetch(url+enc(q),{signal:pending.signal,cache:"no-store"});
+                if(!r.ok)throw Error();
+                Object.assign(groups,convert(await r.json()));
+              }catch{
+                failures.push(keys.filter(k=>labels[k]&&(scope==="all"||scope===k)).map(k=>labels[k]).join(", "));
+              }finally{
+                clearTimeout(timeout);
+                signal.removeEventListener("abort",cancel);
+              }
+            })());
+          }
+          source(["tasks","jobs","orders"],"/api/projects/workspace?q=",d=>({
+            tasks:d.tasks.map(task),jobs:d.jobs.map(job),
+            orders:(d.orders||[]).map(x=>item("/projects?section=orders&order="+x.id,
+              "№"+x.id+" · "+x.vendor,[x.tracking&&"ТТН "+x.tracking,x.state,"Проєкт №"+x.job].filter(Boolean).join(" · ")))
+          }));
+          if(customers)source(["clients"],"/api/projects/client/directory?q=",d=>({
+            clients:d.rows.map(x=>item("/clients?ref="+enc(x.ref_key),x.name,x.edrpou||x.code))
+          }));
+          if(q.length>=2){
+            if(manage)source(["items"],"/api/1c/items?q=",d=>({
+              items:d.results.map(x=>item("/nomenclature?item="+enc(x.ref_key),x.name,[x.code,x.sku,x.unit].filter(Boolean).join(" · ")))
+            }));
+            source(["stock"],"/api/projects/stock?q=",rows=>({
+              stock:rows.map(x=>item("/projects?"+new URLSearchParams({catalog:q,site:x.site||"",sku:x.sku||"",product:x.name}),
+                x.name,[x.site,x.sku,manage&&x.price?money(x.price):""].filter(Boolean).join(" · ")))
+            }));
+          }
+          await Promise.all(sources);
+          if(signal.aborted||!dialog.open)return;
+          const order=/^[\d -]{10,}$/.test(q)?["orders","clients","tasks","jobs","items","stock"]:Object.keys(labels);
+          let count=0;
+          for(const k of order){
+            const rows=groups[k];
+            if(!labels[k]||!rows?.length||(scope!=="all"&&scope!==k))continue;
+            const shown=scope==="all"?rows.slice(0,4):rows;
+            count+=shown.length;
+            const h=document.createElement("h3");
+            h.textContent=labels[k];
+            out.append(h);
+            out.insertAdjacentHTML("beforeend",shown.join(""));
+            if(rows.length>shown.length){
+              const more=document.createElement("button");
+              more.textContent="Більше · "+labels[k];
+              more.onclick=()=>change(k);
+              out.append(more);
+            }
+          }
+          status.textContent=(count?"Показано · "+count:failures.length?"":"Збігів немає")+
+            (failures.length?" Не вдалося перевірити — "+failures.join(", "):"");
+          out.scrollTop=0;
+          if(count){active=0;out.querySelector("a").classList.add("chosen");}
+        },220);
+      }
+      function change(k){scope=k;input.focus();run();}
+      for(const [key,label] of Object.entries(labels)){
+        const b=document.createElement("button");
+        b.textContent=label;
+        b.dataset.scope=key;
+        b.onclick=()=>change(key);
+        scopes.append(b);
+      }
+      dialog.addEventListener("close",()=>{clearTimeout(timer);controller?.abort()});
+      input.oninput=run;
+      input.onkeydown=e=>{
+        if(e.isComposing)return;
+        if(e.key==="Escape"){e.preventDefault();dialog.close();return;}
+        if(e.key==="ArrowDown"||e.key==="ArrowUp"){
+          e.preventDefault();select(active+(e.key==="ArrowDown"?1:-1));
+        }else if(e.key==="Enter"){e.preventDefault();out.querySelector(".chosen")?.click();}
+      };
+      input.focus();
+      run();
     }
     async function calendar(selected=new Date()){
       title("Календар");
@@ -530,6 +626,7 @@
   }
   function render(me) {
     document.querySelector(".cv-inbox")?.remove();
+    document.querySelector(".cv-work[open]")?.close();
     document.querySelector(".cv-settings")?.remove();
     if (document.querySelector(".cvit-sb")) document.querySelector(".cvit-sb").remove();
     if (document.querySelector(".cvit-tabbar")) document.querySelector(".cvit-tabbar").remove();
@@ -720,6 +817,7 @@
     refreshBell=null;
     soundOn=false;
     document.querySelector(".cv-inbox")?.remove();
+    document.querySelector(".cv-work[open]")?.close();
     document.querySelector(".cv-settings")?.remove();
     appearance(defaults);
     delete document.body.dataset.accent;

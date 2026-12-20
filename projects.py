@@ -1354,9 +1354,37 @@ async def live(ws: WebSocket, kind: str, target: int):
                 del _watchers[room]
 
 
+@router.get("/workspace/item")
+def workspace_item(ref: str, u=user):
+    manager(u)
+    with partner_index.items() as c:
+        item = c.execute(
+            "SELECT ref_key,name,sku,code FROM onec_items WHERE ref_key=? AND deleted=0 AND is_folder=0",
+            (ref,),
+        ).fetchone()
+        if not item:
+            raise HTTPException(404, "Позицію не знайдено")
+        rate = c.execute("SELECT rate,unit FROM onec_item_rates WHERE ref_key=?", (ref,)).fetchone()
+        return {**dict(item), **(dict(rate) if rate else {})}
+
+
+def workspace_orders(c, term, ids):
+    compact = re.sub(r"[\s-]", "", term)
+    result = []
+    for row in project_views.batch(c, """
+        SELECT id, job, vendor, tracking, status FROM supplier_orders WHERE job IN ({})
+    """, ids):
+        number = re.sub(r"[\s-]", "", row["tracking"] or "").casefold()
+        exact = term.lstrip("#№ ") == str(row["id"]) or bool(compact and compact == number)
+        if exact or (compact and compact in number) or term in row["vendor"].casefold():
+            result.append(dict(row, exact=exact, state=ORDER_STATES[row["status"]]))
+    result.sort(key=lambda r: (r["exact"], r["id"]), reverse=True)
+    return result[:20]
+
+
 @router.get("/workspace")
 def workspace(q: str = "", u=user):
-    term = q.strip().casefold()
+    term = q.strip()[:160].casefold()
     uid = u["id"]
     tech = u["role"] == "installer"
     tasks = db.q(
@@ -1369,31 +1397,34 @@ def workspace(q: str = "", u=user):
         [
             t
             for t in tasks
-            if (term in t["title"].casefold() or term.lstrip("#") == str(t["id"]))
+            if (term in t["title"].casefold() or term.lstrip("#№ ") == str(t["id"]))
         ]
         if term
         else [t for t in tasks if t["due_date"]]
     )
     jobs = []
-    for row in db.q(
-        "SELECT id,owner,payload FROM jobs WHERE archived=0 ORDER BY modified DESC"
-    ):
-        p = json.loads(row["payload"])
-        if not allowed(u, row, p):
-            continue
-        customer = "" if tech else str(p["meta"].get("customer") or "")
-        if (
-            term
-            and term not in (p["name"] + " " + customer).casefold()
-            and term.lstrip("#") != str(row["id"])
-        ):
-            continue
-        if not term and (tech or not p["expires"] or p["stage"] >= 3):
-            continue
-        jobs.append(
-            dict(id=row["id"], name=p["name"], expires=p["expires"], customer=customer)
-        )
-    return dict(tasks=tasks[:20] if term else tasks, jobs=jobs[:20] if term else jobs)
+    with db.connect(snapshot_read=True) as c:
+        c.execute("BEGIN")
+        visible = project_views.visible(c, u)
+        customers = {}
+        if not tech and u.get("rights", {}).get("customers", True):
+            customers = {r["id"]: r["customer"] or "" for r in project_views.batch(
+                c, "SELECT j.id,json_extract(j.payload,'$.meta.customer') customer "
+                "FROM jobs j WHERE j.id IN ({})", visible)}
+        for jid, row in visible.items():
+            customer = str(customers.get(jid, ""))
+            if term:
+                if term not in (row["name"] + " " + customer).casefold() and term.lstrip("#№ ") != str(jid):
+                    continue
+            elif tech or not row["expires"] or row["stage"] >= 3:
+                continue
+            jobs.append(dict(id=jid, name=row["name"], expires=row["expires"], customer=customer))
+        if not term:
+            return dict(tasks=tasks, jobs=jobs)
+        orders = workspace_orders(c, term, visible) if not tech else []
+    for rows in (tasks, jobs):
+        rows.sort(key=lambda r: str(r["id"]) != term.lstrip("#№ "))
+    return dict(tasks=tasks[:20], jobs=jobs[:20], orders=orders)
 
 
 router.include_router(customer_router)

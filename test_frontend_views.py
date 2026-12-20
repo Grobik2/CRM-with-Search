@@ -280,3 +280,42 @@ class FrontendViews(unittest.TestCase):
         self.assertEqual(receipts, [("https://crm.test/api/projects/notifications/seen?account=11",
                                      {"upto": 15, "chat": 0})])
         self.assertEqual(page.locator("[data-bell-count]").count(), 0)
+
+    def test_global_search(self):
+        page = self.page
+        profile = dict(id=11, name="Ірина", role="member", rights={"chat": False}, workspace={})
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html", body="<main></main>"))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json=profile))
+        page.route("https://crm.test/api/projects/notifications", lambda r: r.fulfill(status=503))
+        page.route("https://crm.test/api/projects/workspace?*", lambda r: r.fulfill(json={
+            "tasks": [{"id": 3, "title": "Перевірити"}], "jobs": [],
+            "orders": [{"id": 7, "vendor": "<b>Brain</b>", "tracking": "20450000000001"}]}))
+        page.route("https://crm.test/api/projects/client/directory?*", lambda r: r.fulfill(status=503))
+        page.route("https://crm.test/api/1c/items?*", lambda r: r.fulfill(
+            json={"results": [{"name": "Монтаж", "ref_key": "а&б"}]}))
+        page.route("https://crm.test/api/projects/stock?*", lambda r: r.fulfill(json=[]))
+        page.route("https://crm.test/projects?*", lambda r: r.fulfill(content_type="text/html", body="OK"))
+        page.goto("https://crm.test/crm/")
+        for name in ("shell.css", "theme.css"):
+            page.add_style_tag(path=ASSETS / name)
+        for name in ("theme.js", "shell.js"):
+            page.add_script_tag(path=ASSETS / name)
+        page.locator("[data-cvwork=search]").wait_for(state="attached")
+        page.keyboard.press("Control+k")
+        page.locator(".cv-search input").fill("20450000000001")
+        row = page.locator("#cvResults .chosen")
+        self.assertIn("<b>Brain</b>", row.inner_text())
+        self.assertIn("Клієнти", page.locator(".cv-search [role=status]").inner_text())
+        self.assertIn("%26", page.locator('#cvResults a[href^="/nomenclature"]').get_attribute("href"))
+        page.keyboard.press("ArrowDown")
+        self.assertIn("#task-3", row.get_attribute("href"))
+        page.keyboard.press("Escape")
+        page.locator("[data-more]").click()
+        page.locator("[data-cvwork=search]").click()
+        page.locator('[data-scope="orders"]').click()
+        page.locator(".cv-search input").fill("Brain")
+        row.wait_for()
+        self.assertEqual(page.locator("#cvResults a").count(), 1)
+        page.keyboard.press("Enter")
+        page.wait_for_url("https://crm.test/projects?section=orders&order=7")

@@ -135,6 +135,10 @@ def statement(sql):
         "json_extract(j.payload,'$.meta.customer_ref')",
         "(j.payload::jsonb #>> '{meta,customer_ref}')",
     )
+    sql = sql.replace(
+        "json_extract(j.payload,'$.meta.customer')",
+        "(j.payload::jsonb #>> '{meta,customer}')",
+    )
     sql = re.sub(
         r"json_each\(([gsl]\.\w+)\) WHERE value=",
         r"jsonb_array_elements_text(\1::jsonb) AS elements(value) WHERE value::bigint=",

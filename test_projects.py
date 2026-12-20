@@ -514,6 +514,32 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(p.inbox(self.tech, True)["dm/1"]["snippet"], "private")
         self.assertIn(f"project/{self.j}", p.inbox(self.tech, True))
 
+    def test_workspace_item(self):
+        with patch.dict(os.environ, ONEC_DB_PATH=str(self.root / "onec.db")):
+            with closing(p.onec.connect()) as c, c:
+                c.executemany("INSERT INTO onec_items(ref_key,name,sku,deleted) VALUES(?,?,?,?)", [
+                    ("active", "Камера", "A1", 0), ("old", "Стара", "A1", 1)])
+                p.partner_index.mark_changed(c, p.partner_index.ITEMS)
+            self.assertEqual(p.workspace_item("active", self.u)["name"], "Камера")
+            with self.assertRaises(HTTPException) as exc:
+                p.workspace_item("old", self.u)
+            self.assertEqual(exc.exception.status_code, 404)
+
+    def test_workspace_orders(self):
+        self.data.stage = 3
+        self.data.rev = 1
+        p.update(self.j, self.data, self.u)
+        oid = p.procurement(self.j, self.u)["orders"][0]["id"]
+        p.scan_tracking(oid, p.TrackingScan(number="20450000000001", version=1), self.u)
+        for query in ("2045 0000-0000 01", "bRAin", f"№{oid}", "#"+str(oid)):
+            rows = p.workspace(query, self.u)["orders"]
+            self.assertEqual([x["id"] for x in rows], [oid])
+            self.assertNotIn("lines", rows[0])
+        for other in (self.other, self.tech):
+            self.assertFalse(p.workspace("20450000000001", other)["orders"])
+        with self.assertRaises(HTTPException):
+            p.workspace_item("item", self.tech)
+
     def test_workspace_access(self):
         self.data.meta = {"customer_ref": "C1", "customer": "Камелія"}
         self.data.rev = 1
@@ -521,6 +547,9 @@ class ProjectTests(unittest.TestCase):
         p.update(self.j, self.data, self.u)
         self.assertEqual(len(p.workspace("КАМЕЛІЯ", self.u)["jobs"]), 1)
         self.assertFalse(p.workspace("Камелія", self.tech)["jobs"])
+        limited = dict(self.u, rights={"customers": False})
+        self.assertFalse(p.workspace("Камелія", limited)["jobs"])
+        self.assertEqual(p.workspace("Test", limited)["jobs"][0]["customer"], "")
         self.assertFalse(p.workspace("Test", self.other)["jobs"])
         self.assertEqual(len(p.workspace("", self.u)["jobs"]), 1)
         with patch.object(p.onec, "get_partner", return_value={"ref_key": "C1"}):

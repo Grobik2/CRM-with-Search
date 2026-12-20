@@ -95,6 +95,7 @@
       <button type="button" id="c1sync" style="display:none">⟳ Оновити з 1С</button>
       <input type="file" id="c1file" accept=".xlsx" style="display:none" />
     </div>
+    <section class="onec" id="selectedItem" style="display:none" aria-live="polite"></section>
     <div class="toolbar">
       <input type="search" id="q" placeholder="Назва або артикул…" />
       <select id="site">
@@ -182,7 +183,26 @@
     document.getElementById("site").addEventListener("change", () => load(1));
     document.getElementById("prev").addEventListener("click", () => { if (page > 1) load(page - 1); });
     document.getElementById("next").addEventListener("click", () => { if (page < totalPages) load(page + 1); });
-    load(1);
+    async function initialSelection() {
+      const ref = new URLSearchParams(location.search).get("item");
+      if (ref) {
+        const card = document.getElementById("selectedItem");
+        card.style.display = "flex";
+        card.textContent = "Завантажую позицію 1С…";
+        try {
+          const response = await fetch("/api/projects/workspace/item?ref=" + encodeURIComponent(ref));
+          if (!response.ok) throw Error();
+          const x = await response.json();
+          card.textContent = ["1С", x.name, x.code && "Код " + x.code, x.sku && "Артикул " + x.sku,
+            x.rate != null && x.rate + " грн / " + (x.unit || "од.")].filter(Boolean).join(" · ");
+          document.getElementById("q").value = x.sku || x.name;
+        } catch {
+          card.textContent = "Позиція 1С недоступна.";
+        }
+      }
+      load(1);
+    }
+    initialSelection();
 
     // --- довідники з 1С
     const c1txt = document.getElementById("c1txt"), c1dot = document.getElementById("c1dot");

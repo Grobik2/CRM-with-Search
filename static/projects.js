@@ -367,7 +367,7 @@ function loadSection(name) {
     return sectionAssets.get(url);
   }));
 }
-async function show(which, ready = false) {
+async function show(which, ready = false, orderId = 0) {
   if (which === "chat") return location.assign("/projects?chat");
   tab = which;
   await Promise.all([ready ? null : reload(), which === "list" ? loadSection("kanban") : null]);
@@ -399,7 +399,7 @@ async function show(which, ready = false) {
   }
   if (tab === "dashboard") return dashboard();
   if (tab === "warehouse") return warehouse();
-  if (tab === "orders") return purchases(0);
+  if (tab === "orders") return purchases(0, { q: "", status: "", selected: orderId });
   if (tab === "alerts")
     screenEl.innerHTML = panel(
       `<h2>Сповіщення</h2><div class="actions">${btn("Позначити прочитаними", "seen")}${btn(state.telegram ? "Вимкнути Telegram" : "Увімкнути Telegram", "tg")}</div><p class="muted">Для зведень потрібен налаштований бот і прив’язаний чат. У Telegram надходить лише кількість нових подій.</p>` +
@@ -687,7 +687,7 @@ async function start() {
       (section === "orders" && !tech) ||
       (admin && ["finance", "dashboard", "manage"].includes(section))
     )
-      return show(section, true);
+      return show(section, true, Number(query.get("order")) || 0);
     return location.replace("/projects");
   }
   if (query.has("job")) {
@@ -697,7 +697,17 @@ async function start() {
   if (query.has("catalog")) {
     await show("stock");
     $("#stockQ").value = query.get("catalog");
-    return action("lookup");
+    await action("lookup");
+    if (query.has("site")) {
+      const index = matches.findIndex(x => x.site === query.get("site") &&
+        (x.sku || "") === query.get("sku") && x.name === query.get("product"));
+      const row = $("#stockRows").children[index];
+      if (row) {
+        row.style.background = "var(--selection)";
+        row.scrollIntoView({block:"center"});
+      } else $("#history").textContent = "Вибрана пропозиція вже недоступна.";
+    }
+    return;
   }
   if (query.has("chat"))
     return openChat(query.get("chat") || "team/0", !query.get("chat"));
@@ -1394,6 +1404,10 @@ async function dashboard() {
 async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
   const [d] = await Promise.all([api("/orders?job=" + job),loadSection("orders")]),
     j = state.jobs.find((x) => x.id === job);
+  if (filters.selected && !d.orders.some(x => x.id === filters.selected)) {
+    screenEl.innerHTML = panel("Замовлення недоступне. " + btn("Усі закупівлі", "tab:orders"));
+    return;
+  }
   const groups = new Map();
   for (const x of d.available) {
     const vendor = x.site || "";
@@ -1573,6 +1587,8 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
     draw,
     money,
   );
+  if (filters.selected && new URLSearchParams(location.search).get("order") === String(filters.selected))
+    $("#shipments").scrollIntoView({block:"start"});
   screenEl
     .querySelectorAll("form[data-buy]")
     .forEach((f) => (f.onsubmit = submit));
