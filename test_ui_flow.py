@@ -232,6 +232,38 @@ class WorkspaceFlow(unittest.TestCase):
         for line in data["lines"]:
             self.assertTrue({"price", "client_price", "retail", "markup"}.isdisjoint(line))
 
+    def test_add_employee_with_access(self):
+        page = self.page
+        page.goto("/crm/manage")
+        page.locator("#tabs button", has_text="Працівники").click()
+        page.locator("#addStaff").click()
+        page.locator("#cancelStaff").click()
+        page.locator("#addStaff").click()
+        page.set_viewport_size({"width": 375, "height": 800})
+        form = page.locator("#edit")
+        form.locator('[name=name]').fill("Ірина Тест")
+        form.locator('[name=login]').fill("crew-new")
+        form.locator('[name=password]').fill(secrets.token_urlsafe())
+        form.locator('[name=tg_username]').fill("@test_crew")
+        form.locator('[name=task_assign]').uncheck()
+        page.locator("#role").select_option("job:installer")
+        expect(form.locator('[name=costs]')).to_be_disabled()
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 375)
+        with page.expect_response("**/crm/api/users") as result:
+            form.locator(".save").click()
+        self.assertTrue(result.value.ok)
+        created = result.value.json()
+        uid = created["id"]
+        self.addCleanup(page.request.patch, f"/crm/api/users/{uid}", data={"active": False})
+        self.assertEqual(created["role"], "installer")
+        self.assertEqual(created["tg_username"], "test_crew")
+        expect(page.locator("#person")).to_have_value(str(uid))
+        page.reload()
+        expect(page.locator("#person option:checked")).to_have_text("Ірина Тест · Монтажник")
+        expect(page.locator("#role")).to_have_value("job:installer")
+        expect(form.locator('[name=task_assign]')).not_to_be_checked()
+        expect(form.locator('[name=costs]')).to_be_disabled()
+
     def test_assign_position_and_reload(self):
         page = self.page
         response = page.request.post("/crm/api/users", data=dict(
