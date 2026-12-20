@@ -340,10 +340,34 @@ async function scan(field) {
     dlg.close();
   }
 }
-async function show(which) {
+// A module is shared across revisits. Retry only assets that failed to load.
+const sectionAssets = new Map();
+function loadSection(name) {
+  return Promise.all(["css","js"].map(ext => {
+    const url = "/crm/static/" + name + "." + ext;
+    if (!sectionAssets.has(url)) {
+      const pending = new Promise((resolve,reject) => {
+        const el = document.createElement(ext === "js" ? "script" : "link");
+        if (ext === "js") el.src = url;
+        else { el.rel = "stylesheet"; el.href = url; }
+        el.onload = () => resolve();
+        el.onerror = () => {
+          el.remove();
+          sectionAssets.delete(url);
+          reject(Error("Не вдалося завантажити розділ. Оновіть сторінку."));
+        };
+        document.head.append(el);
+      });
+      sectionAssets.set(url,pending);
+    }
+    return sectionAssets.get(url);
+  }));
+}
+async function show(which, ready = false) {
   if (which === "chat") return location.assign("/projects?chat");
   tab = which;
-  await reload();
+  await Promise.all([ready ? null : reload(), which === "list" ? loadSection("kanban") : null]);
+  if (tab !== which) return;
   if (tab === "list" || tab === "bin") list();
   if (tab === "stock") stock();
   const sections = {
@@ -364,7 +388,11 @@ async function show(which) {
       (tab === "dashboard" ? btn("Фінанси", "tab:finance") : "") +
       (tab === "finance" ? btn("Аналітика", "tab:dashboard") : "");
   }
-  if (tab === "finance") return financeView();
+  if (tab === "finance") {
+    await loadSection("finance");
+    if (tab === "finance") return financeView();
+    return;
+  }
   if (tab === "dashboard") return dashboard();
   if (tab === "warehouse") return warehouse();
   if (tab === "orders") return purchases(0);
@@ -652,7 +680,7 @@ async function start() {
       (section === "orders" && !tech) ||
       (admin && ["finance", "dashboard", "manage"].includes(section))
     )
-      return show(section);
+      return show(section, true);
     return location.replace("/projects");
   }
   if (query.has("job")) {
@@ -1338,62 +1366,15 @@ function groupForm(g = {}) {
 }
 
 async function dashboard() {
-  const { jobs, staff, orders } = await api("/dashboard");
-  screenEl.innerHTML =
-    `<div class="row"><h2>Огляд керівника</h2><select style="width:auto" id="period"><option value="active">Активні проєкти</option><option value="all">Усі етапи</option>${options(state.stages.map((name, id) => ({ name, id })))}</select></div><div id="planTotals"></div>` +
-    panel(
-      `<div class="row"><h2>Доставки · усі проєкти</h2>${btn("Усі закупівлі", "tab:orders")}</div><div class="line">Очікуємо · ${orders.pending}　 У дорозі · ${orders.transit}　 Прострочено · ${orders.late}</div>`,
-    ) +
-    panel(
-      '<h2>Завантаженість команди</h2><p class="muted">Відкриті задачі та активні проєкти відповідального</p>' +
-        staff
-          .map(
-            (s) =>
-              `<div class="line"><strong>${esc(s.name)}<small>Проєктів · ${jobs.filter((j) => j.lead === s.id && j.stage !== 5).length}</small></strong><progress max="${Math.max(1, staff[0].tasks)}" value="${s.tasks}" style="accent-color:var(--link);max-width:100%"></progress> Задач · ${s.tasks} <span style="color:${s.late ? "var(--danger)" : "inherit"}">Прострочено · ${s.late}</span></div>`,
-          )
-          .join("") +
-        '<p class="muted">Довжина смуги показує кількість задач відносно найбільшої кількості в команді.</p>',
-    ) +
-    '<div id="balances"></div>';
-  const filter = $("#period");
-  function draw() {
-    const rows = jobs.filter(
-      (j) =>
-        filter.value === "all" ||
-        (filter.value === "active" ? j.stage !== 5 : j.stage === +filter.value),
-    );
-    const known = rows.filter((j) => j.profit != null && j.total > 0);
-    const sum = (a, k) => a.reduce((s, j) => s + j[k], 0);
-    const profit = sum(known, "profit");
-    $("#planTotals").innerHTML =
-      tiles([
-        ["Проєкти", rows.length],
-        ["Сума КП", money(sum(rows, "total"))],
-        ["Плановий прибуток", money(known.length ? profit : null)],
-        [
-          "Планова маржа",
-          known.length
-            ? ((100 * profit) / sum(known, "total")).toFixed(1) + " %"
-            : "—",
-        ],
-      ]) +
-      `<p class="muted">Прибуток і маржа за кошторисами з повною собівартістю та додатною сумою · ${known.length} із ${rows.length}. Фактичні оплати не враховано.</p>`;
-    $("#balances").innerHTML = panel(
-      "<h2>Економіка проєктів</h2>" +
-        (rows
-          .map(
-            (j) =>
-              `<div class="line"><strong>${esc(j.name)}<small>${esc(byId(j.lead))} · ${esc(state.stages[j.stage])}</small></strong>КП · ${money(j.total)} <span style="color:${j.profit < 0 ? "var(--danger)" : "inherit"}">Прибуток · ${money(j.profit)}</span>${btn("Відкрити", "open:" + j.id)}</div>`,
-          )
-          .join("") || "Немає проєктів"),
-    );
-  }
-  filter.onchange = draw;
-  draw();
+  const [data] = await Promise.all([api("/dashboard"), loadSection("analytics")]);
+  if (tab !== "dashboard") return;
+  const host = document.createElement("cvit-analytics");
+  screenEl.replaceChildren(host);
+  window.mountAnalytics(host, { ...data, stages: state.stages });
 }
 
 async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
-  const d = await api("/orders?job=" + job),
+  const [d] = await Promise.all([api("/orders?job=" + job),loadSection("orders")]),
     j = state.jobs.find((x) => x.id === job);
   const groups = new Map();
   for (const x of d.available) {
@@ -1747,7 +1728,7 @@ async function purchases(job, filters = { q: "", status: "", selected: 0 }) {
 }
 
 async function warehouse() {
-  const data = await api("/warehouse/overview");
+  const [data] = await Promise.all([api("/warehouse/overview"),loadSection("warehouse")]);
   if (tab !== "warehouse") return;
   screenEl.innerHTML = "<cvit-warehouse></cvit-warehouse>";
   window.mountWarehouse(screenEl.firstElementChild, data, {

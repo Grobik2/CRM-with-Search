@@ -23,6 +23,15 @@ const data = shallowRef<Data>();
 const failed = ref(false),
   filter = ref(0),
   limit = ref(6);
+const selectedDay = ref(""),
+  search = ref(""),
+  urgent = ref(false);
+function resetFilters() {
+  filter.value = 0;
+  selectedDay.value = search.value = "";
+  urgent.value = false;
+  limit.value = 6;
+}
 const icons = [
   "M4 5h16v15H4z M8 10l2 2 5-5 M8 16h8",
   "M12 3a9 9 0 1 0 9 9 M12 3v9h9A9 9 0 0 0 12 3Z",
@@ -74,7 +83,34 @@ function render() {
     open.filter((t) => t.due_date === today),
     open.filter((t) => t.due_date && t.due_date < today),
   ];
-  const displayed = groups[filter.value];
+  const days = Array.from({ length: 7 }, (_, offset) => {
+    const d = new Date(today + "T12:00:00Z");
+    d.setUTCDate(d.getUTCDate() + offset);
+    const iso = d.toISOString().slice(0, 10);
+    return {
+      iso,
+      label: d.toLocaleDateString("uk-UA", {
+        weekday: "short",
+        timeZone: "UTC",
+      }),
+      day: d.getUTCDate(),
+      count: open.filter((t) => t.due_date === iso).length,
+    };
+  });
+  const q = search.value.toLowerCase().trim();
+  const displayed = groups[filter.value].filter(
+    (t) =>
+      (!selectedDay.value || t.due_date === selectedDay.value) &&
+      (!urgent.value || t.priority === "high") &&
+      (t.title + " №" + t.id).toLowerCase().includes(q),
+  );
+  const activeFilter = !!(q || urgent.value || selectedDay.value);
+  const caption = selectedDay.value
+    ? new Date(selectedDay.value + "T12:00:00").toLocaleDateString("uk-UA", {
+        day: "numeric",
+        month: "long",
+      })
+    : labels[filter.value];
   const actions = [
     ["Проєкти", "/projects"],
     ["Командний чат", "/projects?chat"],
@@ -117,6 +153,7 @@ function render() {
             key: i,
             "aria-pressed": filter.value === i,
             onClick: () => {
+              selectedDay.value = "";
               filter.value = i;
               limit.value = 6;
             },
@@ -132,8 +169,63 @@ function render() {
           h(
             "span",
             { "aria-live": "polite" },
-            labels[filter.value] + " · " + displayed.length,
+            caption + " · " + displayed.length,
           ),
+        ]),
+        h(
+          "div",
+          {
+            class: "dash-week",
+            role: "group",
+            "aria-label": "Терміни на сім днів",
+          },
+          days.map((d) =>
+            h(
+              "button",
+              {
+                key: d.iso,
+                "aria-pressed": selectedDay.value === d.iso,
+                "aria-label": d.iso + " · відкритих задач " + d.count,
+                title: d.iso + " · відкритих задач " + d.count,
+                onClick: () => {
+                  filter.value = 0;
+                  selectedDay.value = selectedDay.value === d.iso ? "" : d.iso;
+                  limit.value = 6;
+                },
+              },
+              [
+                h("span", d.label),
+                h("strong", String(d.day)),
+                h("small", d.count ? String(d.count) : "—"),
+              ],
+            ),
+          ),
+        ),
+        h("div", { class: "dash-tools" }, [
+          h("input", {
+            type: "search",
+            placeholder: "Назва або № задачі",
+            "aria-label": "Пошук відкритих задач",
+            value: search.value,
+            onInput: (event: Event) => {
+              search.value = (event.target as HTMLInputElement).value;
+              limit.value = 6;
+            },
+          }),
+          h(
+            "button",
+            {
+              "aria-pressed": urgent.value,
+              onClick: () => {
+                urgent.value = !urgent.value;
+                limit.value = 6;
+              },
+            },
+            "Термінові",
+          ),
+          activeFilter
+            ? h("button", { onClick: resetFilters }, "Скинути")
+            : null,
         ]),
         ...displayed.slice(0, limit.value).map((t) =>
           h(
@@ -178,11 +270,13 @@ function render() {
               "p",
               failed.value
                 ? "Дані недоступні"
-                : filter.value === 3
-                  ? "Немає прострочених задач"
-                  : filter.value === 2
-                    ? "На сьогодні задач немає"
-                    : "Немає задач у цій категорії",
+                : activeFilter
+                  ? "Немає задач за вибраними умовами"
+                  : filter.value === 3
+                    ? "Немає прострочених задач"
+                    : filter.value === 2
+                      ? "На сьогодні задач немає"
+                      : "Немає задач у цій категорії",
             )
           : null,
         displayed.length > limit.value
@@ -221,9 +315,10 @@ if (root) {
     updateDashboard: (next: Data, offline = false) => {
       const same = data.value?.me.id === next.me.id;
       if (!same) {
-        filter.value = 0;
-        limit.value = 6;
+        resetFilters();
       }
+      if (selectedDay.value && selectedDay.value < next.today)
+        selectedDay.value = "";
       data.value =
         offline && same ? { ...next, tasks: data.value!.tasks } : next;
       failed.value = offline;

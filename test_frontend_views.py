@@ -1,0 +1,64 @@
+"""Browser checks for the compiled Vue and React screens, without a CRM database."""
+import os
+from pathlib import Path
+import unittest
+
+from playwright.sync_api import sync_playwright
+
+ASSETS = Path(__file__).parent / "crm" / "static"
+
+
+@unittest.skipUnless(os.getenv("CRM_CHROMIUM_PATH"), "Set CRM_CHROMIUM_PATH for UI checks")
+class FrontendViews(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        engine = sync_playwright().start()
+        cls.addClassCleanup(engine.stop)
+        cls.browser = engine.chromium.launch(executable_path=os.environ["CRM_CHROMIUM_PATH"])
+        cls.addClassCleanup(cls.browser.close)
+
+    def setUp(self):
+        self.page = self.browser.new_page(viewport={"width": 375, "height": 812})
+        self.addCleanup(self.page.close)
+        self.page.set_default_timeout(3000)
+
+    def mount(self, name, markup):
+        self.page.set_content("<style>*{box-sizing:border-box}</style>" + markup)
+        self.page.add_style_tag(path=ASSETS / (name + ".css"))
+        self.page.add_script_tag(path=ASSETS / (name + ".js"))
+
+    def test_vue_week_search_and_user_switch(self):
+        self.mount("dashboard", '<div id="overview"></div>')
+        page = self.page
+        page.evaluate("""() => {
+          window.sample={me:{id:1,name:"Менеджер"},today:"2026-12-31",
+            tasks:[{id:1,title:"Монтаж",priority:"high",due_date:"2027-01-01"},
+                   {id:2,title:"Огляд",priority:"normal",due_date:"2027-01-01"}]};
+          updateDashboard(sample);
+        }""")
+        page.locator(".dash-week button").nth(1).click()
+        page.locator(".dash-tools button").first.click()
+        page.locator(".dash-tools input").fill("мон")
+        page.evaluate("updateDashboard({...sample,tasks:[]},true)")
+        self.assertEqual(page.locator(".dash-row").count(), 1)
+        page.evaluate('updateDashboard({...sample,me:{id:2,name:"Інший"}})')
+        self.assertEqual(page.locator(".dash-tools input").input_value(), "")
+        self.assertEqual(page.locator(".dash-row").count(), 2)
+
+    def test_react_filters_and_incomplete_costs(self):
+        self.mount("analytics", "<cvit-analytics></cvit-analytics>")
+        page = self.page
+        page.evaluate("""() => mountAnalytics(document.querySelector("cvit-analytics"), {
+           jobs:[{id:1,name:"Проєкт",total:200,profit:50,stage:0,lead:1},
+                 {id:2,name:"Об’єкт",total:300,profit:null,stage:1,lead:1}],
+           staff:[{id:1,name:"Ірина",tasks:1,late:0}],
+           orders:{pending:1,transit:0,late:0},stages:["Чернетка","Розрахунок"]
+        })""")
+        page.locator(".ins-job").first.wait_for()
+        self.assertEqual(page.locator(".ins-kpis strong").last.inner_text(), "25 %")
+        page.locator(".ins-stage").nth(1).click()
+        self.assertEqual(page.locator(".ins-kpis strong").last.inner_text(), "—")
+        self.assertEqual(page.locator(".ins-job").count(), 1)
+        page.locator(".ins-tools button").click()
+        self.assertEqual(page.locator(".ins-job").count(), 2)
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 375)
