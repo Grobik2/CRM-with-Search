@@ -14,6 +14,7 @@ if sys.platform == "win32":
         pass
 
 import openpyxl
+import brain_api
 import catalog_search
 import model_index
 import xml.etree.ElementTree as ET
@@ -160,7 +161,7 @@ class PartnerSyncEngine:
         xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
         json_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.json")))
         has_megatech = bool(self.megatech_key)
-        if not xlsx_files and not xml_files and not xls_files and not json_files and not has_megatech:
+        if not xlsx_files and not xml_files and not xls_files and not json_files and not has_megatech and not brain_api.configured():
             raise RuntimeError(
                 f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
                 f"або додайте MEGATECH_API_KEY у .env"
@@ -180,6 +181,33 @@ class PartnerSyncEngine:
         fields = "sku,name,site_name,price,in_stock,url,characteristics,category"
         batches = {}
         with tempfile.TemporaryDirectory() as td:
+            self.brain_status = ""
+            if brain_api.configured():
+                self.brain_status = "оновлюється"
+                stage = copy.copy(self)
+                stage._stage = os.path.join(td, "brain.db")
+                with closing(self._connect()) as live:
+                    previous = live.execute("SELECT count(*) FROM products WHERE site_name='Brain'").fetchone()[0]
+                try:
+                    stage._init_db()
+                    count = stage._load_brain_api()
+                    if not count or count < previous * 0.7:
+                        raise brain_api.BrainError("Підозріло малий каталог")
+                except Exception as exc:
+                    reason = str(exc) if isinstance(exc, brain_api.BrainError) else "Помилка імпорту"
+                    logger.warning("Brain API: %s", reason)
+                    if previous:
+                        # Excel uses a different price column. Do not overwrite live prices on outage.
+                        jobs = [job for job in jobs if job[0] != "Brain"]
+                        failures.append("Brain")
+                        self.brain_status = "попередні дані · " + reason
+                    else:
+                        self.brain_status = "API недоступний · " + reason
+                        if not xlsx_files:
+                            failures.append("Brain")
+                else:
+                    jobs = [job for job in jobs if job[0] != "Brain"]
+                    batches["Brain"] = [stage._stage]
             for i,(group,method,arg) in enumerate(jobs):
                 stage = copy.copy(self)
                 stage._stage = os.path.join(td, str(i)+".db")
@@ -215,6 +243,9 @@ class PartnerSyncEngine:
                         catalog_store.update(live, replaced)
         if not replaced:
             raise RuntimeError("Не оновлено жодного прайсу. Збережено попередні ціни.")
+        if "Brain" in replaced:
+            self.brain_status = ("API" if self.brain_status == "оновлюється"
+                                 else "Excel" + (" · " + self.brain_status if self.brain_status else ""))
         self.refreshed_sites = replaced
         return sorted(set(failures))
 
@@ -387,6 +418,17 @@ class PartnerSyncEngine:
         conn.close()
         print(f"Мегатек: завантажено {len(batch)} товарів")
         return len(batch)
+
+    def _load_brain_api(self):
+        from contextlib import closing
+        count = 0
+        with closing(self._connect()) as conn, conn, brain_api.Catalog() as api:
+            for rows in api.pages():
+                conn.executemany(
+                    "INSERT INTO products(sku,name,site_name,price,in_stock,url,characteristics,category) "
+                    "VALUES(?,?,?,?,?,?,?,?)", rows)
+                count += len(rows)
+        return count
 
     def _load_brain_xlsx(self, filepath):
         filename = os.path.basename(filepath)

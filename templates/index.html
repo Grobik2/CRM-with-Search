@@ -640,9 +640,13 @@
             <input type="number" id="f-pmax" min="0" step="1" placeholder="—" />
           </label>
           <label class="chk"><input type="checkbox" id="f-stock" /> Лише в наявності</label>
+          {% if brain_enabled %}
+          <button id="brain-lookup" type="button" style="border-radius:10px;padding:9px 14px;background:#514abc;color:white;border:0;cursor:pointer">Brain · за артикулом</button>
+          {% endif %}
           <button id="reset-filters" type="button">Скинути фільтри</button>
         </div>
         
+        <div id="brain-result" hidden role="status" style="overflow:auto;overflow-wrap:anywhere;padding:14px;margin:10px 0;border:1px solid #8886;border-radius:12px"></div>
         {% if ai_enabled %}
         <label class="review-option"><input type="checkbox" id="review-ai">
           Перевіряти неоднозначні збіги з ШІ в інтернеті та кабінетах.
@@ -1316,6 +1320,45 @@
       }
     }
 
+    const brainBtn = document.getElementById("brain-lookup");
+    if (brainBtn) {
+      const panel = document.getElementById("brain-result");
+      let version = 0;
+      qEl.addEventListener("input", () => {
+        version++;
+        panel.hidden = true;
+        brainBtn.disabled = false;
+      });
+      brainBtn.onclick = async () => {
+        const sku = qEl.value.trim(), current = ++version;
+        panel.hidden = false;
+        panel.textContent = "Перевіряю артикул у Brain…";
+        if (sku.length < 2) {
+          panel.textContent = "Введіть артикул у рядку пошуку, наприклад ST4000VX016";
+          return;
+        }
+        brainBtn.disabled = true;
+        try {
+          const res = await fetch("/api/brain/product?sku=" + encodeURIComponent(sku), {cache:"no-store"});
+          const p = await res.json();
+          if (current !== version) return;
+          if (!res.ok) {
+            panel.textContent = p.detail || "Brain недоступний. Скористайтеся пошуком у каталозі.";
+            return;
+          }
+          panel.innerHTML = '<button type="button" aria-label="Закрити" style="float:right">×</button>' +
+            (p.image ? '<img alt="" referrerpolicy="no-referrer" style="float:left;width:72px;margin:0 14px 8px 0" src="'+escapeHtml(p.image)+'">' : '') +
+            '<strong>'+escapeHtml(p.name)+'</strong><div>Brain · '+escapeHtml(p.sku)+' · '+escapeHtml(p.stock)+'</div>' +
+            '<b>'+(p.price > 0 ? p.price.toLocaleString("uk-UA",{style:"currency",currency:"UAH"}) : "Ціну не надано")+'</b>' +
+            (p.chars ? '<details><summary>Характеристики</summary><div style="white-space:pre-wrap">'+escapeHtml(p.chars)+'</div></details>' : '');
+          panel.querySelector("button").onclick = () => panel.hidden = true;
+        } catch {
+          if (current === version) panel.textContent = "Brain недоступний. Локальний пошук працює окремо.";
+        } finally {
+          if (current === version) brainBtn.disabled = false;
+        }
+      };
+    }
     // ---- Пошук у кабінетах постачальників ----
     const btnPortals = document.getElementById("btn-portals");
     const PT_KEY = "cvit_commercial_portals_sel";
@@ -1524,6 +1567,7 @@
       if (el) {
         if (d.at) el.textContent = "· Оновлено " + d.at;
         else el.textContent = "· Оновлення кожні " + (d.interval_hours || 6) + " год";
+        if (d.brain) el.textContent += " · Brain " + d.brain;
       }
     }).catch(() => {});
     btn.addEventListener("click", () => doSearch(1));

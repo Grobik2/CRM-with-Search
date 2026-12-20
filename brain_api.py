@@ -1,0 +1,186 @@
+"""Read-only Brain dealer catalog. The storage subsystem uses separate credentials."""
+import hashlib
+from http.client import HTTPSConnection, HTTPException
+import json
+import math
+import os
+import re
+import threading
+import time
+from urllib.parse import quote, urlencode, urlsplit
+
+
+class BrainError(Exception):
+    pass
+
+
+def configured():
+    return bool(os.getenv("SUP_BRAIN_LOGIN", "").strip() and os.getenv("SUP_BRAIN_PASSWORD")
+                and os.getenv("SUP_BRAIN_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"})
+
+
+def report():
+    print("Brain catalog API:", "configured" if configured() else "disabled or missing login/password")
+    print("Brain storage token:", "present (not sent or verified)"
+          if os.getenv("SUP_BRAIN_STORAGE_TOKEN", "").strip() else "not set")
+
+
+_lock = threading.Lock()
+_next = 0.0
+_auth_pause = 0.0
+
+
+def _request(method, path, form=None):
+    # SID appears in the URL. Avoid URL logging, redirects and proxy inheritance.
+    global _next
+    with _lock:
+        time.sleep(max(0, _next - time.monotonic()))
+        _next = time.monotonic() + 0.36
+        conn = HTTPSConnection("api.brain.com.ua", timeout=15)
+        try:
+            conn.request(method, "/" + path, urlencode(form) if form else None,
+                         {"Content-Type": "application/x-www-form-urlencoded"} if form else {})
+            response = conn.getresponse()
+            if response.status == 429:
+                _next = time.monotonic() + 2
+                raise BrainError("Brain обмежив частоту запитів. Повторіть пізніше.")
+            if response.status != 200:
+                raise BrainError(f"Brain HTTP {response.status}")
+            data = json.loads(response.read(16 * 1024 * 1024))
+        except (OSError, HTTPException, ValueError):
+            raise BrainError("Не вдалося отримати відповідь Brain через HTTPS") from None
+        finally:
+            conn.close()
+    if not isinstance(data, dict):
+        raise BrainError("Невідомий формат відповіді Brain")
+    return data
+
+
+def _code(data):
+    code = str(data.get("error_code", ""))
+    return code if re.fullmatch("[0-9]{1,5}", code) else "?"
+
+
+class Catalog:
+    sid = None
+
+    def login(self):
+        global _auth_pause
+        if not configured():
+            raise BrainError("Перевірте налаштування SUP_BRAIN у .env")
+        if _auth_pause > time.monotonic():
+            raise BrainError("Вхід у Brain призупинено після відмови. Перевірте доступ.")
+        data = _request("POST", "auth", {
+            "login": os.environ["SUP_BRAIN_LOGIN"].strip(),
+            # Required by the dealer protocol. Never persist the digest.
+            "password": hashlib.md5(os.environ["SUP_BRAIN_PASSWORD"].encode(),
+                                    usedforsecurity=False).hexdigest(),
+        })
+        sid = data.get("result")
+        if str(data.get("status")) != "1" or not isinstance(sid, str) or not re.fullmatch(r"[\w-]{1,256}", sid):
+            _auth_pause = time.monotonic() + 300
+            raise BrainError(f"Brain відхилив вхід (код {_code(data)}). Перевірте права адміністратора.")
+        self.sid = sid
+
+    def __enter__(self):
+        self.login()
+        return self
+
+    def __exit__(self, *args):
+        try:
+            _request("POST", "logout/" + self.sid)
+        except BrainError:
+            pass
+        finally:
+            self.sid = None
+
+    def get(self, path, **params):
+        for attempt in range(2):
+            data = _request("GET", path + "/" + self.sid + "?" + urlencode(dict(lang="ua", **params)))
+            if str(data.get("status")) == "1" and "result" in data:
+                return data["result"]
+            code = _code(data)
+            if code in ("4", "5") and not attempt:
+                self.login()
+                continue
+            if code in ("23", "33", "53"):
+                raise BrainError("Brain не знайшов товар за цим артикулом")
+            raise BrainError(f"Помилка Brain (код {code})")
+
+    def pages(self):
+        cats = self.get("categories")
+        names = {int(c["categoryID"]): str(c["name"]) for c in cats}
+        roots = {int(c["categoryID"]) for c in cats
+                 if int(c["parentID"]) == 1 and not int(c.get("realcat") or 0)}
+        if not roots:
+            raise BrainError("Порожній довідник категорій Brain")
+        seen = set()
+        for root in sorted(roots):
+            offset, total = 0, None
+            local = set()
+            while total is None or offset < total:
+                page = self.get(f"products/{root}", limit=100, offset=offset,
+                                sortby="productID", order="asc")
+                count, items = int(page["count"]), page["list"]
+                if (count < 0 or (total is not None and count != total)
+                        or not isinstance(items, list) or offset + len(items) > count
+                        or (not items and offset < count)):
+                    raise BrainError("Неповна сторінка каталогу Brain")
+                total = count
+                rows = []
+                for item in items:
+                    pid = int(item["productID"])
+                    if pid in local:
+                        raise BrainError("Повтор сторінки Brain")
+                    local.add(pid)
+                    if pid in seen or str(item.get("is_archive")).lower() in ("true", "1"):
+                        continue
+                    seen.add(pid)
+                    row = normalize(item)
+                    if row["price"] > 0:
+                        rows.append((row["sku"], row["name"], "Brain", row["price"],
+                                     row["stock"], "", row["chars"],
+                                     names.get(int(item.get("categoryID") or root), names[root])))
+                offset += len(items)
+                yield rows
+
+
+def normalize(item):
+    name = str(item.get("name") or "").strip()
+    sku = str(item.get("articul") or item.get("product_code") or "").strip()
+    if not name or not sku:
+        raise BrainError("Неповні дані товару Brain")
+    try:
+        price = float(item.get("price_uah") or 0)
+    except (TypeError, ValueError):
+        raise BrainError("Невідома ціна Brain") from None
+    if not math.isfinite(price) or price < 0:
+        raise BrainError("Невідома ціна Brain")
+    stock = "Залишок невідомий"
+    quantities = item.get("available")
+    if isinstance(quantities, dict) and quantities:
+        stock = "В наявності" if any(float(n or 0) > 0 for n in quantities.values()) else "Немає"
+    elif isinstance(item.get("stocks"), list):
+        stock = "В наявності" if item["stocks"] else "Немає"
+    opts = [f"{o['name']}: {o['value']}" for o in item.get("options") or []
+            if isinstance(o, dict) and o.get("name") and o.get("value") is not None]
+    chars = "\n".join([str(item.get("brief_description") or ""), *opts]).strip()
+    image = str(item.get("medium_image") or item.get("small_image") or "")
+    if urlsplit(image).scheme != "https" or urlsplit(image).netloc != "opt.brain.com.ua":
+        image = ""
+    return dict(sku=sku, name=name, price=price, stock=stock, site="Brain",
+                chars=chars[:8000], image=image, url="")
+
+
+def lookup(sku):
+    sku = sku.strip()
+    if not 2 <= len(sku) <= 120 or not any(c.isalnum() for c in sku):
+        raise BrainError("Вкажіть артикул Brain")
+    with Catalog() as api:
+        item = api.get("product/articul/" + quote(sku, safe=""))
+        if not isinstance(item, dict) or str(item.get("is_archive")).lower() in ("1", "true"):
+            raise BrainError("Немає активного товару за цим артикулом")
+        try:
+            return normalize(item)
+        except (ValueError, TypeError):
+            raise BrainError("Невідомий формат даних товару Brain") from None

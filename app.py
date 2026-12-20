@@ -33,6 +33,7 @@ from html_price_compare import (
 from bulk_text import parse_product_lines, search_bulk, bulk_rows_to_excel
 from order_import import parse_1c_pdf, parse_1c_xlsx
 import kp_export
+import brain_api
 
 if not os.getenv("CVIT_PRIMARY_ENV"):
     load_dotenv()
@@ -356,6 +357,7 @@ async def index(request: Request):
             "product_count": count,
             "ai_enabled": bool(engine.ai_key),
             "partner_sites": PARTNER_SITES,
+            "brain_enabled": brain_api.configured(),
             "page_size": PAGE_SIZE,
             "max_results": MAX_RESULTS,
             "sites": sites,
@@ -363,6 +365,18 @@ async def index(request: Request):
             "sync_interval": float(os.getenv("SYNC_INTERVAL_HOURS", "6") or "6"),
         },
     )
+
+
+@app.get("/api/brain/product")
+def brain_product(request: Request, sku: str = ""):
+    from crm.auth import current_user
+    from crm.access import manager
+    manager(current_user(request))
+    try:
+        product = brain_api.lookup(sku)
+    except brain_api.BrainError as exc:
+        raise HTTPException(502, str(exc)) from None
+    return JSONResponse(product, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/search")
@@ -655,7 +669,7 @@ async def admin_page(request: Request, _: str = Depends(require_admin)):
 
 @app.post("/admin/sync")
 async def admin_sync(_: str = Depends(require_admin)):
-    result = run_sync(source="admin")
+    result = await asyncio.to_thread(run_sync, source="admin")
     if not result.get("ok"):
         return JSONResponse(status_code=500, content=result)
     return result
@@ -673,6 +687,7 @@ async def api_sync_status():
         "at": last_sync_info.get("at"),
         "products": last_sync_info.get("products") or 0,
         "interval_hours": hours,
+        "brain": getattr(engine, "brain_status", ""),
     }
 
 

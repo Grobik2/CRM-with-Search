@@ -167,6 +167,8 @@ def copy_installation(source, target, paths, port):
 
 def supplier_report(prices):
     import supplier_portals as portals
+    import brain_api
+    brain_api.report()
     from playwright.sync_api import sync_playwright
 
     from playwright.sync_api import Error
@@ -202,7 +204,10 @@ def main():
     parser.add_argument("--from-dir", type=Path, help="Existing SQLite CRM folder")
     parser.add_argument("--check", action="store_true", help="Inspect only")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--brain-test", metavar="SKU", help="Check one Brain item without starting CRM")
     args = parser.parse_args()
+    if args.brain_test is not None and (args.from_dir or args.check or args.port is not None):
+        parser.error("Use --brain-test SKU alone on an existing installation")
     if args.from_dir:
         args.from_dir = args.from_dir.resolve(strict=True)
     os.chdir(ROOT)
@@ -225,6 +230,16 @@ def main():
         config = json.loads(marker.read_text(encoding="utf8"))
         port = config["port"]
         configure(Path(config["source"]), ROOT)
+        if args.brain_test is not None:
+            import brain_api
+            brain_api.report()
+            try:
+                item = brain_api.lookup(args.brain_test)
+            except brain_api.BrainError as exc:
+                raise SystemExit(str(exc)) from None
+            print("Brain API OK:", item["sku"], item["name"], item["stock"])
+            print("UAH price:", "received" if item["price"] else "missing")
+            return
         for key in config["databases"]:
             if not (ROOT / DBS[key]).is_file():
                 raise SystemExit(f"Missing live database {key}")
