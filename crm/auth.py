@@ -8,8 +8,9 @@ from fastapi import HTTPException, Request
 
 from . import db, identity, access, project_store as work
 from .config import settings
+from .instance import cookie_name
 
-COOKIE = "crm_session"
+COOKIE = cookie_name()
 ITER = 200_000
 
 

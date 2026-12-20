@@ -14,10 +14,12 @@ services:
       retries: 20
   app:
     build: .
+    command: ["python", "-m", "crm.instance"]
     depends_on:
       db:
         condition: service_healthy
     environment:
+      CVIT_INSTANCE: ${COMPOSE_PROJECT_NAME:?Set a Compose project name}
       CRM_COMPANY_ID: ${CRM_COMPANY_ID:?Set CRM_COMPANY_ID}
       CRM_COMPANY_NAME: ${CRM_COMPANY_NAME:?Set CRM_COMPANY_NAME}
       CRM_ADMIN_PASSWORD: ${CRM_ADMIN_PASSWORD:?Set CRM_ADMIN_PASSWORD}

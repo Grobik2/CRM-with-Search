@@ -1,5 +1,6 @@
 """Commercial startup, restart and recovery across isolated company databases."""
 
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import secrets
@@ -7,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 
@@ -24,10 +26,11 @@ class ReleaseTest(unittest.TestCase):
                 pg.execute("CREATE DATABASE restored")
             passwords = {key: secrets.token_urlsafe() for key in ("alpha", "beta")}
 
-            def run(company, database, state, action):
+            def prepare(company, database):
                 root = base / database
+                state = root / "state"
                 if not root.exists():
-                    for sub in ("crm/static", "static", "templates", "prices"):
+                    for sub in ("crm/static", "static", "templates", "prices", "static/kp_logos", "data"):
                         (root / sub).mkdir(parents=True)
                     for pattern in ("*.py", "crm/*.py"):
                         for f in source.glob(pattern):
@@ -49,6 +52,7 @@ class ReleaseTest(unittest.TestCase):
                     )
                 }
                 env.update(
+                    CVIT_INSTANCE="cvit-" + database,
                     CRM_COMPANY_ID=company,
                     CRM_COMPANY_NAME=company,
                     CRM_ADMIN_PASSWORD=passwords[company],
@@ -63,29 +67,104 @@ class ReleaseTest(unittest.TestCase):
                     PYTHONUTF8="1",
                     PYTHON_DOTENV_DISABLED="1",
                 )
+                return dict(cwd=root, env=env)
+
+            alpha = prepare("alpha", "postgres")
+            beta = prepare("beta", "second")
+            clone = prepare("alpha", "restored")
+
+            def run(site, action):
                 subprocess.run(
-                    [
-                        sys.executable,
-                        "-c",
-                        "from test_release import exercise; exercise("
-                        + repr(action)
-                        + ")",
-                    ],
-                    env=env,
-                    cwd=root,
-                    check=True,
-                    timeout=90,
+                    [sys.executable, "-c", f"from test_release import exercise; exercise({action!r})"],
+                    **site, check=True, timeout=90,
                 )
 
-            run("alpha", "postgres", base / "a", "save")
-            run("beta", "second", base / "b", "seed")
-            run("alpha", "postgres", base / "a", "restart")
-            (recovered,) = (base / "a" / "manual").glob("recovered-*")
-            run("alpha", "restored", recovered, "restore")
-            run("beta", "second", base / "b", "restart")
+            run(alpha, "save")
+            run(beta, "seed")
+            run(alpha, "restart")
+            (recovered,) = (alpha["cwd"] / "state/manual").glob("recovered-*")
+            subprocess.run(
+                [sys.executable, "-c",
+                 "import sys; from pathlib import Path; from crm.instance import restore; restore(Path(sys.argv[1]))", str(recovered)],
+                **clone, check=True, timeout=90,
+            )
+
+            import httpx
+
+            def verify(client, url, company, login=False):
+                if login:
+                    client.post(url + "/crm/api/login", json={
+                        "login": "admin", "password": passwords[company],
+                    }).raise_for_status()
+                client.get(url + "/crm/api/me").raise_for_status()
+                messages = client.get(url + "/api/projects/chat/team/0").raise_for_status().json()
+                self.assertEqual([message["body"] for message in messages], [company])
+                quote = client.get(url + "/api/kp-templates/1").raise_for_status().json()
+                self.assertEqual(quote["name"], company)
+                rows = client.get(url + "/api/nomenclature?q=SKU1").raise_for_status().json()
+                self.assertEqual([item["name"] for item in rows["results"]], [company])
+
+            with httpx.Client(trust_env=False, timeout=15) as client, live(beta) as b:
+                verify(client, b, "beta", login=True)
+                with live(alpha) as a:
+                    verify(client, a, "alpha", login=True)
+                    verify(client, b, "beta")
+                with live(alpha) as a, live(clone) as restored:
+                    verify(client, restored, "alpha", login=True)
+                    verify(client, a, "alpha")
+                    verify(client, b, "beta")
+                    for url, company in ((a, "alpha"), (b, "beta")):
+                        logo = client.get(url + "/static/kp_logos/tpl_1.png").raise_for_status()
+                        self.assertEqual(logo.content, company.encode())
+                    client.post(restored + "/crm/api/logout").raise_for_status()
+                    verify(client, a, "alpha")
+                    verify(client, b, "beta")
+            run(clone, "restore")
+            run(beta, "restart")
+
+
+@contextmanager
+def live(site):
+    port = site["cwd"] / "port"
+    port.unlink(missing_ok=True)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "from test_release import serve; serve()"], **site,
+    )
+    try:
+        for _ in range(600):
+            if process.poll() is not None:
+                raise RuntimeError("CRM test instance failed to start")
+            if port.exists():
+                yield "http://127.0.0.1:" + port.read_text()
+                return
+            time.sleep(.05)
+        raise RuntimeError("CRM test instance startup timed out")
+    finally:
+        process.terminate()
+        process.wait(timeout=15)
+
+
+def serve():
+    import socket
+    import uvicorn
+    from crm.instance import volumes
+    volumes()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+
+        class Server(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                if self.started:
+                    Path("port.tmp").write_text(str(sock.getsockname()[1]))
+                    Path("port.tmp").replace("port")
+
+        Server(uvicorn.Config("app:app", log_level="error", access_log=False)).run(sockets=[sock])
 
 
 def exercise(action):
+    from crm.instance import volumes
+    volumes(initialize=True)
     from fastapi.testclient import TestClient
     import app, projects, onec
     from crm import db, recovery, check_install
@@ -123,6 +202,9 @@ def exercise(action):
             })
             check.assertEqual(quote.status_code, 200)
             check.assertEqual(quote.json(), {"ok": True, "id": 1, "items": 1})
+            Path("static/kp_logos/tpl_1.png").write_bytes(company.encode())
+            Path("data/portals").mkdir()
+            Path("data/portals/fixture").write_text(company)
             Path("prices/test.xml").write_text(
                 f"<offers><offer><code>SKU1</code><name>{company}</name><price>80</price></offer></offers>",
                 encoding="utf8",
@@ -137,6 +219,9 @@ def exercise(action):
                 ],
             ):
                 check.assertTrue(onec.sync()["ok"])
+        if action != "restore":
+            check.assertEqual(Path("data/portals/fixture").read_text(), company)
+            check.assertIn(f"<name>{company}</name>", Path("prices/test.xml").read_text())
         # The same record IDs belong to different companies in separate installations.
         messages = client.get("/api/projects/chat/team/0").raise_for_status().json()
         check.assertEqual([row["body"] for row in messages], [company])

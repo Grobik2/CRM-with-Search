@@ -37,7 +37,7 @@ def main():
     suffix = secrets.token_hex(4) if args.restore else "local"
     name = f"cvit-{args.id}-{suffix}"
     env = root / (".env." + name)
-    cmd = ["docker", "compose", "--env-file", str(env), "-p", name]
+    cmd = ["docker", "compose", "-f", str(root / "compose.yaml"), "--env-file", str(env), "-p", name]
 
     def run(*parts):
         subprocess.run(
@@ -47,7 +47,7 @@ def main():
             env={
                 k: v
                 for k, v in os.environ.items()
-                if not k.startswith(("CRM_", "COMPOSE_", "POSTGRES_"))
+                if not k.upper().startswith(("CRM_", "COMPOSE_", "POSTGRES_", "CVIT_"))
             },
         )
 
@@ -89,18 +89,13 @@ def main():
             str(folder) + ":/restore:ro",
             "app",
             "python",
-            "-c",
-            """from pathlib import Path
-import shutil
-dst=Path('/app/state')
-if any(dst.iterdir()):
-    raise SystemExit('Refusing to overwrite existing data')
-for name in ('crm.db','partner_prices.db','onec.db','templates.db'):
-    src=Path('/restore')/name
-    if src.is_file():
-        shutil.copyfile(src,dst/name)
-""",
+            "-m",
+            "crm.instance",
+            "--restore",
         )
+    else:
+        # Check before replacing a running application with a new image.
+        run("run", "--rm", "--no-deps", "app", "python", "-m", "crm.instance", "--prepare")
     run("up", "-d")
     url = f"http://127.0.0.1:{args.port}/crm/"
     for _ in range(60):

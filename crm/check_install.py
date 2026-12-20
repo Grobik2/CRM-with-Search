@@ -1,6 +1,7 @@
 """Read-only post-deployment check for commercial installations."""
 
 import json
+import os
 from contextlib import closing
 from urllib.request import urlopen
 
@@ -13,6 +14,9 @@ def verify_storage(*, catalog=False):
     import onec
     from . import template_store
 
+    if "CVIT_INSTANCE" in os.environ:
+        from .instance import volumes
+        volumes()
     if not sales_store.DSN:
         raise RuntimeError("CRM_POSTGRES_DSN is required for the commercial check")
     with sales_store.connect() as pg:
