@@ -363,3 +363,51 @@ class FrontendViews(unittest.TestCase):
         profile["role"] = "installer"
         page.evaluate("cvitShell.refresh()")
         self.assertEqual(page.locator("[data-cvwork=activity], .cv-activity[open]").count(), 0)
+
+    def test_kanban_drag_hidden_stage_and_rejected_move(self):
+        page = self.page
+        page.set_viewport_size({"width": 1220, "height": 900})
+        self.mount("kanban", '<div id="board"></div>')
+        page.evaluate("""() => {
+          const a={id:1,name:'Офіс',stage:1,owner:1,lead:1,priority:'normal',
+            rev:1,total:500,profit:100,deadline:'2027-01-01'};
+          const state={uid:1,role:'member',today:'2026-12-30',
+            stages:['Чернетка','Розрахунок','КП','Погоджено','Монтаж','Завершено'],
+            people:[{id:1,name:'Ірина',role:'member'}],
+            jobs:[a,{...a,id:2,deadline:'2026-12-30'}, {...a,id:3,deadline:null}]};
+          window.calls=[];
+          mountProjects(document.querySelector('#board'),state,
+            async(j,n)=>{
+              calls.push([j.id,j.rev,n]);
+              if(j.rev!==1)throw Error('Колега зберіг нову версію');
+              return j.rev+1;
+            },String,async(j,c)=>{window.saved=c;return j.rev+1});
+        }""")
+        page.get_by_label("Усі терміни").select_option("soon")
+        page.get_by_label("За оновленням").select_option("deadline")
+        self.assertEqual(page.locator(".kb-card").count(), 2)
+        self.assertEqual(page.locator(".kb-card").first.get_attribute("data-job"), "2")
+        page.get_by_label("Фільтр за етапом").select_option("1")
+        self.assertEqual(page.locator(".kb-lane").count(), 1)
+        card = page.locator('[data-job="1"]')
+        box = card.bounding_box()
+        page.mouse.move(box["x"] + 20, box["y"] + 22)
+        page.mouse.down()
+        page.mouse.move(box["x"] + 50, box["y"] + 40, steps=6)
+        target = page.locator('.kb-tray [data-stage="4"]')
+        target.wait_for()
+        target.hover()
+        target.hover()
+        page.mouse.up()
+        page.get_by_text("Приховано фільтрами", exact=False).wait_for()
+        self.assertEqual(page.evaluate("calls"), [[1, 1, 4]])
+        page.get_by_role("button", name="Скинути", exact=True).click()
+        card.locator(".kb-next").click()
+        page.get_by_text("Колега зберіг нову версію", exact=True).wait_for()
+        self.assertEqual(card.get_attribute("data-stage"), "4")
+        self.assertEqual(page.evaluate("calls[1]"), [1, 2, 5])
+        page.set_viewport_size({"width": 375, "height": 812})
+        page.locator('[data-job="2"] .kb-edit').click()
+        page.get_by_role("button", name="+3 дні", exact=True).click()
+        page.locator(".kb-editor [type=submit]").click()
+        self.assertEqual(page.evaluate("saved.deadline"), "2027-01-02")

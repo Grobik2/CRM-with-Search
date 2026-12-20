@@ -481,3 +481,66 @@ html[data-theme] .kb .kb-state select {
     justify-content: center;
   }
 }
+
+.kb-tags .soon {
+  background: #fff0ce;
+  color: #784604;
+}
+.kb-card:has(.kb-tags .late) {border-inline-start: 3px solid #e16974}
+.kb-card:has(.kb-tags .soon) {border-inline-start: 3px solid #e4a436}
+.kb .kb-next, .kb .kb-dates button {
+  color: var(--link);
+  background: var(--soft);
+  padding: 7px 9px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.kb-dates {display:flex; gap:5px; flex-wrap:wrap}
+.kb .kb-next {width:100%; margin-bottom:10px; font-weight:600}
+.kb-card[draggable=true] .kb-open {cursor:grab}
+.kb-card.kb-moving {opacity:.55; border-color:var(--tone)}
+.kb-tray {
+  position:fixed;
+  z-index:9800;
+  inset:auto 12px 20px;
+  margin:auto;
+  max-width:980px;
+  display:grid;
+  grid-template-columns:repeat(6,minmax(0,1fr));
+  gap:6px;
+  padding:10px;
+  background:var(--surface);
+  border:1px solid var(--edge);
+  box-shadow:0 12px 42px #10193438;
+  border-radius:18px;
+}
+.kb-tray > div {
+  display:grid;
+  place-items:center;
+  min-height:56px;
+  text-align:center;
+  padding:6px;
+  font-size:14px;
+  font-weight:600;
+  overflow-wrap:anywhere;
+  border-radius:11px;
+  box-shadow:inset 0 3px var(--tone);
+  background:color-mix(in srgb,var(--tone) 12%,var(--surface));
+}
+.kb-tray .current {opacity:.45}
+.kb-tray .drop {
+  outline:2px solid var(--tone);
+  background:color-mix(in srgb,var(--tone) 28%,var(--surface));
+}
+@media(max-width:920px){
+  .kb-tray {grid-template-columns:repeat(3,minmax(0,1fr)); bottom:88px}
+}
+@media(max-width:700px){
+  .kb-editor {box-sizing:border-box; padding:16px}
+  .kb-editor :is(input,select) {box-sizing:border-box; min-width:0}
+  .kb .kb-next,.kb .kb-edit,.kb .kb-dates button {min-height:40px}
+  html[data-theme] body .kb .kb-tools .kb-switch {grid-row:5; grid-column:1/-1}
+  html[data-theme] body .kb .kb-tools button[data-fn="tab:list"] {grid-row:4;grid-column:2}
+  html[data-theme] body .kb .kb-tools:has(>button:not([data-fn])) .kb-switch {grid-column:1}
+}
+.kb-card.kb-updated {box-shadow:0 0 0 2px var(--tone)}

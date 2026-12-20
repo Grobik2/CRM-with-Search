@@ -51,6 +51,8 @@ const defaults = {
   scope: "all",
   manager: "",
   priority: "",
+  due: "",
+  sort: "",
   list: false,
 };
 const filters = reactive({ ...defaults });
@@ -70,12 +72,46 @@ function mountProjects(
   const people = new Map(state.people.map((p) => [p.id, p.name]));
   const lead = (j: Job) => people.get(j.lead) || "Без менеджера";
   const jobs = shallowRef(state.jobs.filter((j) => !j.archived));
+  const updated = ref(0);
   const saving = ref(0),
     error = ref(""),
     notice = ref(""),
     target = ref(-1);
-  let dragging: Job | null = null;
+  const dragging = shallowRef<Job | null>(null);
   const last = state.stages.length - 1;
+  const day = 86400000;
+  const today = Date.parse(state.today);
+  const dateAfter = (days: number) =>
+    new Date(today + days * day).toISOString().slice(0, 10);
+  const remaining = (j: Job) =>
+    j.deadline && j.stage !== last ? (Date.parse(j.deadline) - today) / day : Infinity;
+  const dueFilters = new Map([
+    ["today", "Сьогодні"],
+    ["soon", "Найближчі 3 дні"],
+    ["week", "Найближчі 7 днів"],
+    ["none", "Без терміну"],
+  ]);
+  function matchesDue(j: Job) {
+    const days = remaining(j);
+    switch (filters.due) {
+      case "today": return days === 0;
+      case "soon": return days >= 0 && days < 3;
+      case "week": return days >= 0 && days < 7;
+      case "none": return !j.deadline && j.stage !== last;
+      default: return true;
+    }
+  }
+  function deadlineTag(j: Job) {
+    const days = remaining(j);
+    if (!Number.isFinite(days)) return null;
+    const label = days < 0 ? "Прострочено на " + (-days) + " дн."
+      : days === 0 ? "Сьогодні" : days === 1 ? "Завтра"
+      : days < 7 ? "Через " + days + " дн." : "До";
+    return h("small", { class: days < 0 ? "late" : days < 3 ? "soon" : "due" },
+      label + " · " + j.deadline!.split("-").reverse().join("."));
+  }
+  const priorityRank = (j: Job) =>
+    j.priority === "urgent" ? 0 : j.priority === "high" ? 1 : 2;
   const leads = state.people.filter((p) => p.role !== "installer");
   const overdue = (j: Job) =>
     j.stage !== last && !!j.deadline && j.deadline < state.today;
@@ -94,17 +130,22 @@ function mountProjects(
   const visible = computed(() => {
     const match = scopes.find((s) => s.id === filters.scope)!.test;
     const q = filters.q.trim().toLowerCase();
-    return jobs.value.filter(
+    const rows = jobs.value.filter(
       (j) =>
-        match(j) &&
+        match(j) && matchesDue(j) &&
         (!filters.manager || j.lead === Number(filters.manager)) &&
         (!filters.priority || j.priority === filters.priority) &&
         (!filters.stage || j.stage === Number(filters.stage)) &&
         (j.name + " " + lead(j) + " №" + j.id).toLowerCase().includes(q),
     );
+    if (filters.sort === "deadline")
+      rows.sort((a, b) => remaining(a) - remaining(b) || priorityRank(a) - priorityRank(b));
+    if (filters.sort === "priority")
+      rows.sort((a, b) => priorityRank(a) - priorityRank(b) || remaining(a) - remaining(b) || 0);
+    return rows;
   });
   function reset() {
-    filters.manager = filters.priority = "";
+    filters.manager = filters.priority = filters.due = filters.sort = "";
     filters.q = "";
     filters.stage = "";
     filters.scope = "all";
@@ -116,21 +157,34 @@ function mountProjects(
   }
   async function persist(j: Job, stage: number, changes?: Changes) {
     if (tech || saving.value) return;
+    updated.value = 0;
     saving.value = j.id;
     error.value = "";
     notice.value = "";
     try {
+      const previous = j.stage;
       const rev = changes ? await edit(j, changes) : await save(j, stage);
       Object.assign(j, changes, { stage, rev });
       if (changes) dialog.value?.close();
       jobs.value = [j, ...jobs.value.filter((x) => x.id !== j.id)];
+      updated.value = j.id;
       notice.value =
-        "№" + j.id + " · " + state.stages[stage] + " · Версія " + rev;
+        "№" + j.id + " · " + (previous === stage ? "" : state.stages[previous] + " → ") +
+        state.stages[stage] + " · Версія " + rev +
+        (visible.value.includes(j) ? "" : " · Приховано фільтрами");
     } catch (e) {
       error.value =
         e instanceof Error ? e.message : "Не вдалося зберегти проєкт";
     } finally {
       saving.value = 0;
+    }
+    await nextTick();
+    if (!host.isConnected || dialog.value?.open) return;
+    const card = host.querySelector<HTMLElement>(`.kb-card[data-job="${j.id}"]`);
+    if (card && !error.value) {
+      card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    } else {
+      host.querySelector(".kb-feedback")?.scrollIntoView({ block: "nearest" });
     }
   }
   function selector(
@@ -309,6 +363,18 @@ function mountProjects(
                       value: job.deadline || "",
                     }),
                   ]),
+                  h("div", { class: "kb-dates" }, [
+                    ...[[0, "Сьогодні"], [1, "Завтра"], [3, "+3 дні"], [7, "+7 днів"], [-1, "Без терміну"]]
+                      .map(([days, label]) => h("button", {
+                        type: "button",
+                        onClick: (e: Event) => {
+                          const field = (e.currentTarget as HTMLButtonElement).form!
+                            .elements.namedItem("deadline") as HTMLInputElement;
+                          field.value = days === -1 ? "" : dateAfter(Number(days));
+                          field.dispatchEvent(new Event("input", { bubbles: true }));
+                        },
+                      }, String(label))),
+                  ]),
                   h("div", { role: "alert" }, error.value),
                   h("footer", [
                     h(
@@ -334,17 +400,23 @@ function mountProjects(
     return h(
       "article",
       {
-        class: "kb-card",
+        class: ["kb-card", {
+          "kb-moving": dragging.value === j,
+          "kb-updated": updated.value === j.id,
+        }],
+        "data-job": j.id,
         key: j.id,
         "data-stage": j.stage,
         draggable: !tech && !saving.value,
         onDragstart: (e: DragEvent) => {
           if (tech || saving.value) return e.preventDefault();
-          dragging = j;
+          if ((e.target as Element).closest("select, input")) return e.preventDefault();
+          dragging.value = j;
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
           e.dataTransfer?.setData("text/plain", String(j.id));
         },
         onDragend: () => {
-          dragging = null;
+          dragging.value = null;
           target.value = -1;
         },
       },
@@ -368,17 +440,7 @@ function mountProjects(
                       priorities.get(j.priority),
                     )
                   : null,
-                j.deadline && j.stage !== last
-                  ? h(
-                      "small",
-                      { class: overdue(j) ? "late" : "due" },
-                      (overdue(j)
-                        ? "Прострочено · "
-                        : j.deadline === state.today
-                          ? "Сьогодні · "
-                          : "До ") + j.deadline.split("-").reverse().join("."),
-                    )
-                  : null,
+                deadlineTag(j),
               ]),
             ]),
             h("span", { class: "kb-lead" }, [
@@ -414,6 +476,14 @@ function mountProjects(
                 "Редагувати",
               )
             : null,
+          !tech && j.stage < last
+            ? h("button", {
+                class: "kb-next", disabled: !!saving.value,
+                title: j.stage === 2 ? "Погодження може створити чернетки закупівель" : "Наступний етап",
+                "aria-label": "Проєкт №" + j.id + " → " + state.stages[j.stage + 1],
+                onClick: () => move(j, j.stage + 1),
+              }, "→ " + state.stages[j.stage + 1])
+            : null,
           h(
             "div",
             {
@@ -447,12 +517,42 @@ function mountProjects(
       board.scrollBy({ left: direction * (lane.clientWidth + 14) });
   }
 
+  function destination(id: number) {
+    return {
+      onDragover: (e: DragEvent) => {
+        if (!dragging.value || saving.value || dragging.value.stage === id) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        target.value = id;
+      },
+      onDragleave: (e: DragEvent) => {
+        if (target.value === id &&
+            !(e.currentTarget as Node).contains(e.relatedTarget as Node | null))
+          target.value = -1;
+      },
+      onDrop: (e: DragEvent) => {
+        e.preventDefault();
+        const job = dragging.value;
+        dragging.value = null;
+        target.value = -1;
+        if (job) move(job, id);
+      },
+    };
+  }
+  function stageTray(job: Job) {
+    return h("div", { class: "kb-tray", "aria-label": "Перетягніть на потрібний етап" },
+      state.stages.map((name, id) => h("div", {
+        key: id, "data-stage": id,
+        class: { drop: target.value === id, current: id === job.stage },
+        ...destination(id),
+      }, name)));
+  }
   function column(name: string, id: number) {
     const items = visible.value.filter((j) => j.stage === id);
     if (
       !items.length &&
       (filters.q.trim() ||
-        filters.scope !== "all" ||
+        filters.scope !== "all" || filters.due ||
         filters.stage ||
         filters.priority ||
         filters.manager)
@@ -464,24 +564,7 @@ function mountProjects(
         key: id,
         class: ["kb-lane", target.value === id ? "drop" : ""],
         "data-stage": id,
-        onDragover: (e: DragEvent) => {
-          if (dragging) {
-            e.preventDefault();
-            target.value = id;
-          }
-        },
-        onDragleave: (e: DragEvent) => {
-          if (
-            !(e.currentTarget as Node).contains(e.relatedTarget as Node | null)
-          )
-            target.value = -1;
-        },
-        onDrop: (e: DragEvent) => {
-          e.preventDefault();
-          if (dragging) move(dragging, id);
-          dragging = null;
-          target.value = -1;
-        },
+        ...destination(id),
       },
       [
         h("h2", [h("i"), name, h("span", items.length)]),
@@ -505,6 +588,7 @@ function mountProjects(
                 "aria-pressed": filters.scope === s.id,
                 onClick: () => {
                   filters.scope = s.id;
+                  if (s.id === "late") filters.due = "";
                   filters.stage = "";
                 },
               },
@@ -544,6 +628,7 @@ function mountProjects(
             "Фільтр за етапом",
             (v) => {
               filters.stage = v;
+              if (v === String(last)) filters.due = "";
               if (
                 filters.scope === "install" ||
                 (["active", "late"].includes(filters.scope) &&
@@ -553,6 +638,16 @@ function mountProjects(
             },
             true,
           ),
+          choose("Усі терміни", filters.due, dueFilters, (v) => {
+            filters.due = v;
+            if (v && filters.scope === "late") filters.scope = "all";
+            if (v && filters.stage === String(last)) filters.stage = "";
+          }),
+          choose("За оновленням", filters.sort, new Map([
+            ["deadline", "Спочатку найближчі терміни"],
+            ["priority", "Спочатку термінові"],
+          ]), (v) => (filters.sort = v)),
+          filters.due || filters.sort ||
           filters.q ||
           filters.priority ||
           filters.stage ||
@@ -635,6 +730,7 @@ function mountProjects(
                     : column(name, i),
                 ),
               ),
+        dragging.value ? stageTray(dragging.value) : null,
       ]);
     },
   });
