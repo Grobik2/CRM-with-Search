@@ -5,6 +5,9 @@
 from __future__ import annotations
 
 import os
+import re
+import base64
+import asyncio
 from datetime import datetime
 from html import escape
 from io import BytesIO
@@ -210,10 +213,10 @@ def to_xlsx(m: Dict[str, Any]) -> bytes:
     ws.row_dimensions[1].height = 24
     ws.merge_cells("A2:H2")
     ws["A2"].border = Border(bottom=Side(style="medium", color=m["accent"]))
-    if m.get("logo"):
+    if m.get("logo") or m.get("company_logo"):
         try:
             from openpyxl.drawing.image import Image as XLImage
-            img = XLImage(m["logo"])
+            img = XLImage(m["logo"] or BytesIO(base64.b64decode(m["company_logo"].split(",",1)[1])))
             ratio = 48 / max(1, img.height)
             img.height, img.width = 48, int(img.width * ratio)
             ws.add_image(img, "G1")
@@ -229,7 +232,7 @@ def to_xlsx(m: Dict[str, Any]) -> bytes:
         c.font = f(size=9, bold=bold)
         c.alignment = wrap
     ws.cell(r, 1, "Виконавець:").font = f()
-    label(r, "Виконавець:", f"{COMPANY_NAME}, {COMPANY_DETAILS}", bold=True)
+    label(r, "Виконавець:", ", ".join(filter(None, (m.get("company", COMPANY_NAME), m.get("details", COMPANY_DETAILS)))), bold=True)
     ws.row_dimensions[r].height = 26
     r += 1
     label(r, "Замовник:", m["customer"] or "________________", bold=True)
@@ -345,6 +348,47 @@ def to_xlsx(m: Dict[str, Any]) -> bytes:
 
 # ---------------- HTML для друку / PDF ----------------
 
+def personalize(model, profile, logo, options):
+    """Apply only presentation options, never replace the customer's line items."""
+    options = options if isinstance(options, dict) else {}
+    model["company"] = os.getenv("KP_COMPANY_NAME") or profile.get("legal") or profile["name"]
+    fields = ("code", "address", "phone", "email")
+    model["details"] = os.getenv("KP_COMPANY_DETAILS") or " · ".join(
+        profile[k] for k in fields if profile.get(k)
+    )
+    model["modern"] = options.get("layout") == "modern"
+    color = str(options.get("color") or model["accent"]).lstrip("#")
+    model["accent"] = color if re.fullmatch("[0-9A-Fa-f]{6}", color) else "3853A9"
+    mode = options.get("logo")
+    if mode in ("none", "company"):
+        model["logo"] = None
+    if mode != "none" and not model["logo"] and logo.startswith("data:image/png;base64,"):
+        model["company_logo"] = logo
+    for field in ("title", "intro", "terms", "manager"):
+        text = options.get(field)
+        if isinstance(text, str) and text.strip():
+            model[field] = text.strip()[:2000]
+
+
+_pdf_slots = asyncio.Semaphore(2)
+
+
+async def to_pdf(html):
+    from playwright.async_api import async_playwright
+    async with _pdf_slots:
+        async with async_playwright() as engine:
+            browser = await engine.chromium.launch(
+                executable_path=os.getenv("CRM_CHROMIUM_PATH") or None,
+                headless=True,
+            )
+            try:
+                page = await browser.new_page(java_script_enabled=False, offline=True)
+                await page.set_content(html, wait_until="load")
+                return await page.pdf(format="A4", print_background=True, prefer_css_page_size=True)
+            finally:
+                await browser.close()
+
+
 def to_html(m: Dict[str, Any]) -> str:
     rows_html = []
     for sec in m["sections"]:
@@ -369,7 +413,10 @@ def to_html(m: Dict[str, Any]) -> str:
                 logo = f'<img src="data:{mime};base64,{base64.b64encode(fh.read()).decode()}" style="max-height:52px;float:right;margin-left:14px">'
         except OSError:
             logo = ""
-    acc = "#" + m["accent"]
+    if m.get("company_logo"):
+        logo = f'<img src="{escape(m["company_logo"])}" alt="">'
+    acc = "#" + (m["accent"] if re.fullmatch("[0-9a-fA-F]{6}", m["accent"]) else "3853A9")
+    style = "modern" if m.get("modern") else "classic"
     return f"""<!DOCTYPE html><html lang="uk"><head><meta charset="utf-8">
 <title>КП № {escape(m['number'])}{(' · ' + escape(m['customer'])) if m['customer'] else ''}</title>
 <style>
@@ -392,14 +439,31 @@ table.tot tr:first-child td {{ font-weight: bold; }}
 .note {{ font-style: italic; margin-top: 8px; }}
 .sign {{ margin-top: 30px; display: flex; gap: 30px; font-size: 11.5px; align-items: flex-end; }}
 .sign .ln {{ border-bottom: 1px solid #111; width: 180px; }}
-.bar {{ position: fixed; top: 10px; right: 10px; }} .bar button {{ font: 600 13px Arial; padding: 8px 14px; border-radius: 8px; border: 0;
-  background: linear-gradient(135deg,#3b82f6,#8b5cf6); color: #fff; cursor: pointer; }}
-@media print {{ .bar {{ display: none; }} body {{ padding: 0; }} thead {{ display: table-header-group; }} tr {{ page-break-inside: avoid; }} }}
-</style></head><body>
-<div class="bar"><button onclick="window.print()">🖨 Друк / зберегти PDF</button></div>
+@media print {{ body {{ padding: 0; }} thead {{ display: table-header-group; }} tr {{ page-break-inside: avoid; }} }}
+* {{ print-color-adjust: exact; -webkit-print-color-adjust: exact; }}
+body {{ overflow-wrap:anywhere; }}
+img {{ float:right; max-width:130px; max-height:52px; margin-left:12px; }}
+table.req {{ clear:both; }}
+tr.sec {{ break-after:avoid; }}
+.sign, .tot, .sum {{ break-inside:avoid; }}
+table.t td.n {{ white-space:normal; overflow-wrap:anywhere; }}
+.modern {{ color:#202b42; font:12px/1.5 Arial,sans-serif; }}
+.modern h1 {{ color:{acc}; padding:12px 0 18px; font-size:22px; border-top:5px solid {acc}; border-bottom:0; }}
+.modern .req {{ width:100%; margin:0 0 20px; background:#f3f5fa; }}
+.modern .req td {{ padding:7px 12px; }}
+.modern .req .k {{ width:88px; color:#516078; }}
+.modern .t td,.modern .t th {{ border:0; border-bottom:1px solid #dde2ed; padding:8px 4px; }}
+.modern .t th {{ background:#202b42;color:white;font-size:10px; }}
+.modern .t .sec td {{ color:{acc};background:#edf1fb; }}
+.modern .tot {{ margin-top:16px; font-size:13px; }}
+.modern .tot tr:first-child {{ color:{acc};font-size:16px; }}
+.modern .note {{ font-style:normal; white-space:pre-wrap; }}
+@media screen {{body {{width:186mm;margin:0 auto;zoom:var(--preview-scale,1)}}}}
+</style></head><body class="{style}">
+
 {logo}<h1>{escape(m['title'])} № {escape(m['number'])} від {escape(m['date'])}</h1>
 <table class="req">
-<tr><td class="k">Виконавець:</td><td>{escape(COMPANY_NAME)}, <span style="font-weight:normal">{escape(COMPANY_DETAILS)}</span></td></tr>
+<tr><td class="k">Виконавець:</td><td>{escape(m.get("company", COMPANY_NAME))} <span style="font-weight:normal">{escape(m.get("details",COMPANY_DETAILS))}</span></td></tr>
 <tr><td class="k">Замовник:</td><td>{escape(m['customer'] or '________________')}</td></tr>
 {obj}
 </table>
@@ -412,5 +476,5 @@ table.tot tr:first-child td {{ font-weight: bold; }}
 <div class="sum">Всього найменувань {m['count']}, на суму {money(m['total'])} грн.<br><span class="words">{escape(m['words'])}</span></div>
 {note}
 <div class="sign"><b>Виконавець</b><span class="ln"></span><span>{escape(m['manager'])}</span></div>
-<script>setTimeout(function(){{ window.print(); }}, 400);</script>
+
 </body></html>"""

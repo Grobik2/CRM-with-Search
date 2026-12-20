@@ -82,6 +82,7 @@
     @media(max-width:500px){ #labor{padding:14px}#laborFields{grid-template-columns:1fr}#labor input{font-size:16px}}
   </style>
   <link rel="stylesheet" href="/crm/static/estimate.css">
+  <link rel="stylesheet" href="/crm/static/document.css">
 </head>
 <body class="work-page proposal">
 <div class="wrap estimate-wrap">
@@ -214,12 +215,35 @@
     <span class="sp"></span>
     <button class="btn" id="chk" type="button">Перевірити у постачальників</button>
     <button class="btn" id="x1c" type="button">Excel для 1С</button>
-    <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">🖨 Друк / PDF</button>
+    <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">Перегляд і PDF</button>
     <button class="btn" id="kp1c" type="button" title="Excel у вигляді документа 1С: розділи, код, знижка, сума прописом">📑 КП як у 1С</button>
     <button class="btn primary" id="kp" type="button">Завантажити КП (Excel)</button>
   </div>
 </div>
 
+<dialog id="documentEditor" aria-labelledby="documentTitle">
+  <div class="doc-toolbar">
+    <h2 id="documentTitle">Пропозиція для клієнта</h2>
+    <button type="button" class="btn small" id="docPrint">Друк</button>
+    <button type="button" class="btn primary" id="docPDF">Завантажити PDF</button>
+    <button type="button" class="btn small" id="docClose" aria-label="Закрити перегляд">×</button>
+  </div>
+  <div class="doc-body">
+    <form id="docFields">
+      <label>Оформлення<select name="layout"><option value="modern">Сучасне</option><option value="classic">Класичне · 1С</option></select></label>
+      <label>Логотип<select name="logo"><option value="auto">Із шаблону або профілю</option><option value="company">Із профілю компанії</option><option value="none">Без логотипу</option></select></label>
+      <label>Акцентний колір<select name="color"><option value="">Із шаблону</option><option value="5347B5">Індиго</option><option value="116B61">Смарагдовий</option><option value="1459AE">Синій</option><option value="303845">Графіт</option></select></label>
+      <label>Заголовок<input name="title" maxlength="120" placeholder="Комерційна пропозиція"></label>
+      <label>Вступ<textarea name="intro" rows="3" maxlength="2000" placeholder="Що пропонуємо клієнту"></textarea></label>
+      <label>Умови<textarea name="terms" rows="4" maxlength="2000" placeholder="Оплата, поставка, гарантія"></textarea></label>
+      <label>Підпис<input name="manager" maxlength="160" placeholder="Менеджер"></label>
+      <small>Порожні поля успадковують текст шаблону. Зміни зберігаються в цій пропозиції.</small>
+    </form>
+    <iframe id="docPage" title="Попередній перегляд пропозиції" sandbox="allow-same-origin allow-modals"></iframe>
+  </div>
+  <div role="status" id="docStatus"></div>
+</dialog>
+<script src="/crm/static/document.js"></script>
 <script src="/crm/static/estimate.js"></script>
 <script id="jobData" type="application/json">{{ project|default(none)|tojson }}</script>
 {% raw %}
@@ -862,19 +886,14 @@ $("#x1c").onclick = () => download("/api/export-1c", { items: items(), customer:
 
 function kpPayload(fmt){
   const map = load();
-  return { fmt, items: items(), sections: sectionList(map), template_id: meta.template_id || null,
+  return { fmt, design:meta.design, items: items(), sections: sectionList(map), template_id: meta.template_id || null,
            customer: meta.customer || "", object: meta.object || "", number: meta.number || "", note: meta.note || "" };
 }
 function zeroOk(){ return !Object.values(load()).some(p => !(sale(p) > 0)) || confirm("У деяких позиціях ціна 0. Все одно сформувати КП?"); }
 $("#kp1c").onclick = async () => { if (!zeroOk()) return; await download("/api/export-kp", kpPayload("xlsx"), "KP.xlsx"); toast("КП завантажено"); };
-$("#print").onclick = async () => {
+$("#print").onclick = () => {
   if (!zeroOk()) return;
-  const w = window.open("", "_blank");
-  const r = await fetch("/api/export-kp", { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(kpPayload("html")), credentials:"same-origin" });
-  if (!r.ok) { w && w.close(); let m = "Помилка формування"; try { m = (await r.json()).message || m; } catch(e){} toast(m); return; }
-  const html = await r.text();
-  if (w) { w.document.open(); w.document.write(html); w.document.close(); }
-  else toast("Браузер заблокував нове вікно — дозвольте спливаючі вікна для цього сайту");
+  window.previewQuote(kpPayload("html"),design=>{meta.design=design;saveMeta()});
 };
 
 window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });

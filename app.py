@@ -1526,7 +1526,7 @@ async def api_project_excel(
 
 @app.post("/api/export-kp")
 async def api_export_kp(request: Request):
-    """КП у вигляді документа 1С: розділи, код, знижка, сума прописом. fmt = xlsx | html (друк / PDF)."""
+    """КП у вигляді документа 1С: розділи, код, знижка, сума прописом. fmt = xlsx | html | pdf."""
     try:
         body = await request.json()
     except Exception:
@@ -1541,8 +1541,19 @@ async def api_export_kp(request: Request):
         except (TypeError, ValueError):
             tpl = None
     model = kp_export.build_model(body, manager=me.get("name") or "", tpl=tpl or {})
-    if body.get("fmt") == "html":
-        return HTMLResponse(kp_export.to_html(model))
+    from crm import administration
+    kp_export.personalize(model, administration.profile(), administration.public().get("logo") or "", body.get("design"))
+    if body.get("fmt") in ("html", "pdf"):
+        html = kp_export.to_html(model)
+        headers = {"Cache-Control": "no-store"}
+        if body["fmt"] == "html":
+            return HTMLResponse(html, headers=headers)
+        try:
+            pdf = await asyncio.wait_for(kp_export.to_pdf(html), timeout=45)
+        except Exception:
+            return JSONResponse(status_code=503, content={"message": "PDF недоступний. Скористайтеся друком у браузері."})
+        headers["Content-Disposition"] = 'inline; filename="proposal.pdf"'
+        return Response(pdf, media_type="application/pdf", headers=headers)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
     return StreamingResponse(
         BytesIO(kp_export.to_xlsx(model)),

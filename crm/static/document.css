@@ -1,0 +1,129 @@
+#documentEditor {
+  width: min(1200px, 96vw);
+  height: 94dvh;
+  max-height: 96dvh;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  color: var(--ink);
+  background: var(--surface);
+  margin: auto;
+}
+#documentEditor[open] {
+  display: flex;
+  flex-direction: column;
+}
+#documentEditor::backdrop {
+  background: #10193188;
+  backdrop-filter: blur(5px);
+}
+.doc-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--edge);
+}
+#documentEditor h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+#docClose {
+  font-size: 20px;
+}
+.doc-body {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  min-height: 0;
+  flex: 1;
+  background: var(--well);
+}
+#docFields {
+  background: var(--surface);
+  padding: 18px;
+  overflow: auto;
+}
+#docFields label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#docFields :is(select, input, textarea) {
+  width: 100%;
+  background: var(--well);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px;
+  font: 400 14px system-ui;
+}
+#docFields textarea {
+  resize: vertical;
+}
+#docStatus,
+#docFields small {
+  font-size: 13px;
+  color: var(--secondary);
+}
+#docStatus {
+  padding: 10px 18px;
+}
+#docPage {
+  border: 0;
+  align-self: center;
+  justify-self: center;
+  background: white;
+  width: calc(100% - 28px);
+  height: calc(100% - 28px);
+  box-shadow: 0 8px 24px #0c214113;
+}
+@media (max-width: 760px) {
+  #documentEditor {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .doc-toolbar {
+    padding: 9px;
+    gap: 6px;
+  }
+  #documentEditor h2 {
+    width: 100%;
+    font-size: 16px;
+  }
+  #docClose {
+    margin-left: auto;
+  }
+  .doc-body {
+    grid-template-columns: 100%;
+    grid-template-rows: 31% 69%;
+  }
+  #docFields {
+    padding: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  #docFields label {
+    min-width: 0;
+    margin: 0;
+  }
+  #docFields label:nth-child(n + 4),
+  #docFields small {
+    grid-column: 1/-1;
+  }
+  #docFields :is(select, input, textarea) {
+    font-size: 16px;
+    min-width: 0;
+    padding: 6px;
+  }
+  #docPage {
+    width: 100%;
+    height: 100%;
+  }
+}
