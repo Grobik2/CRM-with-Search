@@ -129,6 +129,15 @@
       .staff-head {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
       .staff-head h2 {margin:0}
       .staff-actions {display:flex; flex-wrap:wrap; gap:12px}
+      .account-tools {display:grid; gap:10px; padding:14px; border-radius:14px; background:var(--well); overflow-wrap:anywhere}
+      .account-tools .staff-actions {gap:8px}
+      .account-tools button {font-size:14px; padding:9px 12px}
+      #accountDialog {width:min(460px, 92vw); padding:22px; color:var(--ink); background:var(--surface); border:1px solid var(--edge); border-radius:18px; overflow-wrap:anywhere}
+      #accountDialog::backdrop {background:rgba(16,22,48,.48)}
+      #accountDialog h2, #accountDialog p {margin:0}
+      #accountDialog [role=alert]:empty {display:none}
+      #accountDialog [role=alert], .account-tools .danger {color:var(--cv-danger, #bf4050)}
+      #accountDialog .danger {background:#b22339}
       .permissions {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
@@ -217,7 +226,7 @@
       .health-notes {border-radius:14px; padding:12px 12px 12px 32px}
     </style>
     <script defer src="/crm/static/shell.js"></script>
-    <script defer src="/crm/static/manage.js?v=824"></script>
+    <script defer src="/crm/static/manage.js?v=825"></script>
   </head>
   <body>
     <main>

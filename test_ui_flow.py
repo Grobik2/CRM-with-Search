@@ -232,6 +232,53 @@ class WorkspaceFlow(unittest.TestCase):
         for line in data["lines"]:
             self.assertTrue({"price", "client_price", "retail", "markup"}.isdisjoint(line))
 
+    def test_edit_employee_account(self):
+        page = self.page
+        worker = page.request.post("/crm/api/users", data=dict(
+            login="office-test", name="Іван", password=secrets.token_urlsafe(),
+            assignment={"role":"job:estimator", "restrict":{"order_create":False}}))
+        self.assertTrue(worker.ok)
+        uid = worker.json()["id"]
+        self.addCleanup(page.request.patch, f"/crm/api/users/{uid}", data={"active": False})
+        page.goto(f"/crm/manage#staff-{uid}")
+        page.set_viewport_size({"width":375, "height":800})
+        page.locator("#editStaff").click()
+        dialog = page.locator("#accountDialog")
+        submit = dialog.locator(".save")
+        dialog.locator("[name=name]").fill("Іван Тест")
+        dialog.locator("[name=login]").fill("ADMIN")
+        submit.click()
+        expect(dialog.locator("[role=alert]")).to_contain_text("Такий логін уже є")
+        dialog.locator("[name=login]").fill("office-renamed")
+        dialog.locator("[name=tg_username]").fill("@office_renamed")
+        submit.click()
+        expect(page.locator("#person option:checked")).to_have_text("Іван Тест · Кошторисник")
+        page.locator("#passwordStaff").click()
+        password = secrets.token_urlsafe()
+        dialog.locator("[name=password]").fill(password)
+        dialog.locator("[name=repeat]").fill("different")
+        submit.click()
+        expect(dialog.locator("[role=alert]")).to_contain_text("Паролі не збігаються")
+        dialog.locator("[name=repeat]").fill(password)
+        submit.click()
+        expect(dialog).not_to_be_visible()
+        page.locator("#toggleStaff").click()
+        dialog.locator("[data-cancel]").click()
+        expect(page.locator("#toggleStaff")).to_have_text("Деактивувати")
+        page.locator("#toggleStaff").click()
+        submit.click()
+        expect(page.locator("#toggleStaff")).to_have_text("Активувати")
+        page.reload()
+        expect(page.locator("#person option:checked")).to_contain_text("вимкнено")
+        page.locator("#toggleStaff").click()
+        submit.click()
+        expect(page.locator("#toggleStaff")).to_have_text("Деактивувати")
+        expect(page.locator("#edit [name=order_create]")).not_to_be_checked()
+        page.locator("#editStaff").click()
+        expect(dialog.locator("[name=login]")).to_have_value("office-renamed")
+        expect(dialog.locator("[name=tg_username]")).to_have_value("office_renamed")
+        self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 375)
+
     def test_add_employee_with_access(self):
         page = self.page
         page.goto("/crm/manage")

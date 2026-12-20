@@ -130,7 +130,8 @@ def page(u=admin):
 
 @router.get("/api/manage")
 def panel(u=admin):
-    users = db.q("""SELECT u.id,u.name,u.role,u.active,k.value AS policy FROM users u
+    users = db.q("""SELECT u.id,u.name,u.login,u.tg_username,u.tg_user_id,
+        u.role,u.active,k.value AS policy FROM users u
         LEFT JOIN kv k ON k.key='admin.user.'||u.id ORDER BY u.name""")
     for user in users:
         raw=user.pop("policy")

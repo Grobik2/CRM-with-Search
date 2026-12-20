@@ -214,6 +214,82 @@
       notify("Роль збережено");
     });
   }
+  function accountTools(u, onUpdate) {
+    const tools = $("#accountTools");
+    const dialog = $("#accountDialog");
+    const toggle = u.active ? "Деактивувати" : "Активувати";
+    tools.innerHTML = `
+      <strong>${u.active ? "Активний" : "Вимкнений"} · ${escape(u.login)}</strong>
+      <div class="staff-actions">
+        <button type="button" id="editStaff">Редагувати дані</button>
+        <button type="button" id="passwordStaff">Змінити пароль</button>
+        <button type="button" id="toggleStaff" class="${u.active ? "danger" : ""}">${toggle}</button>
+      </div>`;
+
+    function open(title, fields, action, changes, notice, danger = false) {
+      dialog.innerHTML = `<form>
+        <h2 id="accountTitle">${title}</h2>
+        <p>${escape(u.name)} · ${escape(u.login)}</p>
+        ${fields}
+        <p role="alert"></p>
+        <div class="staff-actions">
+          <button class="save ${danger ? "danger" : ""}">${action}</button>
+          <button type="button" data-cancel ${danger ? "autofocus" : ""}>Скасувати</button>
+        </div>
+      </form>`;
+      const editor = dialog.querySelector("form");
+      const error = editor.querySelector("[role=alert]");
+      editor.querySelector("[data-cancel]").onclick = () => dialog.close();
+      dialog.oncancel = event => { if (editor.inert) event.preventDefault(); };
+      dialog.onclose = () => editor.reset();
+      editor.onsubmit = async event => {
+        event.preventDefault();
+        if (editor.inert) return;
+        editor.inert = true;
+        error.textContent = "";
+        try {
+          const patch = changes(new FormData(editor));
+          const updated = await request("/crm/api/users/" + u.id, "PATCH", patch);
+          Object.assign(u, updated);
+          dialog.close();
+          if (tools.isConnected) onUpdate();
+          notify(notice + " · " + u.name);
+        } catch (err) {
+          error.textContent = err.message;
+        } finally {
+          editor.inert = false;
+        }
+      };
+      dialog.showModal();
+    }
+    $("#editStaff").onclick = () => open("Редагувати дані", `
+      <label>Ім’я та прізвище<input required name="name" autocomplete="off" value="${escape(u.name)}"></label>
+      <label>Логін для входу<input required name="login" minlength="2" autocomplete="off" autocapitalize="none" value="${escape(u.login)}"></label>
+      <label>Telegram (необов’язково)<input name="tg_username" autocomplete="off" placeholder="@ivan" value="${escape(u.tg_username)}"></label>
+      ${u.tg_user_id ? `<p>Зміна імені Telegram не змінює прив’язку до акаунта.</p>
+        <label class="tick"><input type="checkbox" name="unlink">Відв’язати Telegram ID ${escape(u.tg_user_id)}</label>` : ""}
+      <p>Після зміни логіна працівнику потрібно буде увійти знову.</p>`,
+      "Зберегти дані", fields => {
+        const patch = {name: fields.get("name").trim(), login: fields.get("login").trim(),
+          tg_username: fields.get("tg_username").trim() || null};
+        if (fields.has("unlink")) patch.tg_user_id = null;
+        return patch;
+      }, "Дані збережено");
+    $("#passwordStaff").onclick = () => open("Змінити пароль", `
+      <label>Новий пароль (від 6 символів)<input required name="password" type="password" minlength="6" autocomplete="new-password"></label>
+      <label>Повторіть пароль<input required name="repeat" type="password" minlength="6" autocomplete="new-password"></label>
+      <p>Усі сеанси працівника в CRM завершаться. Для входу знадобиться новий пароль.</p>`,
+      "Змінити пароль", fields => {
+        if (fields.get("password") !== fields.get("repeat")) throw Error("Паролі не збігаються");
+        return {password: fields.get("password")};
+      }, "Пароль змінено");
+    $("#toggleStaff").onclick = () => open(toggle + " акаунт?",
+      u.active
+        ? "<p>Усі сеанси працівника завершаться. Вхід до CRM буде закрито. Задачі, проєкти й налаштування доступу збережуться.</p>"
+        : "<p>Працівник знову зможе увійти в CRM з раніше збереженими правами.</p>",
+      toggle, () => ({active: !u.active}), u.active ? "Акаунт деактивовано" : "Акаунт активовано", !!u.active);
+  }
+
   function staff(selected, creating = false) {
     const profiles = {...data.positions, ...data.roles};
     const label = u => [
@@ -252,13 +328,15 @@
             ${Object.keys(data.roles).length ? '<optgroup label="Профілі компанії">' + options(Object.entries(data.roles).map(([k,r])=>[k,r.name])) + '</optgroup>' : ""}
           </select></label>
         </div>
+        ${creating ? "" : '<div id="accountTools" class="account-tools"></div>'}
         <div id="staffChecks"></div>
         <p id="effective" role="status"></p>
         <div class="staff-actions">
           <button class="save">${creating ? "Створити працівника" : "Зберегти доступ"}</button>
           ${creating ? '<button type="button" id="cancelStaff">Скасувати</button>' : ""}
         </div>
-      </form>`;
+      </form>
+      <dialog id="accountDialog" aria-labelledby="accountTitle"></dialog>`;
     const person = $("#person"), role = $("#role"), form = $("#edit"),
       user = () => creating ? null : users[person.selectedIndex];
     let draft = {};
@@ -288,7 +366,12 @@
       draw();
     } else {
       $("#addStaff").onclick = start;
+      function refreshAccount() {
+        person.selectedOptions[0].text = label(user());
+        accountTools(user(), refreshAccount);
+      }
       person.onchange = () => {
+        refreshAccount();
         history.replaceState(null, "", "#staff-" + user().id);
         role.value = user().assignment.role;
         draft = {...user().assignment.restrict};
