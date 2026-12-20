@@ -74,7 +74,7 @@ async function reload() {
     ["stock", "Каталог"],
     ["alerts", "Сповіщення · " + state.alerts.filter((a) => !a.seen).length],
   ];
-  if (!tech) tabs.push(["assistant", "ШІ-інженер"], ["bin", "Кошик"]);
+  if (!tech) tabs.push(["assistant", "ШІ-помічник"], ["bin", "Кошик"]);
   if (included("supply")) tabs.push(["warehouse", "Склад"]);
   if (!tech && included("supply")) tabs.push(["orders", "Закупівлі"]);
   if (admin && included("finance")) tabs.push(["finance", "Фінанси"]);
@@ -413,12 +413,42 @@ async function show(which, ready = false, orderId = 0) {
           )
           .join(""),
     );
-  if (tab === "assistant")
-    screenEl.innerHTML = panel(`<h2>Чернетка специфікації</h2>
+  if (tab === "assistant") {
+    screenEl.innerHTML = panel(`<h2>Помічник проєктів</h2>
+      <div class="actions" id="askTopics">${["Що потребує уваги?", "Прострочені проєкти", "Терміни на тиждень", "Строк дії КП", "Високий пріоритет", "Без дати"].map(x => `<button type="button">${x}</button>`).join("")}</div>
+      <form id="askForm">
+        <label>Запитання про проєкти<input required minlength="2" maxlength="320" name="question" placeholder="Які КП потрібно оновити?"></label>
+        <div class="actions"><button class="primary">Запитати</button>
+        <label><input type="checkbox" name="cloud" style="width:auto"> Дозволити Groq визначити тему запитання</label></div>
+        <small>За замовчуванням пошук локальний. Якщо дозволити ШІ, до Groq надійде текст запитання. Не вводьте дані клієнта.</small>
+      </form><div id="askResult" role="status"></div>`) + panel(`<h2>Чернетка специфікації</h2>
   <p class="muted">Якщо налаштовано Groq, опис буде надіслано ШІ. Не вказуйте дані клієнта. Обладнання підбирається з локальних прайсів.</p>
   <textarea id="brief" placeholder="Наприклад, відеоспостереження на складі, нічна зйомка"></textarea>
   <div class="grid"><label>Камер<input id="cams" type="number" min="0" value="0"></label><label>Днів архіву<input type="number" id="days" value="30"></label><label>Мбіт/с на камеру<input type="number" id="rate" value="4"></label></div>
   ${btn("Підібрати", "plan", "primary")}<div id="plan"></div>`);
+    const form = $("#askForm"), result = $("#askResult");
+    const input = form.elements.question, submit = form.querySelector("button");
+    $("#askTopics").onclick = e => {
+      if (e.target.tagName !== "BUTTON" || submit.disabled) return;
+      input.value = e.target.textContent;
+      form.requestSubmit();
+    };
+    form.onsubmit = async e => {
+      e.preventDefault();
+      if (submit.disabled || input.value.trim().length < 2) return;
+      const cloud = form.elements.cloud.checked;
+      submit.disabled = input.disabled = true;
+      result.textContent = "Перевіряю проєкти…";
+      try {
+        const d = await api("/assistant", {text:input.value.trim(), use_ai:cloud});
+        result.innerHTML = `<h3>${esc(d.title)} · ${d.count}</h3>
+          <small>${d.ai ? "Тему визначив Groq" : cloud ? "Використано локальний пошук" : "Локальний пошук"} · ${esc(d.hint)}</small>` +
+          d.items.map(item => `<div class="line"><a href="/projects?job=${item.id}">${esc(item.name)} · №${item.id}</a><span>${esc(item.reason)}</span></div>`).join("") +
+          (d.count > d.items.length ? "<p>Показано перші 12. Уточніть тему для вужчого списку.</p>" : "");
+      } catch (err) { result.textContent = err.message; }
+      finally { submit.disabled = input.disabled = false; }
+    };
+  }
   if (tab === "manage") {
     const d = await api("/admin");
     const feed = await (await fetch("/api/sync-status")).json();

@@ -91,6 +91,27 @@ class WorkspaceFlow(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+    def test_receivables_and_project_brief(self):
+        page = self.page
+        page.set_viewport_size({"width": 375, "height": 812})
+        created = page.request.post("/api/projects", data=dict(name="Проєкт огляду", priority="urgent"))
+        self.assertTrue(created.ok)
+        page.goto("/projects?section=finance")
+        expect(page.locator("#finReport")).to_contain_text("Вік неоплачених продажів")
+        page.locator(".fin details > summary").first.click()
+        page.locator("#agingRule select").select_option("31")
+        page.locator("#agingRule button").click()
+        expect(page.locator("#agingRule")).to_contain_text("Увімкнено від 31")
+        page.reload()
+        expect(page.locator("#agingRule select")).to_have_value("31")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 375)
+        page.goto("/projects")
+        page.locator('[data-fn="tab:assistant"]').click()
+        page.locator("#askTopics button").first.click()
+        expect(page.locator("#askResult")).to_contain_text("Проєкт огляду")
+        expect(page.locator("#askResult")).to_contain_text("Локальний пошук")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 375)
+
     def test_help_center(self):
         page = self.page
         page.goto("/search")

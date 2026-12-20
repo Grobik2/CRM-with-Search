@@ -200,6 +200,11 @@ def exercise(action):
                 "job": job, "day": "2025-01-02", "kind": "paid", "amount": "12.34",
                 "token": secrets.token_hex(16), "note": company})
             check.assertEqual(result.status_code, 200)
+            client.post("/api/projects/finance/reminder", json={"days": 8}).raise_for_status()
+            projects.poll_receivables()
+            report = client.get("/api/projects/finance").raise_for_status().json()
+            check.assertEqual(report["aging"]["totals"], [0, 0, 0, 0])
+            check.assertEqual(report["reminder"], 8)
             check.assertEqual(db.create_task(title=company), 1)
             check.assertEqual(
                 client.post("/api/projects/chat/team/0", json={"body": company}).status_code,

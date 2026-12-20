@@ -131,6 +131,82 @@ class ProjectTests(unittest.TestCase):
             p.add_catalog_item(self.j,item,req,self.u)
         self.assertEqual(changed.exception.status_code,409)
 
+    def test_aging_and_daily_digest(self):
+        from uuid import uuid4
+        from datetime import date, timedelta
+        today = date.today()
+        admin = dict(self.u, role="admin")
+        p.db.ex("UPDATE users SET role='admin' WHERE id=1")
+
+        def post(days, amount, kind="goods"):
+            entry = p.finance.Entry(job=self.j, token=uuid4(), kind=kind, amount=amount,
+                                    day=today-timedelta(days=days))
+            p.add_finance(entry, admin)
+            return str(entry.token)
+
+        for age in (0, 7, 8, 30, 31, 60, 61):
+            post(age, 10)
+        payment = post(0, "12.50", "paid")
+        post(90, 200, "expenses")
+        report = p.finance_report(start=today, u=admin)
+        self.assertEqual(report["aging"]["totals"], [2000, 2000, 1750, 0])
+        self.assertEqual(sum(report["aging"]["totals"]), report["total"]["debt"])
+        self.assertEqual(p.finance_report(end=today-timedelta(days=1),u=admin)["total"]["debt"], 6000)
+
+        def count():
+            return p.db.q1("SELECT count(*) n FROM alerts WHERE token=?", (f"aging:{today}",))["n"]
+
+        p.poll_receivables()
+        self.assertEqual(count(), 0)
+        with self.assertRaises(HTTPException):
+            p.set_reminder(p.ReminderRule(days=8), self.u)
+        p.set_reminder(p.ReminderRule(days=61), admin)
+        p.poll_receivables()
+        self.assertEqual(count(), 0)
+        p.cancel_finance(payment, admin)
+        p.poll_receivables()
+        p.poll_receivables()
+        self.assertEqual(count(), 1)
+        with p.db.connect() as c:
+            self.assertTrue(any(a["href"] == "/projects?section=finance"
+                                for a in p.notifications.feed(c, admin)))
+            self.assertFalse(any("неоплачені" in a["msg"] for a in p.notifications.feed(c, self.u)))
+            with patch.object(p, "alert") as notify:
+                p.finance.reminders(c, today+timedelta(days=1), notify)
+                notify.assert_called_once()
+        post(0, 100, "paid")
+        with p.db.connect() as c, patch.object(p, "alert") as notify:
+            p.finance.reminders(c, today+timedelta(days=1), notify)
+            notify.assert_not_called()
+        self.assertEqual(p.finance_report(u=admin)["aging"]["totals"], [0]*4)
+        p.set_reminder(p.ReminderRule(days=0), admin)
+        self.assertEqual(p.finance_report(u=admin)["reminder"], 0)
+
+    def test_assistant_scoped_and_optional(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from datetime import date, timedelta
+        engine = Mock(ai_key=True)
+        req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(catalog=engine)))
+        def ask(text, user=self.u, cloud=False):
+            return p.project_brief(p.project_assistant.Question(text=text, use_ai=cloud), req, user)
+        today = date.today()
+        job = p.create(p.Estimate(name="Private", deadline=today-timedelta(days=1),
+                                  expires=today, priority="urgent"), self.u)["id"]
+        p.create(p.Estimate(name="Finished", stage=5, priority="urgent"), self.u)
+        for phrase in ("Що потребує уваги?", "КП", "Прострочені", "Пріоритет"):
+            self.assertEqual([r["id"] for r in ask(phrase)["items"]], [job])
+        self.assertEqual(ask("КП", self.other)["count"], 0)
+        with self.assertRaises(HTTPException):
+            ask("КП", self.tech, True)
+        engine._ask_ai.assert_not_called()
+        engine._ask_ai.return_value = "quotes"
+        self.assertTrue(ask("Що оновити?", cloud=True)["ai"])
+        self.assertNotIn("Private", engine._ask_ai.call_args.args[0])
+        engine._ask_ai.return_value = "unsupported"
+        self.assertFalse(ask("КП", cloud=True)["ai"])
+        self.assertEqual(ask("невідомо")["items"], [])
+
     def test_finance_journal(self):
         from uuid import uuid4
         from io import BytesIO
@@ -169,6 +245,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(period["total"]["paid"], 15015)
         self.assertFalse(p.finance_report(lead=3,u=admin)["projects"])
         book = load_workbook(BytesIO(p.finance_report(excel=True,u=admin).body))
+        self.assertEqual(book["Вік боргу"]["I2"].value, 200)
         self.assertEqual(book["Журнал"]["E2"].data_type, "s")
         self.assertEqual(book["Огляд"]["D2"].value, 350.15)
         self.assertEqual(book["За категоріями"]["K3"].value, 30)

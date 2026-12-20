@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent
 REQUIRED = {"test_release", "test_backup_crm", "test_update_crm", "test_ui_flow",
-            "test_frontend_views", "test_commercial", "test_performance"}
+            "test_frontend_views", "test_commercial", "test_performance", "test_projects", "test_release_check"}
 
 
 def summary(result, modules):
@@ -21,6 +21,25 @@ def summary(result, modules):
     return dict(automated="passed" if passed else "blocked", tests=result.testsRun,
                 skipped=len(result.skipped), failures=len(result.failures),
                 errors=len(result.errors), missing=missing, manual_acceptance="pending")
+
+
+PILOT_CHECKS = ("restart", "restore", "rollback", "roles", "suppliers", "load", "finance")
+
+
+def readiness(report, record=None):
+    """Check the operator's sign-off separately from automated test results."""
+    checks = {}
+    if isinstance(record, dict) and record.get("commit") == report["commit"]:
+        checks = record
+    missing = [name for name in PILOT_CHECKS if checks.get(name) is not True]
+    for field in ("installation", "approved_by", "rollback_owner"):
+        if not isinstance(checks.get(field), str) or not checks[field].strip():
+            missing.append(field)
+    if checks.get("decision") != "approve":
+        missing.append("decision")
+    accepted = not missing
+    return dict(report, manual_acceptance="recorded" if accepted else "pending",
+                pending_checks=missing, release_ready=accepted and report["automated"] == "passed")
 
 
 def run_suite():
@@ -69,6 +88,14 @@ def check(expected):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", required=True, help="full expected Git HEAD SHA")
-    report = check(parser.parse_args().commit)
+    parser.add_argument("--acceptance", type=Path, help="Operator sign-off JSON for this exact commit")
+    args = parser.parse_args()
+    record = None
+    if args.acceptance:
+        record = json.loads(args.acceptance.read_text(encoding="utf-8-sig"))
+    report = readiness(check(args.commit), record)
     print(json.dumps(report, indent=2))
-    sys.exit(0 if report["automated"] == "passed" else 1)
+    if report["automated"] != "passed":
+        sys.exit(1)
+    if args.acceptance and not report["release_ready"]:
+        sys.exit(2)

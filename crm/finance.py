@@ -1,6 +1,6 @@
 """Project ledger. Store and aggregate UAH as integer kopiykas."""
 from collections import Counter, defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from io import BytesIO
 import json
@@ -79,6 +79,50 @@ def cents(value):
     return int((Decimal(str(value)) * 100).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
+AGE_LABELS = ("0–7 днів", "8–30 днів", "31–60 днів", "61+ днів")
+REMINDER_DAYS = (0, 8, 31, 61)
+
+
+def aging(sales, balance, end):
+    """FIFO payments leave the newest sales outstanding. Sales are newest first."""
+    buckets = [0] * len(AGE_LABELS)
+    for day, amount in sales:
+        if not balance:
+            break
+        days = (end - date.fromisoformat(day)).days
+        part = min(amount, balance)
+        buckets[sum(days >= threshold for threshold in REMINDER_DAYS[1:])] += part
+        balance -= part
+    return buckets
+
+
+def preference(uid):
+    return f"finance.aging.v1.{uid}"
+
+
+def reminders(c, today, notify):
+    """At most one digest per opted-in admin per day, even across worker restarts."""
+    token = f"aging:{today}"
+    recipients = list(c.execute("""
+        SELECT u.id,k.value FROM users u JOIN kv k ON k.key='finance.aging.v1.'||u.id
+        WHERE u.active=1 AND u.role='admin' AND k.value IN ('8','31','61')
+        AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.recipient=u.id AND a.token=?)
+    """, (token,)))
+    for days in {int(r["value"]) for r in recipients}:
+        cutoff = (today - timedelta(days=days)).isoformat()
+        # FIFO: outstanding sales up to the cutoff minus ALL payments up to today.
+        found = c.execute("""
+            SELECT l.job FROM project_ledger l JOIN jobs j ON j.id=l.job
+            WHERE l.void_at IS NULL AND l.day<=? AND j.archived=0 GROUP BY l.job
+            HAVING SUM(CASE WHEN l.kind IN ('goods','work') AND l.day<=? THEN l.cents
+                            WHEN l.kind='paid' THEN -l.cents ELSE 0 END)>0 LIMIT 1
+        """, (today.isoformat(), cutoff)).fetchone()
+        if found:
+            for r in recipients:
+                if int(r["value"]) == days:
+                    notify(c, r["id"], f"Перевірте неоплачені продажі віком від {days} дн.", token)
+
+
 def report(c, financial, start, end, lead, stage):
     end = end or date.today()
     if start and start > end:
@@ -86,6 +130,8 @@ def report(c, financial, start, end, lead, stage):
     names = {r["id"]: r["name"] for r in c.execute("SELECT id,name FROM users")}
     rows, periods, managers = {}, defaultdict(Counter), defaultdict(Counter)
     journal, total = [], Counter()
+    sales = defaultdict(list)
+    buckets = [0] * len(AGE_LABELS)
     for r in c.execute("SELECT id,payload,archived FROM jobs ORDER BY id DESC"):
         p = json.loads(r["payload"])
         if lead is not None and p["lead"] != lead or stage is not None and p["stage"] != stage:
@@ -111,6 +157,8 @@ def report(c, financial, start, end, lead, stage):
         if r["void_at"]:
             continue
         k, amount = r["kind"], r["cents"]
+        if k in ("work", "goods"):
+            sales[r["job"]].append((r["day"], amount))
         row["cumulative"][k] += amount
         if in_period:
             row["flow"][k] += amount
@@ -131,11 +179,15 @@ def report(c, financial, start, end, lead, stage):
         for key in ("debt", "advance"):
             total[key] += row[key]
             manager[key] += row[key]
+        row["aging"] = aging(sales[row["id"]], row["debt"], end)
+        for i, amount in enumerate(row["aging"]):
+            buckets[i] += amount
         projects.append(row)
     known = [p for p in projects if not p["archived"] and not p["missing"]]
     comparison = {key: metrics({k: sum(p[key][k] for p in known) for k in KINDS})
                   for key in ("plan", "cumulative")}
     return dict(start=start, end=end, today=date.today(), kinds=KINDS, projects=projects,
+                aging=dict(labels=AGE_LABELS, totals=buckets),
                 comparison=dict(comparison, count=len(known)),
                 total=dict(metrics(total), debt=total["debt"], advance=total["advance"]),
                 months=[dict(month=m, **metrics(periods[m])) for m in sorted(periods)],
@@ -205,6 +257,9 @@ def export(data, stages):
           ([m["name"], m["projects"], *flow(m), money(m["debt"]), money(m["advance"])]
            for m in data["managers"]))
     sheet("Динаміка", ["Місяць", *headers], ([m["month"], *flow(m)] for m in data["months"]))
+    sheet("Вік боргу", ["№", "Проєкт", "Менеджер", "Архів", *AGE_LABELS, "Разом"],
+          ([p["id"], p["name"], p["manager"], "Так" if p["archived"] else "Ні",
+            *map(money, p["aging"]), money(p["debt"])] for p in data["projects"] if p["debt"]))
     sheet("Журнал", ["Дата", "Проєкт №", "Операція", "Сума", "Примітка", "Автор", "Скасовано", "Скасував"],
           ([e["day"], e["job"], KINDS[e["kind"]], money(e["cents"]), e["note"],
             e["author"], e["void_at"], e["cancelled"]] for e in data["journal"]))

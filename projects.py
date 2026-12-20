@@ -3,7 +3,7 @@
 import asyncio
 from typing import Literal
 import project_views
-from crm import activity, notifications, licensing
+from crm import activity, notifications, licensing, project_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
@@ -743,6 +743,12 @@ def stock(q: str, request: Request, u=user):
     ]
 
 
+@router.post("/assistant")
+def project_brief(data: project_assistant.Question, request: Request, u=user):
+    manager(u)
+    return project_assistant.answer(data, request.app.state.catalog, u)
+
+
 class Brief(BaseModel):
     text: str = Field(min_length=3, max_length=1200)
     cameras: int = Field(0, ge=0, le=500)
@@ -914,6 +920,12 @@ async def maintain():
                 await asyncio.sleep(300)
                 continue
             await asyncio.to_thread(poll_deadlines)
+            try:
+                if await asyncio.to_thread(licensing.writable, "finance"):
+                    await asyncio.to_thread(poll_receivables)
+            except Exception as exc:
+                # A failed digest must not delay shipment tracking or other alerts.
+                health["error"] = type(exc).__name__
             if await asyncio.to_thread(licensing.writable, "supply"):
                 await asyncio.to_thread(track_shipments)
             if main.bot:
@@ -1706,6 +1718,23 @@ def delivery(oid: int, data: Delivery, u=user):
     return {"ok": True}
 
 
+def poll_receivables():
+    with db.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        finance.reminders(c, date.today(), alert)
+
+
+class ReminderRule(BaseModel):
+    days: Literal[0, 8, 31, 61]
+
+
+@router.post("/finance/reminder")
+def set_reminder(data: ReminderRule, u=admin):
+    finance.guard(u)
+    db.kv_set(finance.preference(u["id"]), data.days)
+    return {"days": data.days}
+
+
 @router.get("/finance")
 def finance_report(start: date | None = None, end: date | None = None,
                    lead: int | None = None, stage: int | None = None,
@@ -1714,6 +1743,8 @@ def finance_report(start: date | None = None, end: date | None = None,
     with db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
         data = finance.report(c, financial, start, end, lead, stage)
+        rule = c.execute("SELECT value FROM kv WHERE key=?", (finance.preference(u["id"]),)).fetchone()
+        data["reminder"] = int(rule["value"]) if rule else 0
     return finance.export(data, STAGES) if excel else data
 
 

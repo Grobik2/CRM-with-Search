@@ -35,10 +35,29 @@ async function financeView() {
  <label>Етап<select name="stage">${opt("", "Усі етапи")}${state.stages.map((s, i) => opt(i, s)).join("")}</select></label>
  <button class="primary">Показати</button><button type="reset">Скинути</button>
  </form><div class="row"><button class="primary" id="finNew">＋ Операція</button><a class="action" id="finExport">↓ Excel</a></div>
+ <details class="panel"><summary>Автоматичне нагадування про борг</summary>
+ <p class="muted">Раз на день у сповіщення CRM, якщо є неоплачені продажі обраного віку. Для всіх проєктів поза архівом, незалежно від фільтрів. Лише для вас.</p>
+ <form id="agingRule" class="actions"><label>Вік залишку<select name="days">${[0,8,31,61].map(n => opt(n, n ? "Від " + n + " дн." : "Вимкнено")).join("")}</select></label>
+ <button>Зберегти правило</button><span role="status"></span></form></details>
  <div role="status" id="finStatus"></div><div id="finReport"></div>`;
   const filter = root.querySelector("form"),
     reportEl = root.querySelector("#finReport"),
     status = root.querySelector("#finStatus");
+  const rule = root.querySelector("#agingRule");
+  rule.elements.days.value = data.reminder;
+  rule.onsubmit = async e => {
+    e.preventDefault();
+    const button = rule.querySelector("button"), message = rule.querySelector("span");
+    if (button.disabled) return;
+    button.disabled = rule.elements.days.disabled = true;
+    message.textContent = "Зберігаю…";
+    try {
+      const saved = await api("/finance/reminder", {days:Number(rule.elements.days.value)});
+      data.reminder = saved.days;
+      message.textContent = saved.days ? `Увімкнено від ${saved.days} дн.` : "Вимкнено";
+    } catch (err) { rule.elements.days.value = data.reminder; message.textContent = err.message; }
+    finally { button.disabled = rule.elements.days.disabled = false; }
+  };
   let current = data,
     params = "",
     request = 0;
@@ -70,6 +89,14 @@ async function financeView() {
         ["Маржа", pct(t.margin)],
       ]) +
       `<div class="fin-balance"><span>Борг клієнтів <b>${cash(t.debt)}</b></span><span>Аванси <b>${cash(t.advance)}</b></span><small>На ${d.end} · з урахуванням попередніх періодів</small></div>` +
+      panel(`<h2>Вік неоплачених продажів</h2>
+        <p class="muted">На ${d.end} від дати продажу, включно з архівом. Оплати покривають найдавніші продажі проєкту. Договірні строки тут не враховані.</p>` +
+        tiles(d.aging.labels.map((label,i) => [label,cash(d.aging.totals[i])])) +
+        (t.debt ? `<details><summary>Борги за проєктами</summary>` +
+          table(["Проєкт",...d.aging.labels,"Борг"], d.projects.filter(p=>p.debt)
+            .sort((a,b)=>b.debt-a.debt).map(p=>[
+              esc(p.name) + " №" + p.id + (p.archived ? " · Архів" : ""), ...p.aging.map(cash), cash(p.debt)])) +
+          "</details>" : "<p>Боргів немає</p>")) +
       panel(
         `<h2>План і факт від початку обліку</h2><small>До ${d.end} · проєктів із повною собівартістю поза архівом · ${d.comparison.count}</small>` +
           (d.comparison.count

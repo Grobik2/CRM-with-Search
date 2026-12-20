@@ -63,6 +63,11 @@ def feed(c, u, recent_only=False):
             a["category"] = "prices" if kind[0].isdigit() else "projects"
             if kind == "deadline":
                 a["deadline"] = parts[2]
+        elif kind == "aging":
+            if u["role"] != "admin" or "finance" not in u.get("license", {}).get("modules", ["finance"]):
+                a["hidden"] = True
+            else:
+                a["href"] = "/projects?section=finance"
         elif kind == "sync" and u["role"] != "admin":
             a["hidden"] = True
         elif kind in ("arrival", "order", "receipt"):
