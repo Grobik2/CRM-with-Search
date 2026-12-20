@@ -14,6 +14,10 @@ class BrainError(Exception):
     pass
 
 
+class ProductMissing(BrainError):
+    """Only a failed product lookup can trigger the secondary catalog search."""
+
+
 def configured():
     return bool(os.getenv("SUP_BRAIN_LOGIN", "").strip() and os.getenv("SUP_BRAIN_PASSWORD")
                 and os.getenv("SUP_BRAIN_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"})
@@ -33,6 +37,9 @@ _auth_pause = 0.0
 def _request(method, path, form=None):
     # SID appears in the URL. Avoid URL logging, redirects and proxy inheritance.
     global _next
+    # Only fixed route names are safe to report. Never print SID, URL or response.
+    route = "product/articul" if path.startswith("product/articul/") else path.split("/")[0]
+    label = f"Brain {method} {route}"
     with _lock:
         time.sleep(max(0, _next - time.monotonic()))
         _next = time.monotonic() + 0.36
@@ -43,22 +50,38 @@ def _request(method, path, form=None):
             response = conn.getresponse()
             if response.status == 429:
                 _next = time.monotonic() + 2
-                raise BrainError("Brain обмежив частоту запитів. Повторіть пізніше.")
-            if response.status != 200:
-                raise BrainError(f"Brain HTTP {response.status}")
-            data = json.loads(response.read(16 * 1024 * 1024))
+                raise BrainError(f"{label} HTTP 429 · Повторіть пізніше.")
+            status = response.status
+            if status != 200 and not 400 <= status < 500:
+                raise BrainError(f"{label} HTTP {status}")
+            raw = response.read(16 * 1024 * 1024)
         except (OSError, HTTPException, ValueError):
-            raise BrainError("Не вдалося отримати відповідь Brain через HTTPS") from None
+            raise BrainError(f"{label} · Немає відповіді через HTTPS") from None
         finally:
             conn.close()
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    if status != 200:
+        code = _code(data) if isinstance(data, dict) else "?"
+        if code != "?" and str(data.get("status")) == "0":
+            return {"status": 0, "error_code": code, "_http": status}
+        error = ProductMissing if route == "product/articul" and status == 404 else BrainError
+        raise error(f"{label} HTTP {status} · без коду API")
     if not isinstance(data, dict):
-        raise BrainError("Невідомий формат відповіді Brain")
+        raise BrainError(f"{label} · Невідомий формат відповіді")
     return data
 
 
 def _code(data):
     code = str(data.get("error_code", ""))
     return code if re.fullmatch("[0-9]{1,5}", code) else "?"
+
+
+def _reason(data):
+    status = data.get("_http")
+    return (f"HTTP {status} · " if status else "") + f"код API {_code(data)}"
 
 
 class Catalog:
@@ -79,7 +102,7 @@ class Catalog:
         sid = data.get("result")
         if str(data.get("status")) != "1" or not isinstance(sid, str) or not re.fullmatch(r"[\w-]{1,256}", sid):
             _auth_pause = time.monotonic() + 300
-            raise BrainError(f"Brain відхилив вхід (код {_code(data)}). Перевірте права адміністратора.")
+            raise BrainError(f"Brain POST auth · {_reason(data)}. Перевірте доступ адміністратора.")
         self.sid = sid
 
     def __enter__(self):
@@ -103,19 +126,42 @@ class Catalog:
             if code in ("4", "5") and not attempt:
                 self.login()
                 continue
-            if code in ("23", "33", "53"):
-                raise BrainError("Brain не знайшов товар за цим артикулом")
-            raise BrainError(f"Помилка Brain (код {code})")
+            if path.startswith("product/articul/") and code in ("23", "33", "53"):
+                raise ProductMissing(f"Brain GET product/articul · {_reason(data)}")
+            raise BrainError(f"Brain GET {path.split('/')[0]} · {_reason(data)}")
 
-    def pages(self):
+    def categories(self):
         cats = self.get("categories")
         names = {int(c["categoryID"]): str(c["name"]) for c in cats}
         roots = {int(c["categoryID"]) for c in cats
                  if int(c["parentID"]) == 1 and not int(c.get("realcat") or 0)}
         if not roots:
             raise BrainError("Порожній довідник категорій Brain")
+        return names, sorted(roots)
+
+    def find_exact(self, sku, report):
+        # Bound the interactive fallback even if the directory is very large.
+        _, roots = self.categories()
+        deadline = time.monotonic() + 20
+        for root in roots:
+            if time.monotonic() > deadline:
+                raise BrainError("Brain GET products · Перевірено лише частину категорій")
+            page = self.get(f"products/{root}", search=sku, limit=100)
+            if not isinstance(page, dict) or not isinstance(page.get("list"), list):
+                raise BrainError("Brain GET products · Невідомий формат каталогу")
+            for row in page["list"]:
+                if not isinstance(row, dict) or str(row.get("is_archive")).lower() in ("1", "true"):
+                    continue
+                if any(str(row.get(k) or "").strip().casefold() == sku.casefold()
+                       for k in ("articul", "product_code")):
+                    report("Brain GET products OK · точний збіг")
+                    return row
+        raise BrainError("Brain GET products · Точний збіг серед перевірених позицій не знайдено")
+
+    def pages(self):
+        names, roots = self.categories()
         seen = set()
-        for root in sorted(roots):
+        for root in roots:
             offset, total = 0, None
             local = set()
             while total is None or offset < total:
@@ -172,12 +218,17 @@ def normalize(item):
                 chars=chars[:8000], image=image, url="")
 
 
-def lookup(sku):
+def lookup(sku, report=lambda message: None):
     sku = sku.strip()
     if not 2 <= len(sku) <= 120 or not any(c.isalnum() for c in sku):
         raise BrainError("Вкажіть артикул Brain")
     with Catalog() as api:
-        item = api.get("product/articul/" + quote(sku, safe=""))
+        report("Brain POST auth OK")
+        try:
+            item = api.get("product/articul/" + quote(sku, safe=""))
+        except ProductMissing as exc:
+            report(f"{exc} · перевіряю категорії")
+            item = api.find_exact(sku, report)
         if not isinstance(item, dict) or str(item.get("is_archive")).lower() in ("1", "true"):
             raise BrainError("Немає активного товару за цим артикулом")
         try:

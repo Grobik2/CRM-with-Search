@@ -120,3 +120,41 @@ class BrainTests(unittest.TestCase):
             factory.assert_called_once_with("api.brain.com.ua", timeout=15)
             connection.request.assert_called_once()
             connection.close.assert_called_once()
+
+    def test_auth_404_is_not_a_missing_sku(self):
+        with patch.object(brain, "HTTPSConnection") as factory, patch.object(brain.time, "sleep"):
+            response = factory.return_value.getresponse.return_value
+            response.status = 404
+            response.read.return_value = b"<html>private</html>"
+            with self.assertRaisesRegex(brain.BrainError, "POST auth HTTP 404") as error:
+                brain.lookup("ST4000VX016")
+            self.assertNotIn("private", str(error.exception))
+            self.assertEqual(factory.call_count, 1)
+
+    def test_api_error_code_preserved_without_body(self):
+        with patch.object(brain, "HTTPSConnection") as factory, patch.object(brain.time, "sleep"):
+            response = factory.return_value.getresponse.return_value
+            response.status = 404
+            response.read.return_value = b'{"status":0,"error_code":6,"error_message":"private"}'
+            with self.assertRaisesRegex(brain.BrainError, "POST auth .*HTTP 404 .*код API 6") as error:
+                brain.lookup("ST4000VX016")
+            self.assertNotIn("private", str(error.exception))
+
+    def test_product_404_fallback(self):
+        import json
+        from unittest.mock import Mock
+        def reply(status, data):
+            response = Mock(status=status)
+            response.read.return_value = json.dumps(data).encode()
+            return response
+        messages = []
+        with patch.object(brain, "HTTPSConnection") as factory, patch.object(brain.time, "sleep"):
+            factory.return_value.getresponse.side_effect = [
+                reply(200, ok("privateSID")), reply(404, None), reply(200, ok(CATS)),
+                reply(200, ok(dict(list=[dict(ITEM, articul="ST4000VX016X", price_uah=2), ITEM]))),
+                reply(200, ok(1))]
+            result = brain.lookup("ST4000VX016", report=messages.append)
+            self.assertEqual(result["price"], 4250.55)
+            self.assertIn("GET product/articul HTTP 404", str(messages))
+            self.assertNotIn("privateSID", str(messages))
+            self.assertEqual(factory.call_count, 5)

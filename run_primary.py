@@ -234,7 +234,7 @@ def main():
             import brain_api
             brain_api.report()
             try:
-                item = brain_api.lookup(args.brain_test)
+                item = brain_api.lookup(args.brain_test, report=print)
             except brain_api.BrainError as exc:
                 raise SystemExit(str(exc)) from None
             print("Brain API OK:", item["sku"], item["name"], item["stock"])
