@@ -107,6 +107,7 @@ for name in ('crm.db','partner_prices.db','onec.db','templates.db'):
         try:
             with urllib.request.urlopen(url + "api/company", timeout=2) as r:
                 if json.load(r).get("name"):
+                    run("exec","-T","app","python","-m","crm.check_install")
                     print(
                         url,
                         (

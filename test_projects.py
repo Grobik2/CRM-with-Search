@@ -109,6 +109,11 @@ class ProjectTests(unittest.TestCase):
         self.data.name = "Збережена версія"
         p.update(self.j, self.data, self.u)
         p.send_message("team", 0, p.Message(body="Повідомлення"), self.u)
+        task = db.create_task(title="Відновлення", assignee_id=1)
+        p.db.ex(
+            "INSERT INTO comments(task_id,user_id,text,created_at) VALUES(?,?,?,?)",
+            (task, 1, "коментар", db.now()),
+        )
         p.sales_store.add(("ref", "2026-01-01", "Doc", "Sale", 1200, 1))
         with patch.dict(os.environ, ONEC_DB_PATH=str(self.root / "onec.db")):
             p.backup()
@@ -120,6 +125,9 @@ class ProjectTests(unittest.TestCase):
         )
         restored = p.BACKUPS / report["folder"]
         with sqlite3.connect(restored / "crm.db") as c:
+            self.assertEqual(
+                c.execute("SELECT text FROM comments").fetchone()[0], "коментар"
+            )
             self.assertEqual(c.execute("SELECT rev FROM jobs").fetchone()[0], 2)
             self.assertFalse(c.execute("SELECT * FROM sessions").fetchall())
             self.assertFalse(
@@ -139,6 +147,10 @@ class ProjectTests(unittest.TestCase):
             ):
                 db.init()
                 p.init()
+                self.assertEqual(db.get_task(task)["title"], "Відновлення")
+                self.assertEqual(
+                    p.db.q("SELECT text FROM comments")[0]["text"], "коментар"
+                )
                 self.assertEqual(p.detail(self.j, self.u)["rev"], 2)
                 self.assertEqual(len(p.messages("team", 0, u=self.u)), 1)
                 self.assertEqual(

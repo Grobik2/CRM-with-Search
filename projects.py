@@ -669,7 +669,7 @@ def engineer(data: Brief, request: Request, u=user):
 def poll_deadlines():
     today = date.today()
     with db.connect() as c:
-        for row in local_db.q(
+        for row in db.q(
             "SELECT id,assignee_id,title FROM tasks WHERE assignee_id IS NOT NULL AND status!='done' AND due_date<>'' AND due_date<?",
             (today.isoformat(),),
         ):
@@ -1158,7 +1158,7 @@ def workspace(q: str = "", u=user):
     term = q.strip().casefold()
     uid = u["id"]
     tech = u["role"] == "installer"
-    tasks = local_db.q(
+    tasks = db.q(
         """SELECT t.id,t.title,t.due_date,t.status,u.name assignee FROM tasks t
       LEFT JOIN users u ON u.id=t.assignee_id
       WHERE (? OR t.assignee_id=? OR t.author_id=?) ORDER BY t.id DESC""",
@@ -1384,11 +1384,11 @@ def dashboard(u=admin):
     if u["role"] != "admin":
         raise HTTPException(403)
     today = date.today().isoformat()
-    staff = local_db.q(
+    staff = db.q(
         """SELECT u.id,u.name,count(t.id) tasks,
         coalesce(sum(CASE WHEN t.due_date<>'' AND t.due_date<? THEN 1 ELSE 0 END),0) late
         FROM users u LEFT JOIN tasks t ON t.assignee_id=u.id AND t.status!='done'
-        WHERE u.active=1 GROUP BY u.id ORDER BY tasks DESC,u.name""",
+        WHERE u.active=1 GROUP BY u.id,u.name ORDER BY tasks DESC,u.name""",
         (today,),
     )
     jobs = []

@@ -14,7 +14,8 @@ from pydantic import BaseModel, Field
 
 from . import auth, db, access, identity, sales_store
 from .bot import TelegramBot
-from . import administration, recovery
+from . import administration, recovery, project_store as work
+from datetime import datetime, timedelta, date
 from .config import settings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -43,6 +44,9 @@ async def crm_startup():
     if pw and not settings.ADMIN_PASSWORD:
         log.warning("CRM: створено адміністратора: логін '%s', пароль '%s'. Змініть пароль після входу",
                     settings.ADMIN_LOGIN, pw)
+    # Finish schema upgrades before the bot can poll for new tasks.
+    import projects
+    projects.init()
     if settings.BOT_TOKEN:
         bot = TelegramBot(settings.BOT_TOKEN)
         bot.transfer_fn = do_transfer
@@ -65,8 +69,6 @@ async def crm_shutdown():
 async def lifespan(app: FastAPI):
     # працює лише коли CRM запущено окремо: uvicorn crm.main:app
     await crm_startup()
-    sales_store.init()
-    identity.init()
     yield
     await crm_shutdown()
 
@@ -156,14 +158,14 @@ def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.curr
 @app.get("/api/users")
 async def list_users(u=Depends(auth.current_user)):
     rows = db.q("""SELECT u.*,
-                   (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id=u.id AND t.status!='done') AS open_tasks,
                    (SELECT dm_chat_id IS NOT NULL FROM tg_users g WHERE g.id=u.tg_user_id) AS bot_started
                    FROM users u ORDER BY u.active DESC, u.name""")
     if u["role"] != "admin":
         # співробітнику потрібен лише список людей, щоб передати задачу
         return [{"id": r["id"], "name": r["name"], "active": r["active"], "avatar_url": db.avatar_url(r)}
                 for r in rows if r["active"]]
-    return [{**auth.public_user(r), "open_tasks": r["open_tasks"], "bot_started": bool(r["bot_started"])}
+    counts = {r["assignee_id"]:r["n"] for r in work.q("SELECT assignee_id,count(*) n FROM tasks WHERE status!='done' GROUP BY assignee_id")}
+    return [{**auth.public_user(r), "open_tasks": counts.get(r["id"],0), "bot_started": bool(r["bot_started"])}
             for r in rows]
 
 
@@ -384,21 +386,21 @@ async def list_tasks(assignee: str = "me", status: str = "", q: str = "", done_d
         where.append("(t.title LIKE ? OR t.description LIKE ? OR CAST(t.id AS TEXT)=?)")
         params += [like, like, q.strip().lstrip("#")]
     # виконані показуємо лише за останні N днів, щоб дошка не розросталась
-    where.append("(t.status!='done' OR t.done_at >= datetime('now','localtime', ?))")
-    params.append(f"-{max(done_days, 1)} days")
+    where.append("(t.status!='done' OR t.done_at >= ?)")
+    params.append((datetime.now()-timedelta(days=min(max(done_days,1),365000))).isoformat(sep=" ",timespec="seconds"))
     sql = db.TASK_SELECT + (" WHERE " + " AND ".join(where) if where else "")
     sql += """ ORDER BY CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
                COALESCE(t.due_date,'9999-12-31'), t.id DESC"""
-    return db.q(sql, params)
+    return work.q(sql, params)
 
 
 @app.get("/api/tasks/counts")
 async def task_counts(u=Depends(auth.current_user)):
-    r = db.q1("""SELECT
+    r = work.q1("""SELECT
         SUM(CASE WHEN assignee_id=? AND status!='done' THEN 1 ELSE 0 END) AS mine,
         SUM(CASE WHEN assignee_id IS NULL AND status!='done' THEN 1 ELSE 0 END) AS unassigned,
-        SUM(CASE WHEN assignee_id=? AND status!='done' AND due_date < date('now','localtime') THEN 1 ELSE 0 END) AS overdue
-        FROM tasks""", (u["id"], u["id"]))
+        SUM(CASE WHEN assignee_id=? AND status!='done' AND due_date < ? THEN 1 ELSE 0 END) AS overdue
+        FROM tasks""", (u["id"], u["id"],date.today().isoformat()))
     out = {k: (v or 0) for k, v in r.items()}
     if not is_admin(u):
         out["unassigned"] = 0
@@ -443,25 +445,30 @@ async def create_task(data: TaskIn, u=Depends(auth.current_user)):
 @app.get("/api/tasks/{tid}")
 async def get_task(tid: int, u=Depends(auth.current_user)):
     task = load_task_for(u, tid)
-    task["comments"] = db.q("SELECT * FROM comments WHERE task_id=? ORDER BY id", (tid,))
+    task["comments"] = work.q("SELECT * FROM comments WHERE task_id=? ORDER BY id", (tid,))
     task["can_delete"] = is_admin(u)
     return task
 
 
 def add_system_comment(tid: int, actor: dict, text: str):
-    db.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+    work.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
           (tid, None, actor["name"], text, db.now()))
 
 
 def do_transfer(task: dict, to_user: dict, actor: dict, reason: str = "") -> dict:
     """Передати задачу іншій людині: запис в історії + сповіщення в Telegram."""
     old_name = task["assignee_name"] or task.get("pending_label") or "—"
-    db.ex("UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=? WHERE id=?",
-          (to_user["id"], db.now(), task["id"]))
     text = f"🔁 Передано: {old_name} → {to_user['name']}"
     if reason:
         text += f"\nПричина: {reason}"
-    add_system_comment(task["id"], actor, text)
+    with work.connect() as c:
+        changed=c.execute("""UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=?
+            WHERE id=? AND coalesce(assignee_id,-1)=?""",
+            (to_user["id"], db.now(), task["id"], task["assignee_id"] or -1)).rowcount
+        if not changed:
+            raise HTTPException(409,"Виконавець змінився. Оновіть задачу.")
+        c.execute("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+                  (task["id"],None,actor["name"],text,db.now()))
     new = db.get_task(task["id"])
     if bot:
         fire(bot.notify_transfer(new, old_assignee_id=task["assignee_id"], old_name=old_name,
@@ -508,7 +515,7 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
         sets.append("done_at=?"); params.append(db.now() if f["status"] == "done" else None)
     if sets:
         sets.append("updated_at=?"); params.append(db.now())
-        db.ex(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", (*params, tid))
+        work.ex(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", (*params, tid))
     task = db.get_task(tid)
 
     if task["status"] != old["status"]:
@@ -519,7 +526,7 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
 
     if new_assignee != old["assignee_id"]:
         if new_assignee is None:
-            db.ex("UPDATE tasks SET assignee_id=NULL, updated_at=? WHERE id=?", (db.now(), tid))
+            work.ex("UPDATE tasks SET assignee_id=NULL, updated_at=? WHERE id=?", (db.now(), tid))
             add_system_comment(tid, u, f"⚙️ виконавця знято ({old['assignee_name'] or '—'})")
             task = db.get_task(tid)
         else:
@@ -555,7 +562,7 @@ async def transfer_tasks(data: TransferIn, u=Depends(auth.current_user)):
 
 @app.delete("/api/tasks/{tid}")
 async def delete_task(tid: int, admin=Depends(auth.admin_user)):
-    db.ex("DELETE FROM tasks WHERE id=?", (tid,))
+    work.ex("DELETE FROM tasks WHERE id=?", (tid,))
     return {"ok": True}
 
 
@@ -566,12 +573,13 @@ class CommentIn(BaseModel):
 @app.post("/api/tasks/{tid}/comments")
 async def add_comment(tid: int, data: CommentIn, u=Depends(auth.current_user)):
     task = load_task_for(u, tid)
-    cid = db.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
-                (tid, u["id"], u["name"], data.text.strip(), db.now()))
-    db.ex("UPDATE tasks SET updated_at=? WHERE id=?", (db.now(), tid))
+    with work.connect() as c:
+        cid = c.execute("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+                (tid, u["id"], u["name"], data.text.strip(), db.now())).lastrowid
+        c.execute("UPDATE tasks SET updated_at=? WHERE id=?", (db.now(), tid))
     if bot:
         fire(bot.notify_comment(task, u["name"], data.text.strip(), u["id"]))
-    return db.q1("SELECT * FROM comments WHERE id=?", (cid,))
+    return work.q1("SELECT * FROM comments WHERE id=?", (cid,))
 
 
 # ---------- фронтенд ----------

@@ -12,7 +12,7 @@ from datetime import date
 
 import httpx
 
-from . import db
+from . import db, project_store
 from .config import settings
 
 log = logging.getLogger("bot")
@@ -232,7 +232,7 @@ class TelegramBot:
                 await self.send(chat_id, "Ваш Telegram ще не прив'язаний до CRM. "
                                          f"Передайте адміністратору ваш ID: <code>{sender.get('id')}</code>")
                 return
-            rows = db.q("SELECT * FROM tasks WHERE assignee_id=? AND status!='done' "
+            rows = project_store.q("SELECT * FROM tasks WHERE assignee_id=? AND status!='done' "
                         "ORDER BY COALESCE(due_date,'9999'), id LIMIT 30", (crm["id"],))
             if not rows:
                 await self.send(chat_id, "🎉 Відкритих задач немає.")
@@ -393,7 +393,7 @@ class TelegramBot:
             if w2.isdigit() and not words:
                 ids.append(int(w2))
             elif w2.lower() in ("all", "усі", "всі", "все") and not words and not ids:
-                ids = [t["id"] for t in db.q("SELECT id FROM tasks WHERE assignee_id=? AND status!='done'",
+                ids = [t["id"] for t in project_store.q("SELECT id FROM tasks WHERE assignee_id=? AND status!='done'",
                                              (crm["id"],))]
                 if not ids:
                     await self.send(chat_id, "У вас немає відкритих задач.")

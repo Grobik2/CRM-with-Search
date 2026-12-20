@@ -146,7 +146,8 @@ FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id
 
 
 def get_task(task_id: int) -> dict | None:
-    return q1(TASK_SELECT + " WHERE t.id=?", (task_id,))
+    from . import project_store
+    return project_store.q1(TASK_SELECT + " WHERE t.id=?", (task_id,))
 
 
 def create_task(**f) -> int:
@@ -155,7 +156,8 @@ def create_task(**f) -> int:
     f.setdefault("updated_at", ts)
     cols = ", ".join(f.keys())
     marks = ", ".join("?" for _ in f)
-    return ex(f"INSERT INTO tasks ({cols}) VALUES ({marks})", tuple(f.values()))
+    from . import project_store
+    return project_store.ex(f"INSERT INTO tasks ({cols}) VALUES ({marks})", tuple(f.values()))
 
 
 def assign_pending_tasks(user: dict) -> int:
@@ -168,7 +170,8 @@ def assign_pending_tasks(user: dict) -> int:
     if not keys:
         return 0
     marks = ",".join("?" for _ in keys)
-    with connect() as c:
+    from . import project_store
+    with project_store.connect() as c:
         cur = c.execute(
             f"UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=? "
             f"WHERE assignee_id IS NULL AND pending_tg_key IN ({marks})",

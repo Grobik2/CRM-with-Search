@@ -76,6 +76,11 @@ class MigrationTest(unittest.TestCase):
                 db.init()
                 projects.init()
                 store.add(("a", "2026-01-01", "A", "Тест", 10**12, 1))
+                legacy = db.create_task(title="До переходу")
+                db.ex(
+                    "INSERT INTO comments(task_id,text,created_at) VALUES(?,?,?)",
+                    (legacy, "Старий коментар", db.now()),
+                )
                 store.DSN = server
                 projects.init()
                 store.add(("a", "2026-01-02", "B", "Other", 1, 2))
@@ -95,10 +100,20 @@ class MigrationTest(unittest.TestCase):
                         dst.execute("SELECT count(*) FROM client_sales").fetchone()[0],
                         2,
                     )
+                self.assertEqual(db.get_task(legacy)["title"], "До переходу")
+                self.assertEqual(
+                    projects.db.q("SELECT text FROM comments")[0]["text"],
+                    "Старий коментар",
+                )
                 from test_identity import exercise_accounts
 
                 exercise_accounts(self)
+                from crm.check_install import verify_storage
+
+                self.assertEqual(verify_storage(), 23)
                 self.check_directory()
+                with self.assertRaisesRegex(RuntimeError, "different CRM"):
+                    verify_storage()
                 self.check_core(Path(data))
                 self.project_cases(store.DSN)
                 with patch.object(
@@ -135,6 +150,36 @@ class MigrationTest(unittest.TestCase):
                 directory.start()
                 self.addCleanup(directory.stop)
                 projects.init()
+
+            def test_upgrade_from_project_only_schema(self):
+                # This fixture owns a dedicated disposable database.
+                with store.connect() as pg:
+                    pg.execute("DROP TABLE crm_work_v1.comments, crm_work_v1.tasks")
+                db.ex("DELETE FROM kv WHERE key=?", (projects.db.TASK_KEY,))
+                db.ex(
+                    "INSERT INTO tasks(id,title,assignee_id,created_at,updated_at) VALUES(55,'Монтаж',1,?,?)",
+                    (db.now(), db.now()),
+                )
+                db.ex(
+                    "INSERT INTO comments(task_id,user_id,text,created_at) VALUES(55,1,'Готово',?)",
+                    (db.now(),),
+                )
+                projects.init()
+                self.assertEqual(db.get_task(55)["assignee_id"], 1)
+                self.assertEqual(db.create_task(title="Новий запис"), 56)
+                projects.db.ex(
+                    "UPDATE tasks SET title=? WHERE id=?", ("Зміна після переходу", 55)
+                )
+                projects.init()
+                self.assertEqual(db.get_task(55)["title"], "Зміна після переходу")
+                self.assertEqual(
+                    projects.db.q1("SELECT count(*) n FROM comments")["n"], 1
+                )
+                self.assertEqual(projects.detail(self.j, self.u)["rev"], 1)
+                with store.connect() as pg:
+                    pg.execute("DROP TABLE crm_work_v1.comments, crm_work_v1.tasks")
+                with self.assertRaisesRegex(RuntimeError, "Restore missing task"):
+                    projects.init()
 
             def test_concurrent_edit(self):
                 from concurrent.futures import ThreadPoolExecutor

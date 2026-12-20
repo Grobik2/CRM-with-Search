@@ -89,8 +89,8 @@ def build(folder):
                         ).fetchone()[0]
                     c.execute("DELETE FROM sessions")
                     c.execute(
-                        "DELETE FROM kv WHERE key IN (?,?)",
-                        (sales_store.KEY, project_store.KEY),
+                        "DELETE FROM kv WHERE key IN (?,?,?)",
+                        (sales_store.KEY, project_store.KEY, project_store.TASK_KEY),
                     )
                 if name == "onec":
                     c.execute(

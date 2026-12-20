@@ -12,6 +12,18 @@ from .migrate_core import copy_table
 
 SCHEMA = "crm_work_v1"
 KEY = "commercial.work.v1"
+TASK_KEY = "commercial.tasks.v1"
+TASK_TABLES = ("tasks", "comments")
+TASK_DDL = (
+    DDL[
+        DDL.index("CREATE TABLE tasks") : DDL.index("CREATE TABLE receiving_drafts")
+    ].replace("REFERENCES users(id)", "REFERENCES public.crm_identities(id)")
+    + """
+CREATE INDEX tasks_assignee ON tasks(assignee_id,status);
+CREATE INDEX tasks_pending ON tasks(pending_tg_key);
+CREATE INDEX comments_task ON comments(task_id,id);
+"""
+)
 LOCK = 27340104
 now = db.now
 WORK_DDL = DDL[
@@ -63,6 +75,21 @@ def init():
         check(pg, binding)
         for table in TABLES:
             pg.execute(f"SELECT 1 FROM crm_work_v1.{table} LIMIT 0")
+        pg.execute("SET LOCAL search_path TO crm_work_v1")
+        marker = src.execute("SELECT value FROM kv WHERE key=?", (TASK_KEY,)).fetchone()
+        if marker and marker[0] != binding:
+            raise RuntimeError("Unexpected task deployment")
+        if not pg.execute(
+            "SELECT to_regclass('crm_work_v1.tasks') AS tasks"
+        ).fetchone()["tasks"]:
+            if marker:
+                raise RuntimeError("Restore missing task tables from backup")
+            pg.execute(TASK_DDL)
+            for table in TASK_TABLES:
+                copy_table(pg, src, table, SCHEMA)
+        for table in TASK_TABLES:
+            pg.execute(f"SELECT 1 FROM crm_work_v1.{table} LIMIT 0")
+        src.execute("INSERT OR IGNORE INTO kv VALUES(?,?)", (TASK_KEY, binding))
         old = src.execute("SELECT value FROM kv WHERE key=?", (KEY,)).fetchone()
         if old and old[0] != binding:
             raise RuntimeError("Unexpected project binding")
@@ -121,7 +148,7 @@ class Transaction:
         sql = statement(sql)
         if re.search(r"\b(?:FROM|JOIN) users\b", sql):
             people = json.dumps(
-                db.q("SELECT id,name,active,role,tg_user_id FROM users")
+                db.q("SELECT id,name,active,role,tg_user_id,tg_username FROM users")
             )
             if isinstance(args, dict):
                 args = dict(args, people=people)
@@ -129,11 +156,13 @@ class Transaction:
             else:
                 args = (people, *args)
                 value = "%s"
-            cte = f"WITH users AS (SELECT * FROM jsonb_to_recordset({value}::jsonb) AS u(id bigint,name text,active bigint,role text,tg_user_id bigint))"
+            cte = f"WITH users AS (SELECT * FROM jsonb_to_recordset({value}::jsonb) AS u(id bigint,name text,active bigint,role text,tg_user_id bigint,tg_username text))"
             sql = sql.lstrip()
             sql = cte + (", " + sql[5:] if sql.startswith("WITH ") else " " + sql)
         insert = sql.lstrip().startswith(
             (
+                "INSERT INTO tasks (",
+                "INSERT INTO comments(",
                 "INSERT INTO jobs(",
                 "INSERT INTO messages(",
                 "INSERT INTO circles(",
@@ -182,7 +211,7 @@ def q1(sql, args=()):
 
 def ex(sql, args=()):
     with connect() as c:
-        c.execute(sql, args)
+        return getattr(c.execute(sql, args), "lastrowid", None)
 
 
 def snapshot(dst):
@@ -202,7 +231,7 @@ def snapshot(dst):
                 + ") VALUES(?,?,?,?,?,?,?)",
                 cur,
             )
-        for table in TABLES:
+        for table in (*TABLES, *TASK_TABLES):
             cols = [col[1] for col in dst.execute(f"PRAGMA table_info({table})")]
             fields = ",".join(cols)
             params = ",".join("?" for _ in cols)

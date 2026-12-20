@@ -73,6 +73,7 @@ def exercise_accounts(case):
         admin.put("/api/manage" + path.removeprefix("/api"), json={}).status_code, 200
     )
     case.assertEqual(worker.get("/api/me").json()["role"], "member")
+    exercise_tasks(case, admin, worker, created.json()["id"])
     case.assertEqual(worker.patch(path, json=dict(role="admin")).status_code, 403)
     case.assertEqual(
         worker.post(
@@ -129,3 +130,57 @@ class IdentityTest(unittest.TestCase):
             db.init()
             identity.init()
             exercise_accounts(self)
+
+
+def exercise_tasks(case, admin, worker, uid):
+    from crm import project_store
+    import projects
+
+    owner = admin.get("/api/me").json()["id"]
+    payload = {
+        "title": "Доставка диска",
+        "due_date": "2020-01-01",
+        "assignee_id": uid,
+        "description": "ST4000VX016",
+    }
+    result = admin.post("/api/tasks", json=payload)
+    case.assertEqual(result.status_code, 200, result.text)
+    tid = result.json()["id"]
+    path = f"/api/tasks/{tid}"
+    case.assertEqual(worker.get("/api/tasks?q=ST4000").json()[0]["id"], tid)
+    case.assertGreaterEqual(worker.get("/api/tasks/counts").json()["overdue"], 1)
+    case.assertTrue(
+        any(u["id"] == uid and u["open_tasks"] for u in admin.get("/api/users").json())
+    )
+    case.assertEqual(
+        worker.post(path + "/comments", json={"text": "Передати"}).status_code, 200
+    )
+    case.assertEqual(
+        worker.patch(path, json={"status": "in_progress"}).status_code, 200
+    )
+    case.assertEqual(worker.patch(path, json={"assignee_id": owner}).status_code, 200)
+    case.assertEqual(worker.get(path).status_code, 404)
+    case.assertEqual(len(admin.get(path).json()["comments"]), 3)
+    case.assertEqual(admin.patch(path, json={"status": "done"}).status_code, 200)
+    case.assertTrue(
+        any(r["id"] == tid for r in admin.get("/api/tasks?status=done").json())
+    )
+    case.assertEqual(admin.delete(path).status_code, 200)
+    case.assertFalse(project_store.q("SELECT * FROM comments WHERE task_id=?", (tid,)))
+    pending = db.create_task(
+        title="З Telegram",
+        pending_tg_key="u:worker",
+        source="telegram",
+        tg_chat_id=-12345678901,
+    )
+    case.assertEqual(db.assign_pending_tasks(dict(id=uid, tg_username="Worker")), 1)
+    case.assertEqual(db.get_task(pending)["assignee_id"], uid)
+    if sales_store.DSN:
+        case.assertFalse(db.q("SELECT * FROM tasks WHERE id=?", (pending,)))
+        case.assertTrue(projects.dashboard({"role": "admin", "id": owner})["staff"])
+        case.assertEqual(
+            projects.workspace("Telegram", dict(id=uid, role="member"))["tasks"][0][
+                "id"
+            ],
+            pending,
+        )
