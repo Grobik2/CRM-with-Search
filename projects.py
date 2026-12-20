@@ -3,7 +3,7 @@
 import asyncio
 from typing import Literal
 import project_views
-from crm import notifications
+from crm import activity, notifications
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
@@ -569,6 +569,17 @@ def download(jid: int, fid: int, u=user):
             "Cache-Control": "no-store",
         },
     )
+
+
+@router.get("/activity")
+def activity_feed(actor: int | None = None, job: int | None = None, start: date | None = None,
+                  end: date | None = None, before: int | None = None, u=user):
+    return activity.feed(u, actor, job, start, end, before)
+
+
+@router.get("/activity/{event}")
+def activity_changes(event: int, u=user):
+    return activity.changes(u, event)
 
 
 @router.get("/notifications")
@@ -1480,7 +1491,7 @@ def insert_draft(c, u, job, rev, vendor, lines):
         "INSERT INTO supplier_orders(job,source_rev,vendor,lines,status,version,updated,actor) VALUES(?,?,?,?,0,1,?,?)",
         (job, rev, vendor, json.dumps(lines), db.now(), u["id"]),
     ).lastrowid
-    audit(c, u, f"Закупівля №{oid} · Чернетка", job)
+    audit(c, u, f"Закупівля №{oid} · Чернетка · {vendor}", job)
     return oid
 
 
@@ -1669,7 +1680,15 @@ def delivery(oid: int, data: Delivery, u=user):
         msg = f"Закупівля №{oid} · {ORDER_STATES[data.status]}"
         if data.post_all:
             msg += " · Оприбутковано повністю"
-        audit(c, u, msg, r["job"])
+        details = []
+        for title, old, new in (
+            ("Статус", ORDER_STATES[r["status"]], ORDER_STATES[data.status]),
+            ("ТТН", r["tracking"], data.tracking.strip()),
+            ("Доставка", r["eta"], data.eta and data.eta.isoformat()),
+        ):
+            if (old or "") != (new or ""):
+                details.append(f"{title} {old or '—'} → {new or '—'}")
+        audit(c, u, " · ".join([msg, *details]), r["job"])
         if (data.post_all or r["status"] != data.status) and p["lead"] != u["id"]:
             alert(c, p["lead"], msg, f"order:{oid}:{data.version}")
     return {"ok": True}
@@ -1994,7 +2013,10 @@ def receive(oid: int, version: int, u=user, receipt: Receipt | None = None):
             shortages = [f"{x['name'][:48]} × {n-q:g} {x['unit'][:8]}"
                          for x, n, q in zip(lines, left, counts) if n > q]
             msg += f" · Залишилось позицій: {len(shortages)} · " + ", ".join(shortages[:3])
-        audit(c, u, msg, o["job"])
+        status = 3 if complete else 2
+        transition = "" if status == o["status"] else (
+            f" · Статус {ORDER_STATES[o['status']]} → {ORDER_STATES[status]}")
+        audit(c, u, msg + transition, o["job"])
         if project["lead"] != u["id"]:
             alert(c, project["lead"], msg, f"receipt:{oid}:{version}")
     return {"ok": True, "complete": complete}
@@ -2235,5 +2257,5 @@ def scan_tracking(oid: int, data: TrackingScan, u=user):
           WHERE np_watch.number<>excluded.number""",
             (oid, number),
         )
-        audit(c, u, f"Збережено ТТН сканером · закупівля №{oid}", order["job"])
+        audit(c, u, f"Збережено ТТН сканером · закупівля №{oid} · {old or '—'} → {number}", order["job"])
     return {"number": number, "version": data.version + 1}

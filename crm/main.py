@@ -125,7 +125,7 @@ def company():
 
 
 MenuItem = Literal[
-    "/crm/", "/crm/?view=board", "calendar", "/projects?chat", "/clients",
+    "/crm/", "/crm/?view=board", "calendar", "activity", "/projects?chat", "/clients",
     "/projects", "/search", "/proposal", "/projects?section=orders",
     "/projects?section=warehouse", "/projects?section=finance",
     "/projects?section=dashboard", "/projects?section=manage", "/excel",

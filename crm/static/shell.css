@@ -487,3 +487,28 @@ dialog.cv-work.cv-search {width:min(700px,95vw);padding:clamp(12px,3vw,22px)}
 .cv-search #cvResults .chosen {background:var(--selection);border-color:var(--link)}
 .cv-search #cvResults h3 {margin-top:10px}
 .cv-search [role=alert]:empty {display:none}
+
+dialog.cv-work.cv-activity {width:min(790px,96vw);padding:clamp(12px,3vw,22px);max-height:92dvh;overflow-wrap:anywhere}
+.cv-activity .cv-content {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
+.cv-activity .activity-filters {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:0}
+.cv-activity .activity-filters label {font-size:13px;min-width:0;color:var(--secondary)}
+.cv-activity .activity-filters :is(input,select,button) {width:100%;min-width:0;box-sizing:border-box;font-size:14px;margin:4px 0}
+.cv-activity .activity-filters label:nth-child(-n+2) {grid-column:span 2}
+.cv-activity .activity-filters button {align-self:end}
+.cv-activity .activity-list {max-height:48dvh;overflow-y:auto;overscroll-behavior:contain}
+.cv-activity .activity-list article {padding:14px 12px;border:1px solid var(--edge);border-radius:14px;margin-bottom:8px}
+.cv-activity .activity-list header,.cv-activity .activity-links {display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;position:static;background:none;box-shadow:none;padding:0;border:0}
+.cv-activity time,.cv-activity .activity-change span {color:var(--secondary)}
+.cv-activity time,.cv-activity .activity-links {font-size:13px}
+.cv-activity article p,.cv-activity h4 {margin:8px 0}
+.cv-activity article a,.cv-activity summary {color:var(--link)}
+.cv-activity details {margin-top:10px;font-size:14px}
+.cv-activity .activity-change {display:grid;grid-template-columns:1.2fr 1fr auto 1fr;gap:8px;padding:6px 0;border-top:1px solid var(--edge)}
+.cv-activity [hidden],.cv-activity [role=alert]:empty {display:none}
+@media(max-width:540px){
+  .cv-activity .activity-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cv-activity .activity-filters label:nth-child(-n+2) {grid-column:span 1}
+  .cv-activity .activity-change {grid-template-columns:1fr auto 1fr}
+  .cv-activity .activity-change span:first-child {grid-column:1/-1}
+  .cv-activity .activity-list {max-height:40dvh}
+}

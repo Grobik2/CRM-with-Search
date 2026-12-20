@@ -203,6 +203,98 @@
       input.focus();
       run();
     }
+    function activity(){
+      title("Центр активності");
+      dialog.classList.add("cv-activity");
+      body.innerHTML=`<form class="activity-filters">
+        <label>Працівник<select name="actor"><option value="">Усі працівники</option></select></label>
+        <label>Проєкт<select name="job"><option value="">Усі проєкти</option></select></label>
+        <label>Від<input type="date" name="start"></label>
+        <label>До<input type="date" name="end"></label>
+        <button type="submit" class="primary">Показати</button>
+        <button type="reset">Скинути</button></form>
+        <small role="status"></small><div class="activity-list"></div>
+        <button type="button" data-older hidden>Показати давніші</button>`;
+      const form=find("form"),list=find(".activity-list"),more=find("[data-older]"),status=find("[role=status]");
+      let version=0,cursor=null;
+      function options(name,rows){
+        const select=form.elements[name],value=select.value;
+        select.length=1;
+        for(const x of rows)select.add(new Option((x.name||"Без назви")+" · №"+x.id,x.id));
+        select.value=value;
+        if(select.selectedIndex<0)select.selectedIndex=0;
+      }
+      function render(row){
+        const node=document.createElement("article");
+        const stamp=row.stamp.slice(0,16).replace(/^(\d+)-(\d+)-(\d+)/,"$3.$2.$1");
+        const project=row.job?"№"+row.job+" · "+(row.project||"Проєкт"):"";
+        node.innerHTML=`<header><strong>${esc(row.person||"№"+row.actor)}</strong><time>${esc(stamp)}</time></header>
+          <p>${esc(row.action)}</p><div class="activity-links">
+          ${row.job&&!row.archived?'<a href="/projects?job='+row.job+'">'+esc(project)+'</a>':esc(project)}
+          ${row.order&&!row.archived?'<a href="/projects?section=orders&order='+row.order+'">Закупівля №'+row.order+'</a>':""}
+          </div>`;
+        if(row.rev){
+          const details=document.createElement("details");
+          details.innerHTML="<summary>"+(row.rev===1?"Початкові значення":"Що змінилося")+"</summary><div></div>";
+          const output=details.lastElementChild;
+          let pending=false,loaded=false;
+          details.ontoggle=async()=>{
+            if(!details.open||loaded||pending)return;
+            pending=true;
+            output.textContent="Завантажую…";
+            try{
+              const rows=await request("/api/projects/activity/"+row.id);
+              if(!details.isConnected)return;
+              const fragment=document.createDocumentFragment();
+              let previous;
+              for(const change of rows){
+                if(change.group!==previous){
+                  const heading=document.createElement("h4");
+                  heading.textContent=previous=change.group;
+                  fragment.append(heading);
+                }
+                const line=document.createElement("div");
+                line.className="activity-change";
+                line.innerHTML=`<span>${esc(change.label)}</span><span>${esc(change.old||"—")}</span>
+                  <span>→</span><b>${esc(change.new||"—")}</b>`;
+                fragment.append(line);
+              }
+              output.replaceChildren(rows.length?fragment:"Немає змін у відстежуваних полях.");
+              loaded=true;
+            }catch{output.textContent="Не вдалося завантажити. Закрийте й відкрийте деталі ще раз.";}
+            finally{pending=false;}
+          };
+          node.append(details);
+        }
+        list.append(node);
+      }
+      async function loadPage(append=false){
+        const seq=++version,params=new URLSearchParams();
+        for(const [k,v] of new FormData(form))if(v)params.set(k,v);
+        if(append)params.set("before",cursor);
+        else{list.replaceChildren();list.scrollTop=0;cursor=null;}
+        more.hidden=true;
+        status.textContent="Завантажую…";
+        try{
+          const page=await request("/api/projects/activity?"+params);
+          if(seq!==version||!dialog.open)return;
+          if(!append){options("actor",page.people);options("job",page.jobs);}
+          page.events.forEach(render);
+          cursor=page.before;
+          status.textContent=list.childElementCount?"Показано подій · "+list.childElementCount:"За цими умовами подій немає.";
+          more.hidden=!cursor;
+        }catch(err){
+          if(seq!==version)return;
+          status.textContent=err.message;
+          more.hidden=!cursor;
+        }
+      }
+      form.onsubmit=e=>{e.preventDefault();loadPage()};
+      form.onreset=()=>setTimeout(()=>loadPage(),0);
+      form.oninput=()=>{version++;more.hidden=true;status.textContent="Натисніть «Показати», щоб застосувати фільтри."};
+      more.onclick=()=>loadPage(true);
+      loadPage();
+    }
     async function calendar(selected=new Date()){
       title("Календар");
       const data=await request("/api/projects/workspace");
@@ -223,7 +315,9 @@
       }
       draw(selected)
     }
-    if(mode==="calendar")calendar().catch(error);else search()
+    if(mode==="activity")activity();
+    else if(mode==="calendar")calendar().catch(error);
+    else search();
   }
 
   document.addEventListener('keydown',e=>{
@@ -654,6 +748,7 @@
         <button class="sb-item cv-tool" data-cvwork="search"><span class="ic">${icon(MAIN[3])}</span><span>Пошук у CRM</span><kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
         <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span><span>Календар</span></button>
+        ${tech?"":'<button type="button" class="sb-item cv-tool" data-cvwork="activity"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span>Активність</span></button>'}
         ${me.rights?.chat===false?"":item(MAIN[2])}
         <div class="sb-sec">Робота</div>
         ${tech||me.rights?.customers===false?"":item(clients)}

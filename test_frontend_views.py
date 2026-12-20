@@ -319,3 +319,47 @@ class FrontendViews(unittest.TestCase):
         self.assertEqual(page.locator("#cvResults a").count(), 1)
         page.keyboard.press("Enter")
         page.wait_for_url("https://crm.test/projects?section=orders&order=7")
+
+    def test_mobile_activity(self):
+        page = self.page
+        profile = dict(id=11, name="Ірина", role="member", rights={"chat": False}, workspace={})
+        page.route("https://crm.test/crm/", lambda r: r.fulfill(content_type="text/html", body="<main></main>"))
+        page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json=profile))
+        page.route("https://crm.test/api/projects/notifications", lambda r: r.fulfill(status=503))
+        event = dict(id=15, job=7, project="Офіс", person="Ірина", actor=11,
+                     action="Оновлено проєкт · версія 2", rev=2, stamp="2026-12-20 12:22:00")
+        data = dict(events=[event], before=15, people=[dict(id=11, name="Ірина")],
+                    jobs=[dict(id=7, name="Офіс")])
+        def feed(route):
+            if "before=15" in route.request.url:
+                route.fulfill(json=dict(events=[dict(event, id=14, rev=1)], before=None))
+            elif "job=7" in route.request.url:
+                route.fulfill(json=dict(data, events=[], before=None))
+            else:
+                route.fulfill(json=data)
+
+        page.route("https://crm.test/api/projects/activity?*", feed)
+        page.route("https://crm.test/api/projects/activity/15", lambda r: r.fulfill(
+            json=[dict(group="<b>Камера</b>", label="Ціна", old="100", new="125")]))
+        page.goto("https://crm.test/crm/")
+        for name in ("shell.css", "theme.css"):
+            page.add_style_tag(path=ASSETS / name)
+        for name in ("theme.js", "shell.js"):
+            page.add_script_tag(path=ASSETS / name)
+        page.locator("[data-more]").click()
+        page.locator("[data-cvwork=activity]").click()
+        page.locator(".cv-activity summary").click()
+        self.assertEqual(page.locator(".activity-change b").inner_text(), "125")
+        self.assertEqual(page.locator(".cv-activity h4").inner_text(), "<b>Камера</b>")
+        self.assertTrue(page.locator(".cv-activity").evaluate("d=>d.scrollWidth<=d.clientWidth"))
+        page.locator("[data-older]").click()
+        page.locator(".activity-list article").nth(1).wait_for(state="attached")
+        page.locator(".cv-activity select[name=job]").select_option("7")
+        page.locator(".activity-filters [type=submit]").click()
+        page.get_by_text("За цими умовами подій немає.").wait_for()
+        page.locator(".activity-filters [type=reset]").click()
+        page.locator(".activity-list article").wait_for()
+        profile["role"] = "installer"
+        page.evaluate("cvitShell.refresh()")
+        self.assertEqual(page.locator("[data-cvwork=activity], .cv-activity[open]").count(), 0)

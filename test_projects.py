@@ -514,6 +514,41 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(p.inbox(self.tech, True)["dm/1"]["snippet"], "private")
         self.assertIn(f"project/{self.j}", p.inbox(self.tech, True))
 
+    def test_activity_center(self):
+        today = p.date.today()
+        self.data.rev = 1
+        self.data.items["a"].update(price=125, qty=4)
+        self.data.meta = {"customer": "Камелія", "private": "hidden"}
+        self.data.stage = 3
+        p.update(self.j, self.data, self.u)
+        oid = p.procurement(self.j, self.u)["orders"][0]["id"]
+        p.delivery(oid, p.Delivery(version=1, status=2, tracking="20450000000001"), self.u)
+        data = p.activity_feed(actor=1, job=self.j, start=today, end=today, u=self.u)
+        self.assertEqual(data["events"][0]["order"], oid)
+        self.assertIn("ТТН — → 20450000000001", data["events"][0]["action"])
+        event = next(x["id"] for x in data["events"] if x["rev"] == 2)
+        changes = p.activity_changes(event, self.u)
+        self.assertIn(("100.0", "125.0"), [(x["old"], x["new"]) for x in changes])
+        self.assertIn(("2.0", "4.0"), [(x["old"], x["new"]) for x in changes])
+        self.assertNotIn("hidden", str(changes))
+        self.assertNotIn("Камелія", str(p.activity_changes(event, dict(self.u, rights={"customers": False}))))
+        self.assertFalse(p.activity_feed(actor=2, u=self.u)["events"])
+        self.assertFalse(p.activity_feed(end=today-p.timedelta(days=1), u=self.u)["events"])
+        self.assertFalse(p.activity_feed(job=self.j, u=self.other)["jobs"])
+        self.assertFalse(p.activity_feed(u=self.other)["events"])
+        with self.assertRaises(HTTPException):
+            p.activity_changes(event, self.other)
+        with self.assertRaises(HTTPException):
+            p.activity_feed(u=self.tech)
+        with p.db.connect() as c:
+            p.audit(c, self.u, "Тільки адміністратор", self.j)
+        self.assertNotIn("Тільки адміністратор", str(p.activity_feed(u=self.u)))
+        self.assertIn("Тільки адміністратор", str(p.activity_feed(u=dict(self.other, role="admin"))))
+        with patch.object(p.activity, "PAGE", 2):
+            page = p.activity_feed(u=self.u)
+            more = p.activity_feed(before=page["before"], u=self.u)
+            self.assertEqual(page["events"] + more["events"], data["events"])
+
     def test_workspace_item(self):
         with patch.dict(os.environ, ONEC_DB_PATH=str(self.root / "onec.db")):
             with closing(p.onec.connect()) as c, c:
