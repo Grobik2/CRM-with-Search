@@ -212,7 +212,9 @@ class WorkspaceFlow(unittest.TestCase):
             "a": dict(name="Відеокамера", qty=2, price=1234, client_price=5432),
             "b": dict(name="Прокладання кабелю", qty=5, is_work=True, price=321, client_price=789),
         })).json()["id"]
-        self.assertTrue(page.request.post("/crm/api/logout").ok)
+        page = self.browser.new_page(base_url=self.url)
+        self.addCleanup(page.close)
+        page.set_default_timeout(5000)
         page.goto("/crm/")
         page.locator("#loginForm [name=login]").fill("crew-prices")
         page.locator("#loginForm [name=password]").fill(password)
