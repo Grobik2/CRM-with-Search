@@ -2,7 +2,7 @@
 
 import asyncio
 import project_views
-from crm import sales_store, partner_index, identity
+from crm import sales_store, partner_index, identity, template_store
 from crm.access import allowed, manager
 from crm.customers import router as customer_router, STAGES, client, sale, Sale
 import httpx
@@ -87,6 +87,7 @@ def init():
     partner_index.init()
     identity.init()
     db.init()
+    template_store.init()
 
 
 def audit(c, u, action, job=None):
@@ -728,6 +729,13 @@ def _daily_backup():
         ("onec", onec.settings()["db_path"]),
         ("templates", kp_templates.DB_PATH),
     ]:
+        if name=="templates" and sales_store.DSN:
+            with closing(sqlite3.connect(dest / "templates.db")) as dst:
+                template_store.snapshot(dst)
+                if dst.execute("PRAGMA quick_check").fetchone()[0]!="ok":
+                    raise RuntimeError("Помилка перевірки копії шаблонів")
+            files.append(name)
+            continue
         if not Path(path).is_file():
             continue
         with closing(sqlite3.connect(path)) as src, closing(

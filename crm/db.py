@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS users (
     created_at    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS profile_photos (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT UNIQUE NOT NULL, data BLOB NOT NULL
+);
 -- Усі Telegram-акаунти, яких бот бачив у групі (для прив'язки до користувачів CRM)
 CREATE TABLE IF NOT EXISTS tg_users (
     id          INTEGER PRIMARY KEY,                 -- telegram user id
@@ -98,6 +102,8 @@ def init():
         cols = [r[1] for r in c.execute("PRAGMA table_info(users)").fetchall()]
         if "avatar" not in cols:
             c.execute("ALTER TABLE users ADD COLUMN avatar TEXT")
+        from .profile_schema import import_files
+        import_files(c, avatars_dir())
     avatars_dir().mkdir(parents=True, exist_ok=True)
 
 

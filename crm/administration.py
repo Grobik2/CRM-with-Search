@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from PIL import Image, ImageOps
 
-from . import auth, db, identity, sales_store
+from . import auth, project_store as db, identity, sales_store
 from .company import NAME
 
 router = APIRouter()
@@ -78,9 +78,11 @@ def page(u=admin):
 
 @router.get("/api/manage")
 def panel(u=admin):
-    users = db.q("SELECT id,name,role,active FROM users ORDER BY name")
+    users = db.q("""SELECT u.id,u.name,u.role,u.active,k.value AS policy FROM users u
+        LEFT JOIN kv k ON k.key='admin.user.'||u.id ORDER BY u.name""")
     for user in users:
-        user["assignment"] = get("user." + str(user["id"]), Assignment().model_dump())
+        raw=user.pop("policy")
+        user["assignment"] = json.loads(raw) if raw else Assignment().model_dump()
     return dict(
         profile=profile(), logo=get("logo", ""), users=users, roles=get("roles", {})
     )

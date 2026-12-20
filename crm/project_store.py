@@ -1,12 +1,11 @@
 """Project, purchasing, warehouse and chat transactions for one deployment."""
 
-import json
 import re
 import sqlite3
 from contextlib import contextmanager
 from types import SimpleNamespace
 
-from . import db, sales_store
+from . import db, sales_store, profile_schema
 from .core_schema import DDL
 from .migrate_core import copy_table
 
@@ -76,6 +75,7 @@ def init():
         for table in TABLES:
             pg.execute(f"SELECT 1 FROM crm_work_v1.{table} LIMIT 0")
         pg.execute("SET LOCAL search_path TO crm_work_v1")
+        profile_schema.migrate(pg, src, binding)
         marker = src.execute("SELECT value FROM kv WHERE key=?", (TASK_KEY,)).fetchone()
         if marker and marker[0] != binding:
             raise RuntimeError("Unexpected task deployment")
@@ -146,21 +146,10 @@ class Transaction:
         if sql == "BEGIN":
             return None
         sql = statement(sql)
-        if re.search(r"\b(?:FROM|JOIN) users\b", sql):
-            people = json.dumps(
-                db.q("SELECT id,name,active,role,tg_user_id,tg_username FROM users")
-            )
-            if isinstance(args, dict):
-                args = dict(args, people=people)
-                value = "%(people)s"
-            else:
-                args = (people, *args)
-                value = "%s"
-            cte = f"WITH users AS (SELECT * FROM jsonb_to_recordset({value}::jsonb) AS u(id bigint,name text,active bigint,role text,tg_user_id bigint,tg_username text))"
-            sql = sql.lstrip()
-            sql = cte + (", " + sql[5:] if sql.startswith("WITH ") else " " + sql)
         insert = sql.lstrip().startswith(
             (
+                "INSERT INTO kp_templates(",
+                "INSERT INTO users(",
                 "INSERT INTO tasks (",
                 "INSERT INTO comments(",
                 "INSERT INTO jobs(",
@@ -231,7 +220,17 @@ def snapshot(dst):
                 + ") VALUES(?,?,?,?,?,?,?)",
                 cur,
             )
-        for table in (*TABLES, *TASK_TABLES):
+        dst.execute("DELETE FROM sessions")
+        dst.execute("DELETE FROM identity_versions")
+        dst.execute("DELETE FROM kv WHERE " + profile_schema.SETTINGS)
+        dst.executemany(
+            "INSERT INTO kv(key,value) VALUES(?,?)",
+            [
+                (r["key"], r["value"])
+                for r in pg.execute("SELECT key,value FROM crm_work_v1.kv")
+            ],
+        )
+        for table in (*profile_schema.TABLES, *TABLES, *TASK_TABLES):
             cols = [col[1] for col in dst.execute(f"PRAGMA table_info({table})")]
             fields = ",".join(cols)
             params = ",".join("?" for _ in cols)
@@ -240,3 +239,15 @@ def snapshot(dst):
                 dst.execute(f"DELETE FROM {table}")
                 dst.executemany(f"INSERT INTO {table}({fields}) VALUES({params})", cur)
         dst.commit()
+
+
+def kv_get(key, default=None):
+    row = q1("SELECT value FROM kv WHERE key=?", (key,))
+    return row["value"] if row else default
+
+
+def kv_set(key, value):
+    ex(
+        "INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, str(value)),
+    )

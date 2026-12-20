@@ -17,6 +17,7 @@ from .bot import TelegramBot
 from . import administration, recovery, project_store as work
 from datetime import datetime, timedelta, date
 from .config import settings
+from .profile_schema import AVATAR_NAME_RE, AVATAR_MAX
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("crm")
@@ -40,13 +41,12 @@ async def crm_startup():
     if _bot_task is not None or bot is not None:
         return
     db.init()
+    import projects
+    projects.init()
     pw = auth.ensure_admin()
     if pw and not settings.ADMIN_PASSWORD:
         log.warning("CRM: створено адміністратора: логін '%s', пароль '%s'. Змініть пароль після входу",
                     settings.ADMIN_LOGIN, pw)
-    # Finish schema upgrades before the bot can poll for new tasks.
-    import projects
-    projects.init()
     if settings.BOT_TOKEN:
         bot = TelegramBot(settings.BOT_TOKEN)
         bot.transfer_fn = do_transfer
@@ -105,7 +105,7 @@ def login(data: LoginIn, response: Response):
     if not u or u["role"] not in access.PERMISSIONS or not auth.check_password(data.password, u["password_hash"]):
         raise HTTPException(401, "Невірний логін або пароль")
     _session_cookie(response, u)
-    with db.connect() as c:
+    with work.connect() as c:
         administration.audit(c,u["id"],"Вхід у CRM")
     return auth.public_user(u)
 
@@ -140,7 +140,7 @@ def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.curr
     if not auth.check_password(data.old_password, u["password_hash"]):
         raise HTTPException(400, "Старий пароль невірний")
     new_hash = auth.hash_password(data.new_password)
-    with db.connect() as c:
+    with work.connect() as c:
         changed = c.execute("""UPDATE users SET password_hash=? WHERE id=? AND active=1
             AND EXISTS(SELECT 1 FROM identity_versions WHERE user_id=users.id AND version=?)""",
             (new_hash, u["id"], u["auth_version"])).rowcount
@@ -148,7 +148,6 @@ def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.curr
             raise HTTPException(409, "Обліковий запис змінився")
         updated = dict(c.execute(identity.USER + "WHERE u.id=?", (u["id"],)).fetchone())
         administration.audit(c,u["id"],"Змінено власний пароль")
-    identity.refresh()
     _session_cookie(response, updated)
     return {"ok": True}
 
@@ -157,7 +156,7 @@ def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.curr
 
 @app.get("/api/users")
 async def list_users(u=Depends(auth.current_user)):
-    rows = db.q("""SELECT u.*,
+    rows = work.q("""SELECT u.*,
                    (SELECT dm_chat_id IS NOT NULL FROM tg_users g WHERE g.id=u.tg_user_id) AS bot_started
                    FROM users u ORDER BY u.active DESC, u.name""")
     if u["role"] != "admin":
@@ -187,7 +186,7 @@ def _norm_username(v: Optional[str]) -> Optional[str]:
 
 def _check_tg_unique(tg_user_id, uid=None):
     if tg_user_id:
-        other = db.q1("SELECT id, name FROM users WHERE tg_user_id=? AND id!=?", (tg_user_id, uid or 0))
+        other = work.q1("SELECT id, name FROM users WHERE tg_user_id=? AND id!=?", (tg_user_id, uid or 0))
         if other:
             raise HTTPException(400, f"Цей Telegram уже прив'язаний до: {other['name']}")
 
@@ -201,11 +200,11 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
     tg_username = _norm_username(data.tg_username)
     tg_user_id = data.tg_user_id
     if not tg_user_id and tg_username:
-        seen = db.q1("SELECT id FROM tg_users WHERE lower(username)=?", (tg_username.lower(),))
+        seen = work.q1("SELECT id FROM tg_users WHERE lower(username)=?", (tg_username.lower(),))
         tg_user_id = seen["id"] if seen else None
     _check_tg_unique(tg_user_id)
     hashed = auth.hash_password(data.password)
-    with db.connect() as c:
+    with work.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         if any(r["login"].strip().lower() == data.login.strip().lower()
                for r in c.execute("SELECT login FROM users")):
@@ -215,8 +214,7 @@ def create_user(data: UserIn, admin=Depends(auth.admin_user)):
                         (data.login.strip(), data.name.strip(), hashed, data.role,
                          tg_username, tg_user_id, db.now())).lastrowid
         administration.audit(c,admin["id"],"Створено працівника №"+str(uid))
-    identity.refresh()
-    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
 
@@ -232,7 +230,7 @@ class UserPatch(BaseModel):
 
 @app.patch("/api/users/{uid}")
 def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
-    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     if not user:
         raise HTTPException(404, "Користувача не знайдено")
     f = data.model_dump(exclude_unset=True)
@@ -257,20 +255,15 @@ def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
             raise HTTPException(400, "Не можна вимкнути власний акаунт")
         sets.append("active=?"); params.append(1 if f["active"] else 0)
     if sets:
-        with db.connect() as c:
+        with work.connect() as c:
             c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
             administration.audit(c,admin["id"],"Оновлено працівника №"+str(uid))
-    identity.refresh()
-    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
 
 
 # ---------- фото користувачів ----------
-
-AVATAR_MAX = 2 * 1024 * 1024
-AVATAR_NAME_RE = re.compile(r"^u\d+_[A-Za-z0-9_-]{8,}\.(jpg|png|webp)$")
-
 
 def _image_ext(data: bytes) -> str | None:
     if data[:3] == b"\xff\xd8\xff":
@@ -293,7 +286,7 @@ def _remove_avatar_file(name: str | None):
 def _check_avatar_rights(u: dict, uid: int) -> dict:
     if uid != u["id"] and not is_admin(u):
         raise HTTPException(403, "Можна змінювати лише своє фото")
-    target = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    target = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     if not target:
         raise HTTPException(404, "Користувача не знайдено")
     return target
@@ -309,17 +302,23 @@ async def upload_avatar(uid: int, file: UploadFile = File(...), u=Depends(auth.c
     if not ext:
         raise HTTPException(400, "Підтримуються лише фото JPG, PNG або WEBP")
     name = f"u{uid}_{secrets.token_urlsafe(9)}.{ext}"
-    (db.avatars_dir() / name).write_bytes(data)
-    db.ex("UPDATE users SET avatar=? WHERE id=?", (name, uid))
-    _remove_avatar_file(target.get("avatar"))
+    with work.connect() as c:
+        c.execute("UPDATE users SET avatar=? WHERE id=?", (name, uid))
+        c.execute("""INSERT INTO profile_photos(user_id,name,data) VALUES(?,?,?)
+            ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,data=excluded.data""",(uid,name,data))
+    if not sales_store.DSN:
+        _remove_avatar_file(target.get("avatar"))
     return {"avatar_url": db.avatar_url({"avatar": name})}
 
 
 @app.delete("/api/users/{uid}/avatar")
 async def delete_avatar(uid: int, u=Depends(auth.current_user)):
     target = _check_avatar_rights(u, uid)
-    db.ex("UPDATE users SET avatar=NULL WHERE id=?", (uid,))
-    _remove_avatar_file(target.get("avatar"))
+    with work.connect() as c:
+        c.execute("UPDATE users SET avatar=NULL WHERE id=?", (uid,))
+        c.execute("DELETE FROM profile_photos WHERE user_id=?", (uid,))
+    if not sales_store.DSN:
+        _remove_avatar_file(target.get("avatar"))
     return {"ok": True}
 
 
@@ -327,16 +326,17 @@ async def delete_avatar(uid: int, u=Depends(auth.current_user)):
 async def get_avatar(name: str, u=Depends(auth.current_user)):
     if not AVATAR_NAME_RE.match(name):
         raise HTTPException(404, "Не знайдено")
-    path = db.avatars_dir() / name
-    if not path.is_file():
+    photo = work.q1("SELECT data FROM profile_photos WHERE name=?", (name,))
+    if not photo:
         raise HTTPException(404, "Не знайдено")
-    # ім'я файлу змінюється з кожним новим фото, тож можна кешувати надовго
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    mime={"jpg":"image/jpeg","png":"image/png","webp":"image/webp"}[name.rsplit(".",1)[1]]
+    return Response(content=photo["data"],media_type=mime,
+                    headers={"Cache-Control":"private, max-age=31536000, immutable"})
 
 
 @app.get("/api/tg-users")
 async def list_tg_users(admin=Depends(auth.admin_user)):
-    return db.q("""SELECT g.*, u.id AS crm_user_id, u.name AS crm_user_name
+    return work.q("""SELECT g.*, u.id AS crm_user_id, u.name AS crm_user_name
                    FROM tg_users g LEFT JOIN users u ON u.tg_user_id=g.id
                    ORDER BY g.last_seen DESC""")
 
@@ -417,7 +417,7 @@ class TaskIn(BaseModel):
 
 
 def active_user(uid: int) -> dict:
-    t = db.q1("SELECT * FROM users WHERE id=? AND active=1", (uid,))
+    t = work.q1("SELECT * FROM users WHERE id=? AND active=1", (uid,))
     if not t:
         raise HTTPException(400, "Такого активного співробітника немає")
     return t

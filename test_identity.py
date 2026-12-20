@@ -8,7 +8,9 @@ from crm import auth, db, main, identity, sales_store
 
 
 def exercise_accounts(case):
-    db.ex(
+    from crm import project_store
+
+    project_store.ex(
         "INSERT INTO users(login,name,role,password_hash,created_at) VALUES(?,?,?,?,?)",
         ("owner", "Олена", "admin", auth.hash_password("test-owner"), db.now()),
     )
@@ -56,6 +58,14 @@ def exercise_accounts(case):
     case.assertTrue(
         worker.get("/api/company").json()["logo"].startswith("data:image/png;base64,")
     )
+    uploaded = worker.post(
+        path + "/avatar", files={"file": ("photo.png", image.getvalue())}
+    )
+    case.assertEqual(uploaded.status_code, 200, uploaded.text)
+    url = "/" + uploaded.json()["avatar_url"]
+    case.assertEqual(admin.get(url).content, image.getvalue())
+    case.assertEqual(worker.delete(path + "/avatar").status_code, 200)
+    case.assertEqual(admin.get(url).status_code, 404)
     role = admin.put(
         "/api/manage/roles", json={"name": "Виїзд", "costs": False}
     ).json()["key"]

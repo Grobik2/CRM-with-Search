@@ -109,6 +109,20 @@ class ProjectTests(unittest.TestCase):
         self.data.name = "Збережена версія"
         p.update(self.j, self.data, self.u)
         p.send_message("team", 0, p.Message(body="Повідомлення"), self.u)
+        p.db.kv_set("admin.profile", '{"name":"Тест"}')
+        p.db.ex(
+            "UPDATE users SET name=?, avatar=? WHERE id=1", ("Іван", "u1_abcdefgh.png")
+        )
+        p.db.ex(
+            "INSERT INTO profile_photos VALUES(?,?,?)",
+            (1, "u1_abcdefgh.png", b"sample-photo"),
+        )
+        quote = p.kp_templates.save_template(
+            {
+                "name": "Тест КП",
+                "items": [{"name": "Монтаж", "qty": 3, "client_price": 101.25}],
+            }
+        )
         task = db.create_task(title="Відновлення", assignee_id=1)
         p.db.ex(
             "INSERT INTO comments(task_id,user_id,text,created_at) VALUES(?,?,?,?)",
@@ -142,11 +156,24 @@ class ProjectTests(unittest.TestCase):
                 p.sales_store, "DSN", p.sales_store.DSN.rsplit("/", 1)[0] + "/recovered"
             ), patch.object(
                 db.settings, "DB_PATH", str(restored / "crm.db")
+            ), patch.object(
+                p.kp_templates, "DB_PATH", str(restored / "templates.db")
             ), patch.dict(
                 os.environ, ONEC_DB_PATH=str(restored / "onec.db")
             ):
                 db.init()
                 p.init()
+                tpl = p.kp_templates.get_template(quote["id"])
+                self.assertEqual(tpl["items"][0]["client_price"], 101.25)
+                self.assertEqual(tpl["items"][0]["qty"], 3)
+                self.assertEqual(p.db.kv_get("admin.profile"), '{"name":"Тест"}')
+                self.assertEqual(
+                    p.db.q1("SELECT name FROM users WHERE id=1")["name"], "Іван"
+                )
+                self.assertEqual(
+                    p.db.q1("SELECT data FROM profile_photos WHERE user_id=1")["data"],
+                    b"sample-photo",
+                )
                 self.assertEqual(db.get_task(task)["title"], "Відновлення")
                 self.assertEqual(
                     p.db.q("SELECT text FROM comments")[0]["text"], "коментар"

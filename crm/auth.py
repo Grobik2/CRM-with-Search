@@ -1,11 +1,12 @@
 import hashlib
+import json
 import hmac
 import secrets
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException, Request
 
-from . import db, identity, access
+from . import db, identity, access, project_store as work
 from .config import settings
 
 COOKIE = "crm_session"
@@ -45,8 +46,13 @@ def current_user(request: Request) -> dict:
     from .administration import get
     rights = {"chat": True, "customers": True, "costs": True}
     if u["role"] != "admin":
-        assignment = get("user." + str(u["id"]), {})
-        role = get("roles", {}).get(assignment.get("role"), {}) if assignment.get("role") else {}
+        if "assignment_json" in u:
+            assignment = json.loads(u.pop("assignment_json") or "{}")
+            profiles = json.loads(u.pop("profiles_json") or "{}")
+        else:
+            assignment = get("user." + str(u["id"]), {})
+            profiles = get("roles", {}) if assignment.get("role") else {}
+        role = profiles.get(assignment.get("role"), {})
         for key in rights:
             rights[key] = role.get(key, True) and assignment.get("restrict", {}).get(key, True)
         if not rights["costs"]:
@@ -80,9 +86,9 @@ def public_user(u: dict) -> dict:
 
 def ensure_admin():
     """Створити першого адміністратора, якщо в базі ще нікого немає."""
-    if db.q1("SELECT id FROM users LIMIT 1"):
+    if work.q1("SELECT id FROM users LIMIT 1"):
         return None
     pw = settings.ADMIN_PASSWORD or secrets.token_urlsafe(9)
-    db.ex("INSERT INTO users(login,name,password_hash,role,created_at) VALUES(?,?,?,?,?)",
+    work.ex("INSERT INTO users(login,name,password_hash,role,created_at) VALUES(?,?,?,?,?)",
           (settings.ADMIN_LOGIN, "Адміністратор", hash_password(pw), "admin", db.now()))
     return pw

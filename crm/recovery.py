@@ -10,6 +10,7 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException
 from . import auth, db, sales_store, project_store, partner_index
 from .company import COMPANY
+from . import template_store
 
 router = APIRouter(
     prefix="/api/manage/backups", dependencies=[Depends(auth.admin_user)]
@@ -89,8 +90,14 @@ def build(folder):
                         ).fetchone()[0]
                     c.execute("DELETE FROM sessions")
                     c.execute(
-                        "DELETE FROM kv WHERE key IN (?,?,?)",
-                        (sales_store.KEY, project_store.KEY, project_store.TASK_KEY),
+                        "DELETE FROM kv WHERE key IN (?,?,?,?,?)",
+                        (
+                            sales_store.KEY,
+                            project_store.KEY,
+                            project_store.TASK_KEY,
+                            project_store.profile_schema.KEY,
+                            template_store.KEY,
+                        ),
                     )
                 if name == "onec":
                     c.execute(
@@ -119,7 +126,7 @@ def restore(day: date, u=Depends(auth.admin_user)):
         raise HTTPException(
             409, "Не вдалося перевірити копію. Перевірте файли та вільне місце."
         )
-    with db.connect() as c:
+    with project_store.connect() as c:
         from .administration import audit
 
         audit(c, u["id"], "Відновлено окрему копію за " + day.isoformat())

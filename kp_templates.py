@@ -3,7 +3,7 @@
 
 Шаблон = замовник + набір товарів (з номенклатури 1С) з кількістю, вхідною (закупівельною)
 та роздрібною ціною, знижкою/націнкою + вигляд КП в Excel (шапка, текст, умови, підпис, логотип).
-Зберігається в окремій базі templates.db. Редагує лише адміністратор CRM.
+Сховище шаблонів обирається за конфігурацією CRM. Редагує лише адміністратор CRM.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import os
 import re
 import sqlite3
 from datetime import datetime
+from crm import template_store
 
 DB_PATH = os.getenv("KP_TEMPLATES_DB", "templates.db")
 LOGO_DIR = os.path.join("static", "kp_logos")
@@ -103,21 +104,17 @@ def client_price(item: dict, tpl: dict | None = None) -> float:
 
 
 def list_templates() -> list[dict]:
-    conn = connect()
-    try:
+    with template_store.connect(read=True) as conn:
         rows = conn.execute(
             """SELECT t.id, t.name, t.customer_name, t.customer_ref, t.updated_at, t.updated_by,
                       (SELECT COUNT(*) FROM kp_template_items i WHERE i.template_id = t.id) AS n_items
                FROM kp_templates t ORDER BY t.customer_name, t.name"""
         ).fetchall()
         return [dict(r) for r in rows]
-    finally:
-        conn.close()
 
 
 def get_template(tid: int) -> dict | None:
-    conn = connect()
-    try:
+    with template_store.connect(read=True) as conn:
         t = conn.execute("SELECT * FROM kp_templates WHERE id = ?", (tid,)).fetchone()
         if not t:
             return None
@@ -125,8 +122,6 @@ def get_template(tid: int) -> dict | None:
         out["items"] = [dict(r) for r in conn.execute(
             "SELECT * FROM kp_template_items WHERE template_id = ? ORDER BY sort, id", (tid,))]
         return out
-    finally:
-        conn.close()
 
 
 def save_template(data: dict, user: str = "") -> dict:
@@ -166,8 +161,7 @@ def save_template(data: dict, user: str = "") -> dict:
         row["sort"] = i
         items.append(row)
 
-    conn = connect()
-    try:
+    with template_store.connect() as conn:
         tid = data.get("id")
         if tid:
             if not conn.execute("SELECT 1 FROM kp_templates WHERE id = ?", (tid,)).fetchone():
@@ -183,20 +177,13 @@ def save_template(data: dict, user: str = "") -> dict:
         conn.executemany(
             f"INSERT INTO kp_template_items({', '.join(cols)}) VALUES({', '.join('?' * len(cols))})",
             [(tid, r["sort"], *(r[f] for f in ITEM_FIELDS)) for r in items])
-        conn.commit()
         return {"ok": True, "id": tid, "items": len(items)}
-    finally:
-        conn.close()
 
 
 def delete_template(tid: int) -> dict:
-    conn = connect()
-    try:
+    with template_store.connect() as conn:
         conn.execute("DELETE FROM kp_templates WHERE id = ?", (tid,))
-        conn.commit()
         return {"ok": True}
-    finally:
-        conn.close()
 
 
 def logo_path(tpl: dict | None) -> str | None:

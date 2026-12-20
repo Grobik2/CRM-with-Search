@@ -11,6 +11,7 @@ def verify_storage():
     from . import db, partner_index, project_store as work, sales_store
     from .migrate_core import readonly
     import onec
+    from . import template_store
 
     if not sales_store.DSN:
         raise RuntimeError("CRM_POSTGRES_DSN is required for the commercial check")
@@ -18,13 +19,28 @@ def verify_storage():
         pg.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         binding = partner_index.check_deployment(pg)
         work.check(pg, binding)
-        if any(db.kv_get(key) != binding for key in (work.KEY, work.TASK_KEY)):
+        if any(
+            db.kv_get(key) != binding
+            for key in (
+                work.KEY,
+                work.TASK_KEY,
+                work.profile_schema.KEY,
+                template_store.KEY,
+            )
+        ):
             raise RuntimeError("Incomplete CRM migration")
         with closing(readonly(onec.settings()["db_path"])) as source:
             partner_index.check_source(source, binding)
             if not partner_index.current(pg, source):
                 raise RuntimeError("Partner directory refresh pending")
-        for table in (*work.TABLES, *work.TASK_TABLES):
+        tables = (
+            *work.TABLES,
+            *work.TASK_TABLES,
+            *work.profile_schema.TABLES,
+            "kv",
+            *template_store.TABLES,
+        )
+        for table in tables:
             pg.execute(f"SELECT 1 FROM crm_work_v1.{table} LIMIT 0")
         for table in ("client_sales", "crm_sessions", "partner_directory"):
             pg.execute(f"SELECT 1 FROM public.{table} LIMIT 0")
@@ -36,13 +52,13 @@ def verify_storage():
         }
         if not any(
             actors.get(u["id"]) == u["version"]
-            for u in db.q(
-                """SELECT u.id,v.version FROM users u JOIN identity_versions v ON v.user_id=u.id
+            for u in pg.execute(
+                """SELECT u.id,v.version FROM crm_work_v1.users u JOIN crm_work_v1.identity_versions v ON v.user_id=u.id
                  WHERE u.active=1 AND u.role='admin'"""
             )
         ):
-            raise RuntimeError("No active administrator shared by both databases")
-        return len(work.TABLES) + len(work.TASK_TABLES)
+            raise RuntimeError("Administrator profile and login directory do not match")
+        return len(tables)
 
 
 def verify(url="http://127.0.0.1:8000"):

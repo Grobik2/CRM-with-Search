@@ -69,8 +69,12 @@ class MigrationTest(unittest.TestCase):
     def test_postgres(self):
         with postgres_server() as server, tempfile.TemporaryDirectory() as data:
             with patch.object(
+                projects.kp_templates, "DB_PATH", str(Path(data) / "templates.db")
+            ), patch.object(
                 db.settings, "DB_PATH", str(Path(data) / "crm.db")
-            ), patch.object(store, "DSN", ""), patch.dict(
+            ), patch.object(
+                store, "DSN", ""
+            ), patch.dict(
                 "os.environ", ONEC_DB_PATH=str(Path(data) / "directory.db")
             ):
                 db.init()
@@ -81,8 +85,37 @@ class MigrationTest(unittest.TestCase):
                     "INSERT INTO comments(task_id,text,created_at) VALUES(?,?,?)",
                     (legacy, "Старий коментар", db.now()),
                 )
+                kt = projects.kp_templates
+                quote = kt.save_template(
+                    dict(
+                        name="Камери",
+                        show_retail=True,
+                        items=[
+                            dict(name="Камера", qty=2, purchase=100, markup_pct=25),
+                            dict(name="Кабель", discount_pct=5),
+                        ],
+                    )
+                )
+                removed = kt.save_template(dict(name="Архів"))["id"]
+                kt.delete_template(removed)
                 store.DSN = server
                 projects.init()
+                tpl = kt.get_template(quote["id"])
+                self.assertEqual(
+                    [x["name"] for x in tpl["items"]], ["Камера", "Кабель"]
+                )
+                self.assertEqual(tpl["items"][1]["discount_pct"], 5)
+                self.assertEqual(tpl["items"][0]["markup_pct"], 25)
+                self.assertGreater(kt.save_template(dict(name="Новий"))["id"], removed)
+                tpl["items"].reverse()
+                kt.save_template(tpl, "Іван")
+                self.assertEqual(
+                    kt.get_template(quote["id"])["items"][0]["name"], "Кабель"
+                )
+                self.assertEqual(len(kt.list_templates()), 2)
+                kt.delete_template(quote["id"])
+                self.assertFalse(kt.get_template(quote["id"]))
+                self.assertEqual(projects.db.q("SELECT * FROM kp_template_items"), [])
                 store.add(("a", "2026-01-02", "B", "Other", 1, 2))
                 projects.init()
                 self.assertEqual(
@@ -110,7 +143,7 @@ class MigrationTest(unittest.TestCase):
                 exercise_accounts(self)
                 from crm.check_install import verify_storage
 
-                self.assertEqual(verify_storage(), 23)
+                self.assertEqual(verify_storage(), 30)
                 self.check_directory()
                 with self.assertRaisesRegex(RuntimeError, "different CRM"):
                     verify_storage()
@@ -150,6 +183,59 @@ class MigrationTest(unittest.TestCase):
                 directory.start()
                 self.addCleanup(directory.stop)
                 projects.init()
+
+            def test_profile_upgrade(self):
+                from crm import bot, administration, identity
+                from crm import project_store as work
+                import json
+
+                with store.connect() as pg:
+                    pg.execute("""DROP VIEW crm_work_v1.identity_versions;
+                         DROP TABLE crm_work_v1.profile_photos,crm_work_v1.admin_history,
+                         crm_work_v1.kv,crm_work_v1.tg_users,crm_work_v1.users;
+                         DROP FUNCTION crm_work_v1.profile_changed()""")
+                db.ex("DELETE FROM kv WHERE key=?", (work.profile_schema.KEY,))
+                db.kv_set("admin.profile", json.dumps({"name": "Тестова компанія"}))
+                db.kv_set("admin.logo", json.dumps("data:image/png;base64,AAAA"))
+                name = "u1_abcdefgh.png"
+                (db.avatars_dir() / name).write_bytes(b"legacy")
+                db.ex(
+                    "UPDATE users SET name=?,avatar=?,tg_username=? WHERE id=1",
+                    ("Богдан", name, "worker"),
+                )
+                db.init()
+                projects.init()
+                self.assertEqual(administration.public()["name"], "Тестова компанія")
+                self.assertTrue(administration.public()["logo"])
+                self.assertEqual(
+                    work.q1("SELECT data FROM profile_photos WHERE user_id=1")["data"],
+                    b"legacy",
+                )
+                bot.remember_tg_user(
+                    {"id": 5000000001, "username": "worker"}, 5000000001
+                )
+                self.assertEqual(
+                    work.q1("SELECT tg_user_id FROM users WHERE id=1")["tg_user_id"],
+                    5000000001,
+                )
+                work.ex("UPDATE users SET name=? WHERE id=1", ("Богдан К.",))
+                work.kv_set("admin.profile", json.dumps({"name": "Оновлено"}))
+                db.kv_set("admin.profile", "{}")
+                projects.init()
+                self.assertEqual(administration.public()["name"], "Оновлено")
+                self.assertEqual(identity.login_user("1")["name"], "Богдан К.")
+                self.assertEqual(
+                    db.q1("SELECT name FROM users WHERE id=1")["name"], "Богдан"
+                )
+                self.assertEqual(work.q1("SELECT count(*) n FROM tg_users")["n"], 1)
+                with store.connect() as pg:
+                    pg.execute(
+                        "DROP TABLE crm_work_v1.profile_photos,crm_work_v1.users"
+                    )
+                with self.assertRaisesRegex(
+                    RuntimeError, "Missing PostgreSQL profiles"
+                ):
+                    projects.init()
 
             def test_upgrade_from_project_only_schema(self):
                 # This fixture owns a dedicated disposable database.

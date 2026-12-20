@@ -1,4 +1,4 @@
-"""PostgreSQL login directory and sessions. Local user changes invalidate old sessions."""
+"""Login and session validation against the active account store."""
 
 import hashlib
 from contextlib import contextmanager
@@ -63,77 +63,42 @@ def init():
         with connection() as pg:
             pg.execute("SELECT pg_advisory_xact_lock(27340103)")
             pg.execute(SCHEMA)
-            sync(pg)
         # Old SQLite cookies are never imported into PostgreSQL.
         db.ex("DELETE FROM sessions")
 
 
-def sync(pg):
-    pg.execute("SELECT pg_advisory_xact_lock(27340103)")
-    rows = db.q(USER)
-    ids = [r["id"] for r in rows]
-    pg.execute(
-        "DELETE FROM public.crm_identities WHERE NOT (id=ANY(%s::bigint[]))", (ids,)
-    )
-    with pg.cursor() as cur:
-        cur.executemany(
-            """INSERT INTO public.crm_identities AS a
-             (id,login,password_hash,role,active,version) VALUES(%s,%s,%s,%s,%s,%s)
-             ON CONFLICT(id) DO UPDATE SET login=excluded.login,password_hash=excluded.password_hash,
-             role=excluded.role,active=excluded.active,version=excluded.version
-             WHERE a.version<>excluded.version""",
-            [
-                (
-                    r["id"],
-                    r["login"].strip().lower(),
-                    r["password_hash"],
-                    r["role"],
-                    bool(r["active"]),
-                    r["auth_version"],
-                )
-                for r in rows
-            ],
-        )
-    pg.execute(
-        """DELETE FROM public.crm_sessions s USING public.crm_identities a
-        WHERE s.user_id=a.id AND (s.version<>a.version OR NOT a.active OR s.expires_at<=%s)""",
-        (db.now(),),
-    )
-
-
-def refresh():
-    if sales_store.DSN:
-        with connection() as pg:
-            sync(pg)
-
-
 def login_user(login):
     key = login.strip().lower()
+    if sales_store.DSN:
+        with connection() as pg:
+            if not key.isascii():
+                # The PostgreSQL cluster may use the C locale without Ukrainian case mapping.
+                matches = [
+                    r["id"]
+                    for r in pg.execute(
+                        "SELECT id,login FROM crm_work_v1.users WHERE active=1"
+                    )
+                    if r["login"].strip().lower() == key
+                ]
+                if len(matches) != 1:
+                    return None
+                return pg.execute(
+                    """SELECT u.*,a.version AS auth_version FROM crm_work_v1.users u
+                    JOIN public.crm_identities a ON u.id=a.id WHERE u.id=%s AND u.active=1 AND a.active""",
+                    (matches[0],),
+                ).fetchone()
+            return pg.execute(
+                """SELECT u.*,a.version AS auth_version
+                FROM crm_work_v1.users u JOIN public.crm_identities a ON u.id=a.id
+                WHERE a.login=%s AND a.active AND u.active=1""",
+                (key,),
+            ).fetchone()
     with db.connect() as c:
         c.create_function("login_key", 1, lambda value: value.strip().lower())
         row = c.execute(
             USER + "WHERE login_key(u.login)=? AND u.active=1", (key,)
         ).fetchone()
-    if not row:
-        return None
-    if not sales_store.DSN:
-        return dict(row)
-    with connection() as pg:
-        sql = """SELECT password_hash FROM public.crm_identities
-             WHERE login=%s AND active AND id=%s AND version=%s"""
-        args = (key, row["id"], row["auth_version"])
-        record = pg.execute(sql, args).fetchone()
-        if not record:
-            sync(pg)
-            record = pg.execute(sql, args).fetchone()
-    if record:
-        user = dict(row)
-        user["password_hash"] = record["password_hash"]
-        return user
-
-
-def local_user(uid, version):
-    return db.q1(USER + "WHERE u.id=? AND v.version=? AND u.active=1", (uid, version))
+        return dict(row) if row else None
 
 
 def issue(token, u, expires):
@@ -143,8 +108,6 @@ def issue(token, u, expires):
             pg.execute(
                 "DELETE FROM public.crm_sessions WHERE expires_at<=%s", (db.now(),)
             )
-            if not local_user(uid, version):
-                return False
             return (
                 pg.execute(
                     """INSERT INTO public.crm_sessions(digest,user_id,version,expires_at)
@@ -175,13 +138,16 @@ def resolve(token):
         )
     with connection() as pg:
         row = pg.execute(
-            """SELECT a.id,a.version FROM public.crm_sessions s
+            """SELECT u.*,a.version AS auth_version,assignment.value AS assignment_json,
+                   profiles.value AS profiles_json FROM public.crm_sessions s
+            JOIN crm_work_v1.users u ON u.id=s.user_id AND u.active=1
             JOIN public.crm_identities a ON a.id=s.user_id AND a.version=s.version
+            LEFT JOIN crm_work_v1.kv assignment ON assignment.key='admin.user.'||u.id
+            LEFT JOIN crm_work_v1.kv profiles ON profiles.key='admin.roles' AND assignment.value IS NOT NULL
             WHERE s.digest=%s AND s.expires_at>%s AND a.active""",
             (digest(token), db.now()),
         ).fetchone()
-    if row:
-        return local_user(row["id"], row["version"])
+    return row
 
 
 def logout(token):
