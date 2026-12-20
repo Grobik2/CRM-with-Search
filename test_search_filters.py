@@ -109,6 +109,40 @@ class SearchFilters(unittest.TestCase):
         self.assertEqual(self.search("vendor56")[0][0], "local7")
         self.assertEqual(len(self.search("ST4000VX016", price_max=4000)), 1)
 
+    def test_supplier_aliases_in_price_comparison(self):
+        from model_index import comparison_groups
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "video.xml"
+            path.write_text("""<offers xmlns:g="urn:example">
+              <offer><code>local7</code><name>HDD</name><vendorCode>vendor56</vendorCode>
+                <model>ST4000VХ016</model><price>3800</price><available>yes</available></offer>
+              <offer><code>local8</code><name>HDD</name><param name="Артикул виробника">ST4000VX016</param>
+                <price>4100</price><available>yes</available></offer>
+              <offer mpn="ST-4000-VX016"><code>local9</code><name>HDD</name><price>3000</price></offer>
+              <offer><code>local10</code><name>HDD</name><g:part_number>ST4000VX016</g:part_number>
+                <price>4300</price><available>yes</available></offer>
+              <offer><code>cable</code><name>Кабель</name><param name="Сумісність">ST4000VX016</param></offer>
+            </offers>""", encoding="utf8")
+            self.assertEqual(self.engine._load_xml(path), 5)
+        self.add_item("ST4000VX016", "Disk", "Brain", 4000)
+        query = "ST4000VX016"
+        offers = [dict(sku=sku, name=name, site=site, price=price, stock=stock, chars=chars)
+                  for sku, name, site, price, stock, _, chars in self.search(query)]
+        groups = comparison_groups(query, offers)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual([o["sku"] for o in groups[0]],
+                         ["local7", query, "local8", "local10", "local9"])
+        self.assertEqual([o["delta_cents"] for o in groups[0]], [0, 20000, 30000, 50000, None])
+        self.assertEqual([r[0] for r in self.search(query, site="Viatec Video",
+                         price_max=4050, in_stock_only=True)], ["local7"])
+
+    def test_model_priority_before_limit(self):
+        self.add_item("CAB01", "Кабель для (ST4000VX016)", "Accessories", 10)
+        self.add_item("CAB02", "Tray compatible with ST4000VX016", "Accessories", 15)
+        self.add_item("PRO01", "HDD ST4000VX016-PRO", "Other", 20)
+        self.add_item("HDD01", "Disk ST4000VX016", "Disk", 4000)
+        self.assertEqual(self.search("ST4000VX016", limit=1)[0][0], "HDD01")
+
     def test_supplier_formatting(self):
         self.add_item("ST4000VX016", "Disk", "Brain")
         self.add_item("local", "Disk ST\u200b4000_VX\u202f016", "Other")

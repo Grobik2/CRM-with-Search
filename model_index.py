@@ -92,32 +92,49 @@ def pattern_for(model):
     )
 
 
+def model_code(value):
+    value = compact(value)
+    if (5 <= len(value) <= 64 and value.isascii() and value.isalnum()
+            and not value.isalpha() and not value.isdigit()):
+        return value
+
+
+RELATED = re.compile(
+    r"\b(?:для|for|compatible(?: with)?|сумісн\w*(?: з| із)?|replacement(?: for)?)\s*[:(\[]?\s*$",
+    re.I,
+)
+
+
+def identifier_matcher(model):
+    """Use the same identity rule for ranking candidates and comparing their prices."""
+    pattern = re.compile(r"(?<![a-z0-9])" + r"[\s_‐‑‒–—−-]*".join(model)
+                         + r"(?![a-z0-9]|[_‐‑‒–—−-][a-z0-9])", re.I | re.ASCII)
+
+    def matches(sku, name, chars):
+        if compact(sku) == model:
+            return True
+        # with_models stores independent aliases with spaces around the slash.
+        field = model_field(chars)
+        if field and any(compact(alias) == model for alias in field.split(" / ")):
+            return True
+        title = str(name or "").translate(INVISIBLE)
+        hit = pattern.search(title.lower().translate(LOOKALIKES))
+        return bool(hit and not RELATED.search(SEPARATORS.sub(" ", title[:hit.start()])))
+
+    return matches
+
+
 def comparison_groups(query, offers):
     """Group before pagination. Never infer identity from fuzzy name matches."""
     import catalog_search
 
-    def code(value):
-        value = compact(value)
-        if 5 <= len(value) <= 64 and value.isascii() and value.isalnum() and not value.isalpha() and not value.isdigit():
-            return value
-
-    model = code(query)
-    # Preserve attached suffixes such as -PRO when comparing title matches.
-    pattern = re.compile(r"(?<![a-z0-9])" + r"[\s_‐‑‒–—−-]*".join(model)
-                         + r"(?![a-z0-9]|[_‐‑‒–—−-][a-z0-9])", re.I | re.ASCII) if model else None
-    related = re.compile(r"\b(?:для|for|compatible|сумісн\w*|replacement)\s*$", re.I)
+    model = model_code(query)
+    matches = identifier_matcher(model) if model else None
     groups = {}
     for i, offer in enumerate(offers):
-        key = code(offer["sku"])
-        if pattern:
-            direct = key == model or compact(model_field(offer["chars"])) == model
-            title = str(offer["name"] or "").translate(INVISIBLE)
-            hit = pattern.search(title.lower().translate(LOOKALIKES))
-            if direct or (hit and not related.search(SEPARATORS.sub(" ", title[:hit.start()]))):
-                key = model
-            elif hit:
-                # A compatibility mention is not a model identifier.
-                key = None
+        key = model_code(offer["sku"])
+        if matches and matches(offer["sku"], offer["name"], offer["chars"]):
+            key = model
         offer["stock_state"] = catalog_search.stock_state(offer["stock"])
         offer["available"] = offer["stock_state"] in ("available", "low")
         offer["price_cents"] = int((Decimal(str(offer["price"])) * 100).quantize(
@@ -136,6 +153,7 @@ def comparison_groups(query, offers):
 
 def find(conn, model, suffix, values, query, limit, indexed):
     pattern = pattern_for(model)
+    conn.create_function("SAME_MODEL", 3, identifier_matcher(model))
     conn.create_function(
         "MODEL_MATCH",
         1,
@@ -158,6 +176,6 @@ def find(conn, model, suffix, values, query, limit, indexed):
         + candidates
         + "(MODEL_MATCH(sku) OR MODEL_MATCH(name) OR MODEL_MATCH(MODEL_FIELD(characteristics)))"
         + suffix
-        + " ORDER BY (PYLOWER(sku)=?) DESC, price, id LIMIT ?",
+        + " ORDER BY (PYLOWER(sku)=?) DESC, SAME_MODEL(sku,name,characteristics) DESC, price, id LIMIT ?",
         (*args, *values, query.lower(), limit),
     ).fetchall()

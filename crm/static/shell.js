@@ -506,12 +506,15 @@
     else search();
   }
 
+  let loadingMenu=false, helpRequested=false;
   document.addEventListener('keydown',e=>{
+    if(e.key==="Escape")helpRequested=false;
     if(e.key==="F1" && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && !e.defaultPrevented){
       const help=document.querySelector('[data-cvwork="help"]');
-      if(help && !document.querySelector(".cv-work[open]")){
+      if((help || loadingMenu) && !document.querySelector(".cv-work[open]")){
         e.preventDefault();
-        help.click();
+        if(loadingMenu)helpRequested=true;
+        else help.click();
       }
     }
     if((e.ctrlKey||e.metaKey)&&e.code==="KeyK"&&!e.altKey&&!e.shiftKey){
@@ -1080,11 +1083,13 @@
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
         <button class="sb-item cv-tool" type="button" data-cvwork="help"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8M12 17v.2"/></svg></span><span>Допомога</span><kbd>F1</kbd></button>
       </nav>
+      <div class="sb-utilities" role="group" aria-label="Налаштування робочого простору">
       <button type="button" class="sb-theme sb-install" title="Встановити CRM" aria-label="Встановити CRM" hidden>
-        <span class="ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span><span>Встановити CRM</span>
+        <span class="ic"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></span><span>Встановити</span>
       </button>
       <button type="button" class="sb-theme sb-preferences" title="Мій простір" aria-label="Мій простір"><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7h4m4 0h8M4 17h9m4 0h3"/><circle cx="10" cy="7" r="2.3"/><circle cx="15" cy="17" r="2.3"/></svg></span><span>Мій простір</span></button>
       <button type="button" class="sb-theme sb-palette" title="Перемкнути світлу / темну тему"></button>
+      </div>
       <div class="sb-user" title="Мій профіль і фото">${av}
         <div style="min-width:0"><div class="sb-u-nm">${esc(me.name)}</div><div class="sb-u-rl">${me.profile_name ? esc(me.profile_name) : me.role === "admin" ? "Адміністратор" : tech ? "Монтажник" : "Менеджер"}</div></div>
         <button class="sb-out" title="Вийти">⏻</button>
@@ -1177,7 +1182,10 @@
     const themeLabel = () => {
       const light = window.cvitTheme && window.cvitTheme.get() === "light";
       themeBtn.title=light?"Темна тема":"Світла тема";
-      themeBtn.innerHTML = light ? '<span class="ic">🌙</span><span>Темна тема</span>' : '<span class="ic">☀️</span><span>Світла тема</span>';
+      themeBtn.setAttribute("aria-label",themeBtn.title);
+      const shape = light ? '<path d="M20 14A9 9 0 0 1 10 4a9 9 0 1 0 10 10Z"/>' :
+        '<circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/>';
+      themeBtn.innerHTML = `<span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">${shape}</svg></span><span>${light?"Темна":"Світла"}</span>`;
     };
     themeLabel();
     themeBtn.onclick = () => { window.cvitTheme && window.cvitTheme.toggle(); themeLabel(); };
@@ -1270,6 +1278,7 @@
   let requestVersion = 0;
   async function load() {
     const version = ++requestVersion;
+    loadingMenu=true;
     try {
       const r = await fetch("/crm/api/me", { credentials: "same-origin" });
       if (version !== requestVersion) return;
@@ -1278,12 +1287,16 @@
       if (version !== requestVersion) return;
       render(me);
       company.then(brand);
+      if(helpRequested)document.querySelector('[data-cvwork="help"]')?.click();
     } catch (e) {
       if (version === requestVersion && !probe && !document.querySelector(".cv-connection"))checkConnection();
+    } finally {
+      if(version===requestVersion)loadingMenu=helpRequested=false;
     }
   }
   function hide() {
     requestVersion++;
+    loadingMenu=helpRequested=false;
     document.querySelector(".cv-install")?.close();
     clearTimeout(retryTimer);
     probe?.abort();

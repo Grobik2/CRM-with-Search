@@ -555,6 +555,29 @@ class PartnerSyncEngine:
             return "Viatec Video"
         return "Viatec Energy" if "energo" in low else "Viatec"
 
+    # Read only designated identifiers, never descriptions or compatibility lists.
+    MODEL_LABELS = frozenset({
+        "model", "mpn", "vendorcode", "partnumber", "manufacturercode",
+        "manufacturerpartnumber", "модель", "артикулвиробника", "кодвиробника",
+        "модельвиробника", "артикулпроизводителя", "кодпроизводителя",
+    })
+
+    @classmethod
+    def _xml_models(cls, product):
+        def key(label):
+            return re.sub(r"[\s_.-]+", "", label.split("}")[-1].casefold())
+
+        for label, value in product.attrib.items():
+            if key(label) in cls.MODEL_LABELS:
+                yield value
+        for child in product:
+            tag = key(child.tag)
+            if tag in cls.MODEL_LABELS or tag in {"article", "sku", "articul"}:
+                yield child.text or child.get("value")
+            elif tag in {"param", "parameter", "property"}:
+                if key(child.get("name", "")) in cls.MODEL_LABELS:
+                    yield (child.text or "").strip() or child.get("value")
+
     def _load_xml(self, filepath):
         filename = os.path.basename(filepath)
         print(f"Завантажую {filename} (XML)...")
@@ -613,9 +636,7 @@ class PartnerSyncEngine:
                     chars_parts.append(f"Гарантія: {warranty} міс")
                 if usd_rate:
                     chars_parts.append(f"Курс USD: {usd_rate}")
-                model_tags = {"model", "mpn", "vendorcode", "partnumber", "part_number", "article", "sku"}
-                codes = (child.text for child in p if child.tag.lower().split("}")[-1] in model_tags)
-                chars = model_index.with_models("; ".join(chars_parts), code, codes)
+                chars = model_index.with_models("; ".join(chars_parts), code, self._xml_models(p))
                 batch.append((code, name, site, price, stock, url, chars, category))
             except Exception as e:
                 logger.warning(f"Пропущено: {e}")
@@ -714,9 +735,8 @@ class PartnerSyncEngine:
         suffix = "".join(f" AND {condition}" for condition in filters)
 
         # Supplier SKUs can differ even when the manufacturer's model is identical.
-        model = model_index.compact(query)
-        if (5 <= len(model) <= 64 and model.isascii() and model.isalnum()
-                and any(c.isalpha() for c in model) and any(c.isdigit() for c in model)):
+        model = model_index.model_code(query)
+        if model:
             rows = model_index.find(conn, model, suffix, values, query, limit,
                                     getattr(self, "model_indexed", False))
             if rows:

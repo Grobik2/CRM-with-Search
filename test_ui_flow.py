@@ -200,6 +200,18 @@ class WorkspaceFlow(unittest.TestCase):
         expect(page.locator("#panel")).to_contain_text("1 / 20")
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), 320)
 
+    def test_workspace_themes(self):
+        page = self.page
+        for width in (1280, 375):
+            page.set_viewport_size({"width": width, "height": 812})
+            if width < 900:
+                page.locator(".cvit-tabbar [data-more]").click()
+            toolbar = page.locator(".sb-utilities")
+            expect(toolbar).to_be_visible()
+            toolbar.locator(".sb-palette").click()
+            expect(page.locator("html")).to_have_attribute("data-theme", "dark" if width == 1280 else "light")
+            self.assertTrue(toolbar.evaluate("el => el.scrollWidth <= el.clientWidth"))
+
     def test_navigation_and_layout(self):
         page = self.page
         paths = [
@@ -265,6 +277,17 @@ class WorkspaceFlow(unittest.TestCase):
         page.reload()
         page.locator(".card[data-id]").filter(has_text="Оновлена задача").wait_for()
 
+    def test_external_offer_labels(self):
+        self.page.goto("/search")
+        labels = self.page.evaluate(r"""() => {
+          const offers = [{title:"HDD ST4000_VХ016"}, {sku:"ST4000\u200bVX016"},
+            {title:"Кабель для ST4000VX016"}, {title:"HDD ST4000VX016-PRO"}, {title:"ST4000VX0160"}];
+          const nodes = offers.map(() => document.createElement("div"));
+          reviewOffers("ST4000VX016", offers, nodes);
+          return nodes.map(node => node.textContent);
+        }""")
+        self.assertEqual(labels, ["Збіг коду", "Збіг коду", "", "", ""])
+
     def test_search(self):
         page = self.page
         page.set_viewport_size({"width": 375, "height": 812})
@@ -272,6 +295,7 @@ class WorkspaceFlow(unittest.TestCase):
         page.locator("#q").fill("ST4000VX016")
         page.locator("#q").press("Enter")
         page.get_by_text("Seagate SkyHawk", exact=False).first.wait_for()
+        expect(page.locator("#status")).to_contain_text("Постачальників на сторінці — 1")
         page.locator("#q").fill("MISSING999")
         page.locator("#q").press("Enter")
         page.locator("#status").filter(has_text="Знайдено: 0").wait_for()

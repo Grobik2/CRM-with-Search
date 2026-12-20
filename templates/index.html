@@ -1262,6 +1262,11 @@
         const data = await res.json();
         if(version!==generation)return;
         status.textContent = data.count ? ("Знайдено: " + data.count + (data.count >= 100 ? " (показано до 100)" : "")) : "Знайдено: 0";
+        if (data.results.length) {
+          const sites = new Set(data.results.map(item => item.site).filter(Boolean));
+          const available = data.results.filter(item => item.available).length;
+          status.textContent += ` · Постачальників на сторінці — ${sites.size}, у наявності — ${available} з ${data.results.length}`;
+        }
         updatePager(data);
         if (typeof webBox !== "undefined" && webBox) webBox.classList.remove("show");
         if(catalogView && data.results.length)catalogView.show(data.results,q);
@@ -1286,11 +1291,17 @@
         document.querySelectorAll(".review-note,.review-label.model").forEach(node => node.remove());
       }
     });
+    // Same visual alphabet and separators as the local supplier index.
+    const modelLetters = Object.fromEntries([..."авсенікомртух"].map((c,i) => [c,"abcehikomptyx"[i]]));
+    const normalizeOffer = value => String(value || "").toLowerCase()
+      .replace(/[\u200b\u2060\ufeff\u00ad]/g, "")
+      .replace(/[авсенікомртух]/g, c => modelLetters[c])
+      .replace(/[‐‑‒–—−_]/g, "-");
     function reviewOffers(query, offers, nodes) {
       if (!offers.length || nodes.length !== offers.length) return;
-      const model = query.replace(/[\s‐‑–—-]/g, "").toUpperCase();
-      const isCode = /^[A-Z0-9]{5,48}$/.test(model) && /[A-Z]/.test(model) && /\d/.test(model);
-      const pattern = isCode && new RegExp("(^|[^A-Z0-9])" + model.split("").join("[\\s‐‑–—-]*") + "(?![A-Z0-9]|[-‐‑–—][A-Z0-9])", "i");
+      const model = normalizeOffer(query).replace(/[\s-]/g, "");
+      const isCode = /^[a-z0-9]{5,64}$/.test(model) && /[a-z]/.test(model) && /\d/.test(model);
+      const pattern = isCode && new RegExp("(^|[^a-z0-9])" + model.split("").join("[\\s-]*") + "(?![a-z0-9]|-[a-z0-9])");
       const candidates = new Map(), matches = [];
       const mark = (i, text, kind) => {
         const label = document.createElement("span");
@@ -1301,7 +1312,7 @@
       offers.forEach((offer, i) => {
         const title = String(offer.title || offer.name || "").trim();
         const accessory = /сумісн|чохол|кабель|адаптер|кронштейн|compatible|replacement|\bfor\b|для\s/i.test(title);
-        if (pattern && !accessory && (pattern.test(title) || pattern.test(offer.sku || ""))) {
+        if (pattern && !accessory && (pattern.test(normalizeOffer(title)) || pattern.test(normalizeOffer(offer.sku)))) {
           mark(i, "Збіг коду", "code");
           if (Number(offer.price) > 0) matches.push({i, price:Number(offer.price)});
         } else if (title) {
