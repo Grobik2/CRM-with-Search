@@ -27,6 +27,32 @@ class FrontendViews(unittest.TestCase):
         self.page.add_style_tag(path=ASSETS / (name + ".css"))
         self.page.add_script_tag(path=ASSETS / (name + ".js"))
 
+    def test_catalog_comparison_and_recent_queries(self):
+        page = self.page
+        page.route("https://crm.test/search", lambda r: r.fulfill(
+            content_type="text/html", body='<div id="catalog-recent"></div><div id="catalog-comparison"></div>'))
+        page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json={"id": 1}))
+        page.goto("https://crm.test/search")
+        page.add_script_tag(path=ASSETS / "offers.js")
+        page.evaluate("""() => {
+          localStorage.setItem("cvit.search.recent.2", '["private"]');
+          const demo=mountCatalog({search:q=>window.reused=q, cards:rows=>window.cardCount=rows.length,
+            chosen:()=>new Set(),key:p=>p.sku, action:()=>{},pick:()=>{}});
+          const item={stock_state:"available",available:true,model:"ST4000VX016",site:"A",sku:"A1",
+            price:100,price_cents:10000,best:true,delta_cents:0,name:"Disk",url:"",stock:"10+"};
+          demo.show([item,{...item,site:"B",best:false,price_cents:12810,delta_cents:2810}],item.model);
+        }""")
+        self.assertIn("28,10", page.locator(".cat-price").nth(1).inner_text())
+        self.assertEqual(page.locator(".cat-best").count(), 1)
+        page.locator(".cat-recent button").first.click()
+        self.assertEqual(page.evaluate("reused"), "ST4000VX016")
+        self.assertNotIn("private", page.locator(".cat-recent").inner_text())
+        page.get_by_text("Картки", exact=True).click()
+        self.assertEqual(page.evaluate("cardCount"), 2)
+        page.locator(".cat-clear").click()
+        self.assertIsNone(page.evaluate('localStorage.getItem("cvit.search.recent.1")'))
+        self.assertIsNotNone(page.evaluate('localStorage.getItem("cvit.search.recent.2")'))
+
     def test_vue_week_search_and_user_switch(self):
         self.mount("dashboard", '<div id="overview"></div>')
         page = self.page

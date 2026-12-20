@@ -678,7 +678,7 @@ class PartnerSyncEngine:
                     return cat_frags
         return []
 
-    def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False):
+    def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False, stock_filter=""):
         query = (query or "").strip()
         if not query:
             return []
@@ -696,6 +696,10 @@ class PartnerSyncEngine:
         if site and site.strip():
             filters.append("PYLOWER(site_name) = ?")
             values.append(site.strip().lower())
+        if stock_filter:
+            conn.create_function("STOCK_STATE", 1, catalog_search.stock_state)
+            filters.append("STOCK_STATE(in_stock) = ?")
+            values.append(stock_filter)
         if in_stock_only:
             conn.create_function("STOCK_RANK", 1, _stock_rank)
             filters.append("STOCK_RANK(in_stock) > 0")
@@ -748,7 +752,7 @@ class PartnerSyncEngine:
             try:
                 return catalog_search.search(
                     conn, clean, limit=limit, price_min=price_min, price_max=price_max, site=site,
-                    in_stock_only=in_stock_only, soft=soft,
+                    in_stock_only=in_stock_only, soft=soft, stock_filter=stock_filter,
                     cat_frags=self._detect_category_filters(query), negative=neg)
             except Exception as e:  # індекс зіпсований/недоступний — старий пошук
                 logger.warning("Швидкий пошук недоступний, використовую старий: %s", e)
@@ -757,6 +761,8 @@ class PartnerSyncEngine:
                 conn.close()
             conn = self._connect()
             cursor = conn.cursor()
+            conn.create_function("STOCK_STATE", 1, catalog_search.stock_state)
+            conn.create_function("STOCK_RANK", 1, _stock_rank)
 
         stems = [s for s in (self._stem(w) for w in words) if len(s) >= 2]
         if not stems:

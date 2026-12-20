@@ -282,18 +282,27 @@ def _fetch(conn, ids: List[int]) -> List[tuple]:
     return out
 
 
+def stock_state(stock):
+    """One classification for filters, comparison and labels."""
+    sl = str(stock if stock is not None else "").strip().lower()
+    if (re.search(r"\(\s*0\s*шт|^0(?:\s*шт\.?)?$|\bнема\b", sl)
+            or any(word in sl for word in ("немає", "відсутн", "not available", "unavailable",
+                                           "out of stock", "нет в наличии", "закінчився"))):
+        return "out"
+    if sl.startswith("закінчується") or "менше 5" in sl:
+        return "low"
+    if sl in ("10+", "50+", "available", "in stock") or sl.startswith(("в наявності", "у наявності")):
+        return "available"
+    return "unknown"
+
+
 def _in_stock(stock: str) -> bool:
-    sl = (stock or "").strip().lower()
-    if re.search(r"\(0 шт", sl):
-        return False
-    if any(word in sl for word in ("немає", "відсутн", "not available", "unavailable", "out of stock")):
-        return False
-    return sl in ("10+", "50+", "available") or sl.startswith(("в наявності", "у наявності", "закінчується")) or "менше 5" in sl
+    return stock_state(stock) in ("available", "low")
 
 
 def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: float = 0, price_max: float = 0,
            site: Optional[str] = None, in_stock_only: bool = False, soft: bool = False,
-           cat_frags: Sequence[str] = (), negative: Sequence[str] = ()) -> List[tuple]:
+           cat_frags: Sequence[str] = (), negative: Sequence[str] = (), stock_filter: str = "") -> List[tuple]:
     text = (text or "").strip()
     if not text:
         return []
@@ -337,6 +346,8 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
         cat_low = (category or "").lower()
         price = price or 0
         if site_f and site_f not in (site_name or "").lower():
+            continue
+        if stock_filter and stock_state(stock) != stock_filter:
             continue
         if in_stock_only and not _in_stock(stock):
             continue

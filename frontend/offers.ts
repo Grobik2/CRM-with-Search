@@ -1,3 +1,4 @@
+import "./catalog";
 import { createApp, h, ref, shallowRef, nextTick } from "vue";
 type Offer = { site: string; sku: string; name: string; price: number };
 type Job = {

@@ -1,6 +1,7 @@
 """Candidate index for exact model codes. The existing matcher remains authoritative."""
 
 import re
+from decimal import Decimal, ROUND_HALF_UP
 
 SEPARATORS = re.compile(r"[\s‐‑‒–—−_-]+")
 INVISIBLE = str.maketrans("", "", "\u200b\u2060\ufeff\u00ad")
@@ -101,21 +102,35 @@ def comparison_groups(query, offers):
             return value
 
     model = code(query)
-    pattern = pattern_for(model) if model else None
+    # Preserve attached suffixes such as -PRO when comparing title matches.
+    pattern = re.compile(r"(?<![a-z0-9])" + r"[\s_‐‑‒–—−-]*".join(model)
+                         + r"(?![a-z0-9]|[_‐‑‒–—−-][a-z0-9])", re.I | re.ASCII) if model else None
+    related = re.compile(r"\b(?:для|for|compatible|сумісн\w*|replacement)\s*$", re.I)
     groups = {}
     for i, offer in enumerate(offers):
         key = code(offer["sku"])
-        if pattern and any(pattern.search(normalize(field)) for field in
-                           (offer["sku"], offer["name"], model_field(offer["chars"]))):
-            key = model
-        offer["available"] = catalog_search._in_stock(offer["stock"])
+        if pattern:
+            direct = key == model or compact(model_field(offer["chars"])) == model
+            title = str(offer["name"] or "").translate(INVISIBLE)
+            hit = pattern.search(title.lower().translate(LOOKALIKES))
+            if direct or (hit and not related.search(SEPARATORS.sub(" ", title[:hit.start()]))):
+                key = model
+            elif hit:
+                # A compatibility mention is not a model identifier.
+                key = None
+        offer["stock_state"] = catalog_search.stock_state(offer["stock"])
+        offer["available"] = offer["stock_state"] in ("available", "low")
+        offer["price_cents"] = int((Decimal(str(offer["price"])) * 100).quantize(
+            Decimal(1), rounding=ROUND_HALF_UP)) if offer["price"] > 0 else 0
         offer["model"] = key.upper() if key else ""
         groups.setdefault(key or i, []).append(offer)
     for group in groups.values():
-        group.sort(key=lambda x: (not (x["available"] and x["price"] > 0), x["price"] <= 0, x["price"]))
-        lowest = group[0]["price"]
+        group.sort(key=lambda x: (not x["available"], not x["price_cents"], x["price_cents"]))
+        lowest = group[0]["price_cents"]
         for offer in group:
-            offer["best"] = bool(len(group)>1 and offer["available"] and lowest>0 and offer["price"]==lowest)
+            eligible = len(group) > 1 and offer["available"] and offer["price_cents"] > 0
+            offer["delta_cents"] = offer["price_cents"] - lowest if eligible else None
+            offer["best"] = offer["delta_cents"] == 0
     return list(groups.values())
 
 

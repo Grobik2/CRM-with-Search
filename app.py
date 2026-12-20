@@ -11,6 +11,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from io import BytesIO
 
 from dotenv import load_dotenv
@@ -341,7 +342,7 @@ def _rows_to_results(rows):
             "name": name or "",
             "site": site or "",
             "price": float(price or 0),
-            "stock": stock or "",
+            "stock": str(stock if stock is not None else ""),
             "url": url or "",
             "chars": chars or "",
         })
@@ -399,6 +400,7 @@ async def api_search(
     price_min: float = 0,
     price_max: float = 0,
     compare: bool = False,
+    stock_filter: Literal["", "low", "out", "unknown"] = "",
 ):
     q = (q or "").strip()
     page = max(1, int(page or 1))
@@ -413,13 +415,14 @@ async def api_search(
         pmax = float(price_max or 0)
     except (TypeError, ValueError):
         pmax = 0
-    rows = engine.search_product(
+    rows = await asyncio.to_thread(engine.search_product,
         q,
         limit=MAX_RESULTS,
         price_min=pmin,
         price_max=pmax,
         site=(site or "").strip() or None,
         in_stock_only=bool(int(in_stock or 0)),
+        stock_filter=stock_filter,
     )
     all_results = _rows_to_results(rows)
     if compare:
@@ -709,6 +712,7 @@ async def api_export(
     price_min: float = 0,
     price_max: float = 0,
     limit: int = 500,
+    stock_filter: Literal["", "low", "out", "unknown"] = "",
 ):
     """Експорт результатів пошуку в Excel (.xlsx)."""
     q = (q or "").strip()
@@ -727,6 +731,7 @@ async def api_export(
         price_max=pmax,
         site=(site or "").strip() or None,
         in_stock_only=bool(int(in_stock or 0)),
+        stock_filter=stock_filter,
     )
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, Border, Side, PatternFill

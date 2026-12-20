@@ -115,6 +115,32 @@ class SearchFilters(unittest.TestCase):
         self.add_item("bad", "XST4000VX016", "Wrong")
         self.assertEqual({r[2] for r in self.search("ST4000VХ016")}, {"Brain", "Other"})
 
+    def test_stock_modes_before_limit(self):
+        con = self.engine._connect()
+        self.addCleanup(con.close)
+        con.executemany("INSERT INTO products VALUES(NULL,'ST4000VX016','Disk',?,10,?,'','','')",
+                        [("A", "10+"), ("B", "Закінчується"), ("C", "0 шт"), ("D", "Уточнити")])
+        con.commit()
+        for mode, site in [("low", "B"), ("out", "C"), ("unknown", "D")]:
+            rows = self.search("ST4000VX016", stock_filter=mode, limit=1)
+            self.assertEqual([r[2] for r in rows], [site])
+        for mode, sku in [("low", "C3"), ("out", "D4")]:
+            rows = self.search("Testmodel", stock_filter=mode, site="B", limit=1)
+            self.assertEqual([r[0] for r in rows], [sku])
+
+    def test_compare_only_available_same_model(self):
+        from model_index import comparison_groups
+        model = "ST4000VX016"
+        def disk(price, stock="10+", title=model):
+            return dict(name=title, price=price, stock=stock, sku="", chars="")
+        items = [disk(3978.22), disk(3950.12, "Закінчується"), disk(3950.115),
+                 disk(3600, "?"), disk(3900, "Немає"), disk(0),
+                 disk(250, title="Кабель для " + model), disk(300, title=model + "-PRO")]
+        groups = comparison_groups(model, items)
+        self.assertEqual([len(g) for g in groups], [6, 1, 1])
+        self.assertEqual([x["delta_cents"] for x in items], [2810, 0, 0] + [None]*5)
+        self.assertEqual([i for i,x in enumerate(items) if x["best"]], [1, 2])
+
     def test_supplier_stock(self):
         con = self.engine._connect()
         for site, status in [("Infotech", "Закінчується (2 шт)"), ("Neoservice", "В наявності (менше 5 шт.)"), ("Empty", "Закінчується (0 шт)")]:
