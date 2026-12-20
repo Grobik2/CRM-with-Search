@@ -5,8 +5,8 @@ param(
     [switch]$Run
 )
 $ErrorActionPreference = 'Stop'
-$Directory = (Get-Item -LiteralPath $Directory).FullName
-$Python = (Get-Command $Python -CommandType Application).Source
+if (-not $Run) { $Directory = (Get-Item -LiteralPath $Directory).FullName }
+$Python = (Get-Command $Python -CommandType Application | Select-Object -First 1).Source
 $Script = Join-Path $PSScriptRoot 'backup_primary.py'
 $Name = 'CVIT-Primary-' + (Get-FileHash (Join-Path $PSScriptRoot '.cvit-primary.json')).Hash.Substring(0,16)
 $KeyFile = Join-Path $env:LOCALAPPDATA "$Name.dpapi"

@@ -17,7 +17,7 @@ from dotenv import dotenv_values, set_key
 
 from backup_crm import Archive, BLOCK
 from run_primary import DBS, MARKER, ROOT, inspect_db
-from update_crm import exclusive
+from update_crm import exclusive, write
 
 FORMAT = "CVIT-primary-1"
 FOLDERS = ("prices", "static/kp_logos", "crm/data/avatars")
@@ -118,6 +118,10 @@ def snapshot(root, archive, marker, source, tmp):
                 closing(sqlite3.connect(copy)) as target:
             db.backup(target)
             target.execute("PRAGMA journal_mode=DELETE")
+            if key == "CRM_DB_PATH" and target.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sessions'").fetchone():
+                with target:
+                    target.execute("DELETE FROM sessions")
         tables[key] = counts(copy, key)
         write_file(archive, "app/" + name, copy)
         copy.unlink()
@@ -214,6 +218,18 @@ def backup(root, directory, password):
     return path
 
 
+def scheduled(root, directory, password):
+    status = root / "crm/data/external-backup.json"
+    try:
+        archive = backup(root, directory, password)
+    except Exception:
+        write(status, b'{"ok":false}')
+        raise
+    record = dict(ok=True, completed=datetime.now(timezone.utc).timestamp())
+    write(status, json.dumps(record).encode())
+    return archive
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
@@ -232,7 +248,8 @@ def main():
     if args.action == "backup":
         if not args.stdin and password != getpass("Repeat password: "):
             parser.error("Passwords differ")
-        print("Verified:", backup(ROOT, args.path, password))
+        create = scheduled if args.stdin else backup
+        print("Verified:", create(ROOT, args.path, password))
     elif args.action == "verify":
         print(json.dumps(verify(args.path, password), indent=2))
     else:

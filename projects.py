@@ -863,9 +863,23 @@ def backup():
 def _daily_backup():
     day = date.today().isoformat()
     dest = BACKUPS / day
+    from crm.company import COMPANY
+    if dest.is_symlink():
+        raise ValueError("Unexpected backup link")
     if (dest / "complete").exists():
-        health.update(backup=day, error=None)
-        return
+        from crm import recovery
+        try:
+            record = json.loads((dest / "work-v1").read_text(encoding="utf8"))
+        except (FileNotFoundError, ValueError):
+            record = {}
+        if not isinstance(record, dict):
+            record = {}
+        if record and record.get("company") != COMPANY:
+            raise ValueError("Backup belongs to another company")
+        if recovery.ready(dest) and recovery.intact(dest, record):
+            health.update(backup=day, error=None)
+            return
+        dest.rename(dest.with_name(day + ".damaged-" + str(time.time_ns())))
     dest.mkdir(parents=True, exist_ok=True)
     files = []
     for name, path in [
@@ -892,19 +906,27 @@ def _daily_backup():
             if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise RuntimeError("Помилка перевірки копії")
         files.append(name)
-    from crm.company import COMPANY
     if "crm" not in files:
         raise RuntimeError("Missing CRM database")
-    (dest / "work-v1").write_text(json.dumps(dict(company=COMPANY,files=files)),encoding="utf8")
+    sizes = {name: (dest / (name + ".db")).stat().st_size for name in files}
+    record = dict(company=COMPANY, files=files, sizes=sizes)
+    (dest / "work-v1").write_text(json.dumps(record), encoding="utf8")
     (dest / "complete").write_text("CVIT daily backup", encoding="utf8")
     health.update(backup=day, error=None)
     for old in BACKUPS.glob("????-??-??"):
         if (
             old.name < (date.today() - timedelta(days=13)).isoformat()
+            and not old.is_symlink()
+            and (old / "work-v1").is_file()
             and (old / "complete").is_file()
             and (old / "complete").read_text() == "CVIT daily backup"
         ):
-            shutil.rmtree(old)
+            try:
+                owner = json.loads((old / "work-v1").read_text(encoding="utf8"))["company"]
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+            if owner == COMPANY:
+                shutil.rmtree(old)
 
 
 async def maintain():

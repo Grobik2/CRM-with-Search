@@ -86,10 +86,7 @@ def daily(folder, now):
             if not manifest.is_file() or manifest.is_symlink():
                 continue
             record = json.loads(manifest.read_text(encoding="utf8"))
-            files = record.get("files", [])
-            if (record.get("company") != COMPANY or "crm" not in files
-                    or any(key not in recovery.NAMES or not (path / recovery.NAMES[key]).is_file()
-                           for key in files)):
+            if record.get("company") != COMPANY or not recovery.intact(path, record):
                 continue
             age = now - (path / "complete").stat().st_mtime
             return dict(day=path.name, state="ok" if 0 <= age <= 30 * 3600 else "late")
@@ -118,6 +115,19 @@ def portals():
     return result
 
 
+def external_status(folder, now):
+    """Read the scheduler result without touching a potentially disconnected drive."""
+    try:
+        record = json.loads((folder / "external-backup.json").read_text(encoding="utf8"))
+        if record["ok"] is True and 0 <= now - record["completed"] <= 30 * 3600:
+            return "ok"
+    except FileNotFoundError:
+        return "off"
+    except (KeyError, TypeError, OSError, ValueError):
+        pass
+    return "error"
+
+
 def collect(sync, uptime):
     import projects
     resources = metrics()
@@ -137,6 +147,10 @@ def collect(sync, uptime):
             issues.add(key)
     if any(r["state"] == "error" for r in rows):
         issues.add("db")
+    if os.getenv("CVIT_PRIMARY_ENV"):
+        backup["external"] = external_status(Path(settings.DB_PATH).parent, time.time())
+        if backup["external"] == "error":
+            issues.add("external")
     if backup["state"] != "ok" and (backup["state"] != "missing" or uptime >= 900):
         issues.add("backup")
     if last.get("ok") is False:

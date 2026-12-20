@@ -24,6 +24,21 @@ NAMES = {
 MARKER = "CVIT daily backup"
 
 
+def intact(folder, record):
+    names = record.get("files", [])
+    if not isinstance(names, list) or "crm" not in names or not isinstance(record.get("sizes", {}), dict):
+        return False
+    for name in names:
+        if not isinstance(name, str) or name not in NAMES:
+            return False
+        path = folder / (name + ".db")
+        if path.is_symlink() or not path.is_file():
+            return False
+        if "sizes" in record and record["sizes"].get(name) != path.stat().st_size:
+            return False
+    return True
+
+
 def ready(folder):
     marker = folder / "complete"
     return (
@@ -58,6 +73,8 @@ def build(folder):
     manifest = json.loads((folder / "work-v1").read_text(encoding="utf8"))
     if manifest["company"] != COMPANY:
         raise HTTPException(409, "Інша компанія")
+    if not intact(folder, manifest):
+        raise sqlite3.DatabaseError("Incomplete backup")
     output = Path(tempfile.mkdtemp(prefix="recovered-", dir=folder.parent))
     counts = {}
     try:

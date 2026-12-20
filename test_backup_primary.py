@@ -1,5 +1,7 @@
 from contextlib import closing
 import json
+import time
+from datetime import date
 import os
 from pathlib import Path
 import shutil
@@ -47,6 +49,7 @@ class BackupTests(unittest.TestCase):
                 CREATE TABLE kv(key);
                 CREATE TABLE products(id);
                 INSERT INTO products VALUES(1);
+                CREATE TABLE sessions(id); INSERT INTO sessions VALUES(1);
                 CREATE TABLE messages(body);
                 INSERT INTO messages VALUES('original');
                 """)
@@ -60,11 +63,13 @@ class BackupTests(unittest.TestCase):
             db.execute("INSERT INTO messages VALUES('recent')")
             db.commit()
             archive = self.make()
+            self.assertEqual(db.execute("SELECT count(*) FROM sessions").fetchone()[0], 1)
         self.assertNotIn(b"sample-secret", archive.read_bytes())
         shutil.rmtree(self.old)
         shutil.rmtree(self.root)
         info = b.restore(archive, self.password, self.dest)
         self.assertEqual(info["tables"]["CRM_DB_PATH"]["messages"], 2)
+        self.assertEqual(info["tables"]["CRM_DB_PATH"]["sessions"], 0)
         app = self.dest / "app"
         marker = json.loads((app / b.MARKER).read_text())
         run_primary.configure(Path(marker["source"]), app, restored=marker["restored"])
@@ -116,3 +121,35 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.make()
         self.assertFalse(list(self.disk.iterdir()))
+
+    def test_scheduled_status(self):
+        from crm.monitoring import external_status
+        folder = self.root / "crm/data"
+        self.assertEqual(external_status(folder, time.time()), "off")
+        b.scheduled(self.root, self.disk, self.password)
+        self.assertEqual(external_status(folder, time.time()), "ok")
+        self.assertEqual(external_status(folder, time.time()+31*3600), "error")
+        with self.assertRaises(FileNotFoundError):
+            b.scheduled(self.root, self.disk / "missing", self.password)
+        self.assertEqual(external_status(folder, time.time()), "error")
+
+    def test_local_backup_rebuilt_after_truncation(self):
+        import projects
+        from crm import monitoring, recovery
+        folder = self.base / "backups"
+        with patch.object(projects, "BACKUPS", folder), patch.dict(projects.health), \
+                patch.object(projects.settings, "DB_PATH", self.root / b.DBS["CRM_DB_PATH"]), \
+                patch.object(projects.sync_engine, "DB_PATH", self.root / "partner_prices.db"), \
+                patch.object(projects.onec, "settings", return_value={"db_path": self.root/"onec.db"}), \
+                patch.object(projects.kp_templates, "DB_PATH", self.root/"templates.db"), \
+                patch.object(projects.sales_store, "DSN", ""):
+            projects._daily_backup()
+            day = folder / date.today().isoformat()
+            catalog = day / "catalog.db"
+            catalog.write_bytes(b"broken")
+            self.assertEqual(monitoring.daily(folder, monitoring.time.time())["state"], "missing")
+            projects._daily_backup()
+            self.assertTrue(recovery.ready(day))
+            self.assertEqual(monitoring.daily(folder, monitoring.time.time())["state"], "ok")
+            self.assertEqual(run_primary.inspect_db(catalog, "CATALOG_DB_PATH"), 1)
+            self.assertEqual(len(list(folder.glob("*.damaged-*"))), 1)
