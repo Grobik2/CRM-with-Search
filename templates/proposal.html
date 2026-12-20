@@ -879,14 +879,14 @@ async function download(url, body, fallbackName){
 $("#kp").onclick = async () => {
   const it = items(); if (!it.length) return;
   if (it.some(p => !(sale(p) > 0)) && !confirm("У деяких позиціях ціна 0. Все одно сформувати КП?")) return;
-  await download("/api/export-selected", { items: it, customer: meta.customer || "", note: meta.note || "", number: meta.number || "", template_id: meta.template_id || null }, "KP_CVIT.xlsx");
+  await download("/api/export-selected", { items: it, customer_ref: meta.customer_ref || "", customer: meta.customer || "", note: meta.note || "", number: meta.number || "", template_id: meta.template_id || null }, "KP_CVIT.xlsx");
   toast("КП завантажено");
 };
 $("#x1c").onclick = () => download("/api/export-1c", { items: items(), customer: meta.customer || "", customer_ref: meta.customer_ref || "", number: meta.number || "", template_id: meta.template_id || null }, "1C_import.xlsx");
 
 function kpPayload(fmt){
   const map = load();
-  return { fmt, design:meta.design, items: items(), sections: sectionList(map), template_id: meta.template_id || null,
+  return { fmt, customer_ref:meta.customer_ref || "", design:meta.design, items: items(), sections: sectionList(map), template_id: meta.template_id || null,
            customer: meta.customer || "", object: meta.object || "", number: meta.number || "", note: meta.note || "" };
 }
 function zeroOk(){ return !Object.values(load()).some(p => !(sale(p) > 0)) || confirm("У деяких позиціях ціна 0. Все одно сформувати КП?"); }

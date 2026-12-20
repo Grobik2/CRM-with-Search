@@ -217,7 +217,7 @@ def snapshot(dst):
             dst.executemany(
                 "INSERT INTO client_sales(id,"
                 + sales_store.FIELDS
-                + ") VALUES(?,?,?,?,?,?,?)",
+                + ") VALUES(?,?,?,?,?,?,?,?)",
                 cur,
             )
         dst.execute("DELETE FROM sessions")

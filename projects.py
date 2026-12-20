@@ -51,7 +51,16 @@ CREATE TABLE IF NOT EXISTS movements(id INTEGER PRIMARY KEY,asset INTEGER,action
 CREATE INDEX IF NOT EXISTS assets_oid ON assets(oid);
 CREATE TABLE IF NOT EXISTS supplier_orders(id INTEGER PRIMARY KEY,job INTEGER,source_rev INTEGER,vendor TEXT,lines TEXT,status INTEGER,eta TEXT,tracking TEXT,note TEXT,version INTEGER,updated TEXT,actor INTEGER);
 CREATE INDEX IF NOT EXISTS supplier_orders_job ON supplier_orders(job);
-CREATE TABLE IF NOT EXISTS client_sales(id INTEGER PRIMARY KEY, ref TEXT, day TEXT, document TEXT, description TEXT, cents INTEGER, author INTEGER, UNIQUE(ref,document,day));
+CREATE TABLE IF NOT EXISTS client_sales(id INTEGER PRIMARY KEY, ref TEXT, day TEXT, document TEXT, description TEXT, cents INTEGER, author INTEGER, cost_cents INTEGER, UNIQUE(ref,document,day));
+CREATE TABLE IF NOT EXISTS client_notes(
+ id INTEGER PRIMARY KEY, ref TEXT NOT NULL, author INTEGER NOT NULL, by_name TEXT, stamp TEXT NOT NULL,
+ customer TEXT NOT NULL, body TEXT NOT NULL, due TEXT, done INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS client_notes_ref ON client_notes(ref,author);
+CREATE INDEX IF NOT EXISTS client_notes_due ON client_notes(author,done,due);
+CREATE TABLE IF NOT EXISTS client_quotes(
+ id INTEGER PRIMARY KEY, ref TEXT NOT NULL, author INTEGER NOT NULL, by_name TEXT, stamp TEXT NOT NULL,
+ number TEXT NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, cents INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS client_quotes_ref ON client_quotes(ref,author);
 CREATE TABLE IF NOT EXISTS circles(id INTEGER PRIMARY KEY,name TEXT,icon TEXT,public INTEGER,members TEXT,admins TEXT,pin INTEGER,rev INTEGER);
 CREATE TABLE IF NOT EXISTS media(mid INTEGER PRIMARY KEY,mime TEXT,data BLOB);
 CREATE TABLE IF NOT EXISTS reactions(mid INTEGER,uid INTEGER,emoji TEXT,PRIMARY KEY(mid,uid));

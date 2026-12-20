@@ -1069,6 +1069,11 @@ async def api_export_selected(request: Request):
     buf.seek(0)
     stamp = _dt.now().strftime("%Y%m%d_%H%M")
     ascii_name = f"KP_CVIT_{stamp}.xlsx"
+    if body.get("customer_ref"):
+        from crm import customers
+        summary = dict(number=no_str, title=ws["A7"].value, total=grand_total)
+        await asyncio.to_thread(customers.record_quote, body["customer_ref"], summary,
+                                "Excel", crm_user_from_request(request))
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1541,7 +1546,7 @@ async def api_export_kp(request: Request):
         except (TypeError, ValueError):
             tpl = None
     model = kp_export.build_model(body, manager=me.get("name") or "", tpl=tpl or {})
-    from crm import administration
+    from crm import administration, customers
     kp_export.personalize(model, administration.profile(), administration.public().get("logo") or "", body.get("design"))
     if body.get("fmt") in ("html", "pdf"):
         html = kp_export.to_html(model)
@@ -1552,11 +1557,14 @@ async def api_export_kp(request: Request):
             pdf = await asyncio.wait_for(kp_export.to_pdf(html), timeout=45)
         except Exception:
             return JSONResponse(status_code=503, content={"message": "PDF недоступний. Скористайтеся друком у браузері."})
+        await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "PDF", me)
         headers["Content-Disposition"] = 'inline; filename="proposal.pdf"'
         return Response(pdf, media_type="application/pdf", headers=headers)
     stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    workbook = kp_export.to_xlsx(model)
+    await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "Excel", me)
     return StreamingResponse(
-        BytesIO(kp_export.to_xlsx(model)),
+        BytesIO(workbook),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="KP_{stamp}.xlsx"'},
     )

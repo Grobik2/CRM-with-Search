@@ -274,3 +274,19 @@ html[data-theme] .cvit-sb .sb-item[data-cvwork="search"] {
 @media (prefers-reduced-motion:reduce){
   .cvit-sb,.cvit-sb .sb-item{transition:none!important}
 }
+
+.cv-work .cv-metrics {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 8px}
+.cv-work .cv-metrics div {background:var(--selection);border-radius:14px;padding:14px}
+.cv-work .cv-metrics b {display:block;margin-top:6px;font-size:clamp(16px,3vw,21px)}
+.cv-work .cv-tabs {display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 8px}
+.cv-work .cv-tabs button {flex:auto;font-size:13px}
+.cv-work article,.cv-work details {padding:12px 0;border-bottom:1px solid var(--edge)}
+.cv-work article p {white-space:pre-wrap;margin:6px 0}
+.cv-work .cv-review summary {color:var(--link);font-weight:600}
+.cv-work textarea {font:inherit;color:inherit;background:var(--surface);width:100%;box-sizing:border-box;resize:vertical;min-height:80px;padding:12px;border:1px solid var(--edge);border-radius:12px;margin-bottom:8px}
+.cv-work .cv-content {overflow-wrap:anywhere}
+.cv-work [data-view][hidden] {display:none}
+.cv-work [data-reminder] span {width:100%}
+@media(max-width:540px){
+  .cv-work .cv-tabs {display:grid;grid-template-columns:1fr 1fr}
+}

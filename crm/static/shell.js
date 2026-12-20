@@ -83,19 +83,76 @@
     const task=t=>item("/crm/#task-"+t.id,t.title,[t.assignee,t.due_date,t.status==="done"?"Виконано":""].filter(Boolean).join(" · "));
     const job=j=>item("/projects?job="+j.id,j.name,j.stage?j.stage+" · "+money(j.total):j.customer||"Проєкт");
     dialog.addEventListener("click",e=>{if(e.target.closest("a"))dialog.close()});
-    async function client(ref,back){
+    async function client(ref,back,panel=0){
       const d=await request("/api/projects/client?ref="+encodeURIComponent(ref)),p=d.partner;
       title(p.name);
       body.innerHTML=`<button id="cvBack">← До пошуку</button>
       <p>${esc([p.code&&"Код "+p.code,p.edrpou&&"ЄДРПОУ "+p.edrpou,p.ipn&&"ІПН "+p.ipn].filter(Boolean).join(" · "))}</p>
       <details><summary>Відомості з 1С</summary>${Object.entries(p.details||{}).map(([k,v])=>`<p>${esc(k)} · ${esc(v)}</p>`).join("")||"Немає додаткових даних"}</details>
-      <h3>Проєкти та КП</h3>${d.jobs.map(job).join("")||"Немає доступних проєктів із цією прив’язкою 1С"}
-      <h3>Покупки · ${money(d.sales.reduce((a,s)=>a+s.cents,0)/100)}</h3>
-      <small>Вручну внесені документи · ${me.role==="admin"?"усі менеджери":"ваші записи"}</small>
-      ${d.sales.map(s=>`<p>${esc(s.day)} · №${esc(s.document)} · ${esc(s.description)} · <b>${money(s.cents/100)}</b></p>`).join("")}
-      <details><summary>＋ Додати покупку</summary><form><input required name="day" type="date" value="${dateKey(new Date())}"><input required name="document" maxlength="120" placeholder="Номер документа"><input required name="description" maxlength="500" placeholder="Що придбали"><input required name="amount" type="number" min=".01" step=".01" placeholder="Сума, грн"><button class="primary">Зберегти</button></form></details>`;
+      <div class="cv-metrics">
+        <div><small>Оборот · покупки</small><b>${money(d.stats.turnover/100)}</b></div>
+        <div><small>Валовий прибуток</small><b>${d.stats.profit===null?"—":money(d.stats.profit/100)}</b></div>
+      </div>
+      <small>Собівартість вказано для ${d.stats.covered} з ${d.sales.length} покупок. Прибуток враховує лише ці документи.</small>
+      ${d.duplicates.length?`<details class="cv-review"><summary>Можливі дублікати · ${d.duplicates.length}</summary>
+        <small>Збіг назви, ЄДРПОУ або ІПН. Перевірте дані в 1С.</small>
+        ${d.duplicates.map((x,i)=>`<button class="cv-item" data-match="${i}">${esc(x.name)}<small>${esc([x.code,x.edrpou,x.ipn].filter(Boolean).join(" · "))}</small></button>`).join("")}</details>`:""}
+      <nav class="cv-tabs">${["Нотатки","Проєкти","КП","Покупки"].map((label,i)=>`<button data-panel="${i}">${label} · ${[d.notes,d.jobs,d.quotes,d.sales][i].length}</button>`).join("")}</nav>
+      <small>${me.role==="admin"?"Усі менеджери":"Ваші записи та доступні проєкти"}</small>
+      <section data-view>
+        <form id="cvNote">
+          <textarea name="body" required maxlength="2000" placeholder="Про що домовились із клієнтом?" aria-label="Нотатка"></textarea>
+          <label>Нагадати в CRM (за бажанням)<input type="date" name="due"></label>
+          <button class="primary">Зберегти нотатку</button>
+        </form>
+        ${d.notes.map(n=>`<article><small>${esc(n.stamp)} · ${esc(n.by_name||"#"+n.author)}</small><p>${esc(n.body)}</p>
+          ${n.due?`<small>${n.done?"Виконано":"Нагадати"} · ${esc(n.due)}</small> ${n.done?"":`<button data-finish="${n.id}">Виконано</button>`}`:""}</article>`).join("")}
+      </section>
+      <section data-view>${d.jobs.map(job).join("")||"<p>Ще немає доступних проєктів із цією прив’язкою 1С.</p>"}</section>
+      <section data-view><p>Сформовані документи · без підтвердження надсилання</p>
+        ${d.quotes.map(q=>`<article><small>${esc(q.stamp)} · ${esc(q.kind)} · ${esc(q.by_name||"#"+q.author)}</small><p>${esc(q.title)} № ${esc(q.number)}</p><b>${money(q.cents/100)}</b></article>`).join("")||"Експортів поки немає"}</section>
+      <section data-view>
+        <details><summary>＋ Додати покупку вручну</summary><form id="cvSale">
+          <input required name="day" aria-label="Дата покупки" type="date" value="${dateKey(new Date())}">
+          <input required name="document" maxlength="120" placeholder="Номер документа">
+          <input required name="description" maxlength="500" placeholder="Що придбали">
+          <input required name="amount" type="number" min=".01" step=".01" placeholder="Сума продажу, грн">
+          <input name="cost" type="number" min="0" step=".01" placeholder="Собівартість, грн (за наявності)">
+          <button class="primary">Зберегти покупку</button>
+        </form></details>
+        ${d.sales.map(s=>`<article><small>${esc(s.day)} · №${esc(s.document)}</small><p>${esc(s.description)} · <b>${money(s.cents/100)}</b></p>
+          <small>Собівартість · ${s.cost_cents===null?"не вказано":money(s.cost_cents/100)}</small></article>`).join("")}
+      </section>`;
+      dialog.scrollTop=0;
       find("#cvBack").onclick=back;
-      find("form").onsubmit=async e=>{e.preventDefault();const f=Object.fromEntries(new FormData(e.target));try{await request("/api/projects/client",{...f,ref,cents:Math.round(Number(f.amount)*100)});await client(ref,back)}catch(err){error(err)}}
+      function select(index){
+        body.querySelectorAll("[data-view]").forEach((el,i)=>el.hidden=i!==index);
+        body.querySelectorAll("[data-panel]").forEach((el,i)=>{
+          el.setAttribute("aria-pressed",i===index);
+          el.onclick=()=>select(i);
+        });
+      }
+      select(panel);
+      body.querySelectorAll("[data-match]").forEach(el=>el.onclick=()=>client(d.duplicates[el.dataset.match].ref_key,back).catch(error));
+      async function submit(btn,url,data,index){
+        btn.disabled=true;
+        try{
+          await request("/api/projects/client"+url,data);
+        }catch(err){btn.disabled=false;error(err);return}
+        await client(ref,back,index).catch(error);
+      }
+      body.querySelectorAll("[data-finish]").forEach(el=>el.onclick=()=>submit(el,"/notes/"+el.dataset.finish+"/done",{},0));
+      find("#cvNote").onsubmit=e=>{
+        e.preventDefault();
+        const f=Object.fromEntries(new FormData(e.target));
+        submit(find("#cvNote button"),"/notes",{ref,body:f.body,due:f.due||null},0);
+      };
+      find("#cvSale").onsubmit=e=>{
+        e.preventDefault();
+        const f=Object.fromEntries(new FormData(e.target));
+        submit(find("#cvSale button"),"",{...f,ref,cents:Math.round(Number(f.amount)*100),
+          cost_cents:f.cost===""?null:Math.round(Number(f.cost)*100)},3);
+      };
     }
     function search(value=""){
       const only=mode==="clients";
@@ -105,7 +162,22 @@
       let timer,seq=0;
       input.oninput=()=>{
         clearTimeout(timer);const n=++seq,q=input.value.trim(),key=encodeURIComponent(q);
-        if(!q){out.textContent="Введіть запит для пошуку";return}
+        if(!q){
+          out.textContent="Введіть запит для пошуку";
+          if(only)request("/api/projects/client/reminders").then(rows=>{
+            if(n!==seq||!rows.length)return;
+            const today=dateKey(new Date());
+            out.innerHTML="<h3>Мої нагадування</h3>"+rows.map((r,i)=>
+              `<button class="cv-item" data-reminder="${i}"><b>${esc(r.customer)}</b>
+              <small>${r.due<today?"Прострочено · ":r.due===today?"Сьогодні · ":""}${esc(r.due)}</small>
+              <span>${esc(r.body)}</span></button>`).join("");
+            out.onclick=e=>{
+              const el=e.target.closest("[data-reminder]");
+              if(el)client(rows[el.dataset.reminder].ref,()=>search()).catch(error);
+            };
+          }).catch(error);
+          return
+        }
         out.textContent="Шукаю…";
         timer=setTimeout(async()=>{
           const [a,b,c]=await Promise.allSettled([only?null:request("/api/projects/workspace?q="+key),me.role==="installer"?null:request("/api/1c/partners?q="+key),only||q.length<2?null:request("/api/projects/stock?q="+key)]);
