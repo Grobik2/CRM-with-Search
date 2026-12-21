@@ -126,6 +126,28 @@
         justify-self: start;
         padding: 12px 24px;
       }
+      #directory {margin-bottom:24px}
+      #directory + form {scroll-margin-top:18px}
+      #directory .staff-row {
+        display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 136px 12px;
+        gap:12px; align-items:center; width:100%; text-align:left;
+        padding:12px; font-weight:400; overflow-wrap:anywhere;
+        border:1px solid transparent; border-bottom-color:var(--edge); border-radius:0;
+      }
+      #directory .staff-labels {background:var(--well); color:var(--secondary); font-size:13px; font-weight:600}
+      #directory button.staff-row:hover, #directory [aria-pressed=true] {
+        border-color:var(--cv-accent); border-radius:12px; background:var(--well);
+      }
+      .staff-row small {display:block; margin:2px 0 0; font-size:13px}
+      .staff-row [aria-hidden] {color:var(--cv-accent); font-size:22px}
+      .staff-state {justify-self:start; padding:4px 9px; border-radius:20px; font-size:13px; font-weight:600; background:#f1eef3; color:#5b5261}
+      .staff-state.enabled {background:#dcf6eb; color:#116249}
+      @media (max-width:760px) {
+        #directory .staff-labels {display:none}
+        #directory .staff-row {grid-template-columns:minmax(0,1fr) 12px; gap:5px; padding:12px 6px}
+        .staff-row > span {grid-column:1}
+        .staff-row [aria-hidden] {grid-column:2; grid-row:1 / 4}
+      }
       .staff-head {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
       .staff-head h2 {margin:0}
       .staff-actions {display:flex; flex-wrap:wrap; gap:12px}
@@ -226,7 +248,7 @@
       .health-notes {border-radius:14px; padding:12px 12px 12px 32px}
     </style>
     <script defer src="/crm/static/shell.js"></script>
-    <script defer src="/crm/static/manage.js?v=825"></script>
+    <script defer src="/crm/static/manage.js?v=826"></script>
   </head>
   <body>
     <main>
