@@ -292,19 +292,50 @@
 
   function staff(selected, creating = false) {
     const profiles = {...data.positions, ...data.roles};
+    const position = u => u.role === "admin" ? "Адміністратор" :
+      profiles[u.assignment.role]?.name || (u.role === "installer" ? "Монтажник" : "Менеджер");
     const label = u => [
       u.name,
-      profiles[u.assignment.role]?.name || (u.role === "installer" ? "Монтажник" : "Менеджер"),
+      position(u),
       ...(!u.active ? ["вимкнено"] : []),
     ].join(" · ");
     const users = data.users.filter((u) => u.role !== "admin");
     const start = () => {
-      staff($("#person")?.value, true);
+      staff(selected, true);
       $("#edit [name=name]").focus();
     };
-    if (!creating && !users.length) {
-      panel.innerHTML = '<h2>Працівники</h2><p>Додайте першого працівника й одразу оберіть його посаду та права.</p><button id="addStaff" class="save">＋ Новий працівник</button>';
+    const directory = `<div class="staff-head">
+      <h2>Працівники · ${data.users.length}</h2>
+      <button id="addStaff" class="save">＋ Новий працівник</button>
+    </div>
+    <div id="directory" tabindex="-1" role="group" aria-label="Список працівників"></div>`;
+    function renderList() {
+      const list = $("#directory");
+      const activeCount = data.users.filter(u => u.active).length;
+      list.innerHTML = `<p>Активні · ${activeCount}　Деактивовані · ${data.users.length - activeCount}</p>
+        <div class="staff-row staff-labels"><span>Працівник</span><span>Посада</span><span>Статус акаунта</span></div>` +
+        [...data.users].sort((a,b) => a.name.localeCompare(b.name, "uk")).map(u => {
+          const content = `<span><strong>${escape(u.name)}</strong><small>${escape(u.login)}</small></span>
+            <span>${escape(position(u))}</span>
+            <span class="staff-state ${u.active ? "enabled" : ""}">${u.active ? "Активний" : "Деактивований"}</span>`;
+          if (u.role === "admin") return `<div class="staff-row">${content}</div>`;
+          return `<button type="button" class="staff-row" data-staff="${u.id}"
+            aria-pressed="${String(u.id) === selected}">${content}<span aria-hidden="true">›</span></button>`;
+        }).join("") +
+        (users.length ? "" : "<p>Додайте першого працівника й одразу оберіть його посаду та права.</p>");
+      list.onclick = event => {
+        const row = event.target.closest("[data-staff]");
+        if (!row || $("#edit")?.inert) return;
+        if (row.dataset.staff !== selected) staff(row.dataset.staff);
+        $("#person").focus({preventScroll:true});
+        $("#edit").scrollIntoView({block:"start"});
+      };
+    }
+    if (!creating && !users.some(u => String(u.id) === selected)) {
+      history.replaceState(null, "", "#staff-list");
+      panel.innerHTML = directory;
       $("#addStaff").onclick = start;
+      renderList();
       return;
     }
     const fields = creating ? `
@@ -315,10 +346,9 @@
         <label>Telegram (необов’язково)<input name="tg_username" placeholder="@ivan" autocomplete="off"></label>
       </div>` : "";
     panel.innerHTML = `
-      <div class="staff-head"><h2>${creating ? "Новий працівник" : "Посада та доступ"}</h2>
-        ${creating ? "" : '<button id="addStaff" class="save">＋ Новий працівник</button>'}
-      </div>
+      ${creating ? "<h2>Новий працівник</h2>" : directory}
       <form id="edit">
+        ${creating ? "" : '<div class="staff-head"><h2>Посада та доступ</h2><button type="button" id="backToList">↑ До списку</button></div>'}
         ${fields}
         <div class="${creating ? "" : "grid"}">
           ${creating ? "" : `<label>Працівник<select id="person">${options(users.map(u => [u.id, label(u)]))}</select></label>`}
@@ -366,7 +396,13 @@
       draw();
     } else {
       $("#addStaff").onclick = start;
+      $("#backToList").onclick = () => {
+        $("#directory").focus({preventScroll:true});
+        $("#panel").scrollIntoView({block:"start"});
+      };
       function refreshAccount() {
+        selected = person.value;
+        renderList();
         person.selectedOptions[0].text = label(user());
         accountTools(user(), refreshAccount);
       }
@@ -379,6 +415,7 @@
       };
       if (users.some(u => String(u.id) === selected)) person.value = selected;
       person.onchange();
+      form.scrollIntoView({block:"start"});
     }
     form.onsubmit = handle(async () => {
       if (form.inert) return;
@@ -399,6 +436,7 @@
         const u = user();
         await api("/users/" + u.id, "PUT", payload);
         u.assignment = payload;
+        if (form.isConnected) renderList();
         person.selectedOptions[0].text = label(u);
         notify("Збережено · " + label(u));
       } finally {
@@ -636,6 +674,7 @@
   function openTab() {
     const match = location.hash.match(/^#staff-(\d+)$/);
     if (match) return show(2, match[1]);
+    if (location.hash === "#staff-list") return show(2);
     return show(location.hash === "#monitor" ? 7 : location.hash === "#license" ? 6 : 0);
   }
   window.addEventListener("hashchange", openTab);
