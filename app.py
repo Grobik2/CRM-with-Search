@@ -35,6 +35,7 @@ from bulk_text import parse_product_lines, search_bulk, bulk_rows_to_excel
 from order_import import parse_1c_pdf, parse_1c_xlsx
 import kp_export
 import brain_api
+import cms_price
 
 if not os.getenv("CVIT_PRIMARY_ENV"):
     load_dotenv()
@@ -1275,7 +1276,7 @@ def nomenclature_page(request: Request):
 
 
 @app.post("/admin/upload")
-async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...)):
+async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...), cms_quote: bool = Form(False)):
     name = file.filename or "upload.bin"
     ext = Path(name).suffix.lower()
     if ext not in (".xlsx", ".xml", ".xls", ".json"):
@@ -1283,8 +1284,26 @@ async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
     dest = prices_path / Path(name).name
-    dest.write_bytes(await file.read())
-    msg = f"Збережено: {dest.name}"
+    payload = await file.read()
+    info = ""
+    if ext == ".xlsx":
+        try:
+            site = await asyncio.to_thread(cms_price.identify, BytesIO(payload))
+            if site == cms_price.QUOTE:
+                if not cms_quote:
+                    raise HTTPException(400, "Для КП CVIT підтвердіть імпорт цін клієнта як прайсу CMS.")
+                payload = await asyncio.to_thread(cms_price.quote_catalog, BytesIO(payload))
+                site = cms_price.QUOTE_SITE
+                dest = prices_path / "CMS_CVIT.xlsx"
+            if site:
+                rows = await asyncio.to_thread(cms_price.parse, BytesIO(payload), site)
+                info = f" · {site} · {len(rows)} позицій · закупівля зі знижкою 35%"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(400, "Не вдалося перевірити Excel. Перевірте формат прайсу й ціни.") from exc
+    dest.write_bytes(payload)
+    msg = f"Збережено: {dest.name}{info}"
     if ext == ".xls":
         import neo_price
         if not neo_price.is_neo(dest):
