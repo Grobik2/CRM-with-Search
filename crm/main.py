@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import auth, db, access, identity, sales_store
+from . import auth, db, access, identity, sales_store, service_reports
 from .bot import TelegramBot
 from . import administration, recovery, help_center, monitoring, licensing, project_store as work
 from datetime import datetime, timedelta, date
@@ -83,6 +83,7 @@ app.include_router(administration.router)
 app.include_router(recovery.router)
 app.include_router(monitoring.router)
 app.include_router(help_center.router)
+app.include_router(service_reports.router)
 
 
 def fire(coro):
@@ -130,7 +131,7 @@ def company():
 
 
 MenuItem = Literal[
-    "/crm/", "/crm/?view=board", "calendar", "activity", "help", "service", "/projects?chat", "/clients",
+    "/crm/", "/crm/?view=board", "calendar", "activity", "help", "service", "/crm/service-reports", "/projects?chat", "/clients",
     "/projects", "/search", "/proposal", "/projects?section=orders",
     "/projects?section=warehouse", "/projects?section=finance",
     "/projects?section=dashboard", "/projects?section=manage", "/excel",
