@@ -98,9 +98,10 @@
 
     <div class="card">
       <h2>1. Завантажити прайс</h2>
-      <p class="muted">Покладіть файл Brain (.xlsx), Neoservice (.xls), Infotech (.json) або Viatec (.xml) у базу файлів на сервері. Новий прайс Neoservice чи Infotech замінює старий.</p>
-      <input type="file" id="file" accept=".xlsx,.xls,.json,.xml" />
-      <button type="button" class="secondary" id="btn-upload">Завантажити файл</button>
+      <p class="muted">CMS і КОПОС (.xlsx) — закупівельна ціна зі знижкою 35% від ціни з ПДВ за одиницю. Для кожного прайсу використовується найновіша дата в назві файлу.</p>
+      <p class="muted">Також підтримуються Brain (.xlsx), Neoservice (.xls), Infotech (.json) або Viatec (.xml). Новий прайс Neoservice чи Infotech замінює старий.</p>
+      <input type="file" multiple id="file" accept=".xlsx,.xls,.json,.xml" />
+      <button type="button" class="secondary" id="btn-upload">Завантажити файли</button>
     </div>
 
     <div class="card">
@@ -136,27 +137,33 @@
       }
     });
     document.getElementById("btn-upload").addEventListener("click", async () => {
-      const f = document.getElementById("file").files[0];
-      if (!f) {
-        show("Оберіть файл", false);
-        return;
-      }
-      const fd = new FormData();
-      fd.append("file", f);
+      const files = Array.from(document.getElementById("file").files);
+      if (!files.length) return show("Оберіть файл", false);
       const btn = document.getElementById("btn-upload");
-      btn.disabled = true;
+      const sync = document.getElementById("btn-sync");
+      btn.disabled = sync.disabled = true;
+      const messages = [];
+      let failed = false;
       try {
-        const res = await fetch("/admin/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (res.ok && data.ok) {
-          show(data.message + " — тепер натисніть «Оновити базу»", true);
-        } else {
-          show(data.detail || data.message || "Помилка", false);
+        for (const file of files) {
+          const fd = new FormData();
+          fd.append("file", file);
+          try {
+            const res = await fetch("/admin/upload", { method: "POST", body: fd });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+              failed = true;
+              messages.push(file.name + " — " + (data.detail || "Помилка"));
+            } else messages.push(data.message);
+          } catch (e) {
+            failed = true;
+            messages.push(file.name + " — помилка мережі");
+          }
         }
-      } catch (e) {
-        show("Помилка: " + e, false);
+        if (!failed) messages.push("Натисніть «Оновити базу зараз».");
+        show(messages.join(" · "), !failed);
       } finally {
-        btn.disabled = false;
+        btn.disabled = sync.disabled = false;
       }
     });
   </script>

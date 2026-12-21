@@ -16,6 +16,7 @@ if sys.platform == "win32":
 
 import openpyxl
 import brain_api
+import cms_price
 import catalog_search
 import model_index
 import xml.etree.ElementTree as ET
@@ -196,18 +197,32 @@ class PartnerSyncEngine:
 
     def _load_all_prices(self, stop=None):
         _check_stop(stop)
-        xlsx_files = []
+        xlsx_files, cms_files = [], {}
         for path in sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx"))):
             name = os.path.basename(path)
-            if name.startswith("~$") or re.match(r"^cms[ _-]+price\b", name, re.I):
-                logger.info("Пропущено сторонній або тимчасовий файл Excel: %s", name)
+            if name.startswith("~$"):
                 continue
-            xlsx_files.append(path)
+            try:
+                site = cms_price.identify(path)
+            except Exception:
+                # Keep unreadable workbooks in their supplier's failure path.
+                if re.match(r"^cms[ _-]+price", name, re.I):
+                    site = cms_price.CMS
+                elif re.search(r"копос|kopos", name, re.I):
+                    site = cms_price.KOPOS
+                else:
+                    site = None
+            if site == cms_price.QUOTE:
+                logger.warning("Пропущено комерційну пропозицію CVIT: %s", name)
+            elif site:
+                cms_files.setdefault(site, []).append(path)
+            elif not re.match(r"^cms[ _-]+price", name, re.I):
+                xlsx_files.append(path)
         xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
         xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
         json_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.json")))
         has_megatech = bool(self.megatech_key)
-        if not xlsx_files and not xml_files and not xls_files and not json_files and not has_megatech and not brain_api.configured():
+        if not cms_files and not xlsx_files and not xml_files and not xls_files and not json_files and not has_megatech and not brain_api.configured():
             raise RuntimeError(
                 f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
                 f"або додайте MEGATECH_API_KEY у .env"
@@ -216,6 +231,7 @@ class PartnerSyncEngine:
         import copy
         import tempfile
         jobs = [("Brain", "_load_brain_xlsx", f) for f in xlsx_files]
+        jobs += [(site, "_load_cms", (site, paths)) for site, paths in cms_files.items()]
         jobs += [(self._xml_site(f), "_load_xml", f) for f in xml_files]
         if xls_files:
             jobs.append(("Neoservice", "_load_neo", xls_files))
@@ -305,6 +321,16 @@ class PartnerSyncEngine:
                                  else "Excel" + (" · " + self.brain_status if self.brain_status else ""))
         self.refreshed_sites = replaced
         return sorted(set(failures))
+
+    def _load_cms(self, source):
+        from contextlib import closing
+        site, paths = source
+        rows = cms_price.parse(max(paths, key=cms_price.version), site)
+        with closing(self._connect()) as conn, conn:
+            conn.executemany(
+                "INSERT INTO products(sku,name,site_name,price,in_stock,url,characteristics,category) "
+                "VALUES(?,?,?,?,?,?,?,?)", rows)
+        return len(rows)
 
     def _load_neo(self, xls_files):
         """Прайс Neoservice (.xls). Якщо файлів кілька — лише найсвіжіший."""
