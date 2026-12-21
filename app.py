@@ -687,7 +687,7 @@ async def admin_page(request: Request, _: str = Depends(require_admin)):
     count = engine.count_products()
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
-    files = sorted([f.name for f in prices_path.iterdir() if f.suffix.lower() in (".xlsx", ".xml")])
+    files = sorted([f.name for f in prices_path.iterdir() if f.suffix.lower() in (".xlsx", ".xlsm", ".xml")])
     return templates.TemplateResponse(request, "admin.html", {
         "product_count": count, "files": files, "prices_dir": str(prices_path),
         "ai_enabled": bool(engine.ai_key),
@@ -1279,16 +1279,18 @@ def nomenclature_page(request: Request):
 async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...)):
     name = file.filename or "upload.bin"
     ext = Path(name).suffix.lower()
-    if ext not in (".xlsx", ".xml", ".xls", ".json"):
-        raise HTTPException(400, "Лише .xlsx, .xls, .json або .xml")
+    if ext not in (".xlsx", ".xlsm", ".xml", ".xls", ".json"):
+        raise HTTPException(400, "Лише .xlsx, .xlsm, .xls, .json або .xml")
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
     dest = prices_path / Path(name).name
     payload = await file.read()
     info = ""
-    if ext == ".xlsx":
+    if ext in (".xlsx", ".xlsm"):
         try:
             site = await asyncio.to_thread(cms_price.identify, BytesIO(payload))
+            if ext == ".xlsm" and site != cms_price.HAGER:
+                raise HTTPException(400, "Для .xlsm підтримується лише прайс Hager-Berker від CMS.")
             if site == cms_price.QUOTE:
                 raise HTTPException(400, "Це КП CVIT із цінами клієнта. Оберіть прайс постачальника.")
             if site:

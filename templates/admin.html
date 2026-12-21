@@ -92,21 +92,21 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xls / .json / .xml</p>
+      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xlsm / .xls / .json / .xml</p>
       {% endif %}
     </div>
 
     <div class="card">
       <h2>1. Завантажити прайс</h2>
-      <p class="muted">CMS і КОПОС (.xlsx) — закупівельна ціна зі знижкою 35% від ціни з ПДВ за одиницю. Для кожного прайсу використовується найновіша дата в назві файлу.</p>
+      <p class="muted">CMS і КОПОС (.xlsx), Hager-Berker від CMS (.xlsm, колонка «Ціна без знижки») — закупівельна ціна зі знижкою 35% від ціни з ПДВ за одиницю. Для кожного прайсу використовується найновіша дата в назві файлу.</p>
       <p class="muted">Також підтримуються Brain (.xlsx), Neoservice (.xls), Infotech (.json) або Viatec (.xml). Новий прайс Neoservice чи Infotech замінює старий.</p>
-      <input type="file" multiple id="file" accept=".xlsx,.xls,.json,.xml" />
+      <input type="file" multiple id="file" accept=".xlsx,.xlsm,.xls,.json,.xml" />
       <button type="button" class="secondary" id="btn-upload">Завантажити файли</button>
     </div>
 
     <div class="card">
       <h2>2. Оновити базу з папки prices/</h2>
-      <p class="muted">Перечитує всі .xlsx, .xls, .json і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
+      <p class="muted">Перечитує всі .xlsx, .xlsm, .xls, .json і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
       <button type="button" id="btn-sync">Оновити базу зараз</button>
       <div id="msg"></div>
     </div>

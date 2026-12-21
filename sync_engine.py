@@ -198,7 +198,7 @@ class PartnerSyncEngine:
     def _load_all_prices(self, stop=None):
         _check_stop(stop)
         xlsx_files, cms_files = [], {}
-        for path in sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx"))):
+        for path in sorted(glob.glob(os.path.join(PRICES_DIR, "*.[xX][lL][sS][xmXM]"))):
             name = os.path.basename(path)
             if name.startswith("~$"):
                 continue
@@ -212,6 +212,9 @@ class PartnerSyncEngine:
                     site = cms_price.KOPOS
                 else:
                     site = None
+            if name.lower().endswith(".xlsm") and site != cms_price.HAGER:
+                logger.warning("Пропущено невідомий формат XLSM: %s", name)
+                continue
             if site == cms_price.QUOTE:
                 logger.warning("Пропущено комерційну пропозицію CVIT: %s", name)
             elif site:
@@ -823,10 +826,15 @@ class PartnerSyncEngine:
                 if not conn.execute("SELECT 1 FROM model_dirty").fetchone():
                     prefix = "id IN (SELECT rowid FROM model_codes WHERE model_codes MATCH ?) AND "
                     params.append('"' + code + '"')
+            match = "MODEL_KEY(sku)=?"
+            params.append(code)
+            if code.isdigit() and len(code) in (8, 13):
+                match = "(" + match + " OR (site_name IN (?,?) AND characteristics LIKE ?))"
+                params.extend([cms_price.HAGER, cms_price.KOPOS, "%; EAN: " + code])
             rows = cursor.execute(
                 "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-                "FROM products WHERE " + prefix + "MODEL_KEY(sku)=?" + suffix + " LIMIT ?",
-                (*params, code, *values, limit),
+                "FROM products WHERE " + prefix + match + suffix + " LIMIT ?",
+                (*params, *values, limit),
             ).fetchall()
             if rows:
                 conn.close()

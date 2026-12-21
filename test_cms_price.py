@@ -73,3 +73,27 @@ class CmsTest(unittest.TestCase):
             with self.assertLogs(se.logger, level="ERROR"):
                 self.assertEqual(engine._load_all_prices(), ["CMS KOPOS"])
             self.assertEqual(engine.count_products(), 3)
+
+    def test_hager_latest_list_price_only(self):
+        with tempfile.TemporaryDirectory() as td, patch.object(se, "DB_PATH", td+"/db"), \
+                patch.object(se, "PRICES_DIR", td), patch.object(se.brain_api, "configured", return_value=False):
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.title = "price"
+            sheet["D2"], sheet["D3"] = "Ціни в гривнях", "ПДВ"
+            sheet["A6"], sheet["B6"], sheet["D6"] = "Артикул", "Опис товару", "ОВ"
+            sheet["F6"], sheet["Q6"] = "Ціна без знижки", "Код EAN"
+            sheet.append(["0012", "Вимикач", "A", "шт", 650, 1000])
+            sheet["Q7"] = "4011334003144"
+            book.create_sheet("new-items").append(["0012", "Вимикач"])
+            book.create_sheet("End-of-Life").append(["0013", "Знято"])
+            book.save(Path(td)/"Price hager-berker 2026_06_15-1.xlsm")
+            sheet["F7"] = 500
+            book.save(Path(td)/"Price hager-berker 2026_05_15-1.xlsm")
+            book.close()
+            engine = se.PartnerSyncEngine()
+            engine.megatech_key = ""
+            self.assertEqual(engine._load_all_prices(), [])
+            self.assertEqual(dict(engine.list_sites()), {"CMS Hager-Berker": 1})
+            self.assertEqual(engine.get_product("0012")["price"], 650)
+            self.assertEqual(engine.search_product("4011334003144")[0][0], "0012")
