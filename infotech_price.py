@@ -2,20 +2,19 @@
 Прайс Infotech (infotech.ua) у JSON: {"date_generation": "...", "products": [{name, partNumber, price,
 currency, category, subcategory, description, productUrl, manufacture, QNT, QNTNBD}, ...]}.
 
-Увага: у вивантаженні ціни завищені в десятки разів (напр. датчик Ajax MotionProtect = 80 959 «грн»).
-Майже всі ціни кратні 40,5, тому справжня ціна = price / 40,5 (перевірено на моделях, які є і у Viatec).
-Дільник визначається автоматично; якщо треба інший — задайте INFOTECH_PRICE_DIVISOR у .env
-(1 — якщо постачальник виправить вивантаження).
+Для старих вивантажень перевіряємо кратність цін 40,5 або 45.
+Копійки вказуйте явно через INFOTECH_PRICE_DIVISOR=100, гривні — через 1.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from pathlib import Path
 
 SITE = "Infotech"
-CANDIDATES = (40.5, 45.0, 100.0)
+CANDIDATES = (40.5, 45.0)
 
 
 def _load(path):
@@ -38,18 +37,20 @@ def is_infotech(path) -> bool:
 def detect_divisor(prices: list[float]) -> float:
     env = os.getenv("INFOTECH_PRICE_DIVISOR", "").strip().replace(",", ".")
     if env:
-        try:
-            return float(env) or 1.0
-        except ValueError:
-            pass
+        divisor = float(env)
+        if not math.isfinite(divisor) or divisor <= 0:
+            raise ValueError("Перевірте INFOTECH_PRICE_DIVISOR")
+        return divisor
     ps = sorted(p for p in prices if p > 0)
-    if not ps:
+    if len(set(ps)) < 3:
         return 1.0
     median = ps[len(ps) // 2]
     if median < 20000:  # звичайні ціни — нічого не ділимо
         return 1.0
     for d in CANDIDATES:
-        ok = sum(1 for p in ps if abs(round(p / d, 2) - p / d) < 1e-6)
+        # Every whole hryvnia amount divides evenly into hundredths by 100.
+        # Only infer legacy factors from repeated whole-unit multiples.
+        ok = sum(1 for p in ps if abs(round(p / d) - p / d) < 1e-6)
         if ok >= 0.8 * len(ps):
             return d
     return 1.0
@@ -58,24 +59,38 @@ def detect_divisor(prices: list[float]) -> float:
 def _stock(qnt, qnt2) -> str:
     s = str(qnt if qnt is not None else "").strip()
     s2 = str(qnt2 if qnt2 is not None else "").strip()
-    if isinstance(qnt, (int, float)) or s.isdigit():
-        n = int(float(s))
+    def quantity(value):
+        if not re.fullmatch(r"[+-]?[0-9]+(?:[.,]0+)?", value):
+            return value
+        n = int(re.split(r"[.,]", value)[0])
+        if n <= 0:
+            return "Немає в наявності"
         return f"Закінчується ({n} шт)" if n <= 3 else f"В наявності ({n} шт)"
-    if (not s or s.lower().startswith("немає")) and s2:
-        return f"{s2} (інший склад)"
-    return s or "Під замовлення"
+
+    primary = quantity(s)
+    if (not primary or primary.lower().startswith("немає")) and s2:
+        return f"{quantity(s2)} (інший склад)"
+    return primary or "Під замовлення"
+
+
+def _price(value):
+    raw = re.sub(r"\s+", "", str(value or "")).replace(",", ".")
+    price = float(raw or 0)
+    if not math.isfinite(price) or price < 0:
+        raise ValueError("Некоректна ціна Infotech")
+    return price
 
 
 def parse(path) -> dict:
     d = _load(path)
     items = d.get("products") or []
-    div = detect_divisor([float(x.get("price") or 0) for x in items])
+    prices = [_price(x.get("price")) for x in items]
+    div = detect_divisor(prices)
     rows = []
-    for x in items:
+    for x, raw in zip(items, prices):
         name = str(x.get("name") or "").strip()
         if not name:
             continue
-        raw = float(x.get("price") or 0)
         price = round(raw / div, 2) if raw else 0.0
         chars = []
         if x.get("manufacture"):

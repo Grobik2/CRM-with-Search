@@ -16,6 +16,7 @@ class SearchFilters(unittest.TestCase):
         override.start()
         self.addCleanup(override.stop)
         self.engine = sync_engine.PartnerSyncEngine.__new__(sync_engine.PartnerSyncEngine)
+        self.engine.fts = False
         con = sqlite3.connect(db)
         con.execute("CREATE TABLE products(id INTEGER PRIMARY KEY,sku,name,site_name,price REAL,in_stock,url,characteristics,category)")
         con.executemany("INSERT INTO products VALUES(NULL,?, 'Testmodel', ?, ?, ?, '', '', '')", [
@@ -94,6 +95,75 @@ class SearchFilters(unittest.TestCase):
         self.assertEqual(len(self.search("ST-4000-VX016", site="Supplier B")), 1)
         self.assertEqual(self.search("ST4000VX016", limit=1)[0][2], "Brain")
 
+
+    def test_infotech_hryvnia_and_stock(self):
+        import infotech_price as info
+        import json
+        import os
+        products = [dict(name="Товар", price=price, QNT=stock, QNTNBD=other)
+                    for price, stock, other in [("21 899", 0, 0), (27001, 0, "2"), (31999, 5, 0)]]
+        with TemporaryDirectory() as folder, patch.dict(os.environ, INFOTECH_PRICE_DIVISOR=""):
+            path = Path(folder) / "test.json"
+            path.write_text(json.dumps({"products": products}), encoding="utf8")
+            result = info.parse(path)
+            self.assertEqual(result["divisor"], 1)
+            self.assertEqual([r[3] for r in result["rows"]], [21899, 27001, 31999])
+            self.assertEqual([sync_engine.catalog_search.stock_state(r[4]) for r in result["rows"]],
+                             ["out", "low", "available"])
+            self.assertEqual(info.detect_divisor([40500, 40540.5, 40581]), 40.5)
+            self.assertEqual(info.detect_divisor([31999] * 20), 1)
+            os.environ["INFOTECH_PRICE_DIVISOR"] = "100"
+            self.assertEqual(info.parse(path)["rows"][0][3], 218.99)
+            for invalid in ("nan", "-1", "0", "inf"):
+                os.environ["INFOTECH_PRICE_DIVISOR"] = invalid
+                with self.assertRaises(ValueError):
+                    info.parse(path)
+
+    def test_supplier_file_prices_and_stock(self):
+        import openpyxl
+        with TemporaryDirectory() as folder:
+            book = openpyxl.Workbook()
+            sheet = book.active
+            sheet.append(["Заголовок"])
+            for index, state in enumerate(["немає", "0,00", "false", "під замовлення", "3 шт", "так"]):
+                row = [None] * 27
+                row[3], row[6], row[24], row[26] = f"BC{index}", "Камера", state, "1 234,50 грн"
+                sheet.append(row)
+            source = Path(folder) / "brain.xlsx"
+            book.save(source)
+            book.close()
+            cms = openpyxl.Workbook()
+            cms.active["D3"] = "cms.ua"
+            cms.save(Path(folder) / "CMS price 09.09.2026.xlsx")
+            cms.close()
+            (Path(folder) / "~$brain.xlsx").touch()
+            xml = Path(folder) / "video.xml"
+            xml.write_text("""<offers>
+              <offer available="true"><code>XM1</code><name>Камера</name><price>28</price><price_uah>1 239,99</price_uah></offer>
+              <offer><code>XM2</code><name>Камера</name><price>5</price><stock>14</stock></offer>
+              <offer available="true"><code>XM3</code><name>Камера</name><price>6</price><stock>0</stock></offer>
+              <offer><code>XM4</code><name>Камера</name><price>50</price><price_uah/></offer>
+              </offers>""", encoding="utf8")
+            self.engine.megatech_key = ""
+            with patch.object(sync_engine, "PRICES_DIR", folder), \
+                    patch.object(sync_engine.brain_api, "configured", return_value=False):
+                self.assertEqual(self.engine._load_all_prices(), [])
+            self.assertEqual(self.search("XM4")[0][3], 0)
+            rows = self.search("Камера", in_stock_only=True)
+            self.assertEqual({r[0]:r[3] for r in rows},
+                             {"BC4":1234.5, "BC5":1234.5, "XM1":1239.99, "XM2":5})
+
+    def test_bad_prices_preserve_last_catalog(self):
+        with TemporaryDirectory() as folder, patch.object(sync_engine, "PRICES_DIR", folder), \
+                patch.object(sync_engine.brain_api, "configured", return_value=False):
+            self.engine.megatech_key = ""
+            self.add_item("VI100", "Камера", "Viatec Video", 700)
+            xml = Path(folder) / "video.xml"
+            xml.write_text("<offers><offer><code>VI100</code><name>Камера</name>"
+                           "<price>NaN</price></offer></offers>", encoding="utf8")
+            with self.assertLogs(sync_engine.logger, level="ERROR"), self.assertRaises(RuntimeError):
+                self.engine._load_all_prices()
+            self.assertEqual(self.search("VI100")[0][3], 700)
 
     def test_import_model_separate_from_sku(self):
         with TemporaryDirectory() as folder:
