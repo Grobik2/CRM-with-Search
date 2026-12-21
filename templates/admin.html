@@ -101,8 +101,6 @@
       <p class="muted">CMS і КОПОС (.xlsx) — закупівельна ціна зі знижкою 35% від ціни з ПДВ за одиницю. Для кожного прайсу використовується найновіша дата в назві файлу.</p>
       <p class="muted">Також підтримуються Brain (.xlsx), Neoservice (.xls), Infotech (.json) або Viatec (.xml). Новий прайс Neoservice чи Infotech замінює старий.</p>
       <input type="file" multiple id="file" accept=".xlsx,.xls,.json,.xml" />
-      <label style="display:block;margin-bottom:12px"><input type="checkbox" id="cms-quote"> Використати «Ціна клієнту» з КП CVIT як прайс CMS (−35%)</label>
-      <p class="muted">Це замінить попередній прайс із КП. Збережуться лише коди, назви, одиниці та ціни позицій.</p>
       <button type="button" class="secondary" id="btn-upload">Завантажити файли</button>
     </div>
 
@@ -144,16 +142,12 @@
       const btn = document.getElementById("btn-upload");
       const sync = document.getElementById("btn-sync");
       btn.disabled = sync.disabled = true;
-      const quote = document.getElementById("cms-quote");
-      const includeQuote = quote.checked;
-      quote.checked = false;
       const messages = [];
       let failed = false;
       try {
         for (const file of files) {
           const fd = new FormData();
           fd.append("file", file);
-          if (includeQuote) fd.append("cms_quote", "true");
           try {
             const res = await fetch("/admin/upload", { method: "POST", body: fd });
             const data = await res.json();

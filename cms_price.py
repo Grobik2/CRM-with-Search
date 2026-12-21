@@ -15,7 +15,6 @@ SHEET = "Загальний прайс"
 CMS = "CMS"
 KOPOS = "CMS KOPOS"
 QUOTE = "КП CVIT"
-QUOTE_SITE = "CMS КП"
 
 
 def identify(source):
@@ -23,11 +22,9 @@ def identify(source):
     with ZipFile(source) as book:
         root = ET.fromstring(book.read("xl/workbook.xml"))
     sheets = {s.get("name") for s in root.findall(".//{*}sheet")}
-    if {"КП", "Деталі (внутрішнє)"} <= sheets:
+    if "CMS КП" in sheets or {"КП", "Деталі (внутрішнє)"} <= sheets:
         return QUOTE
     if SHEET in sheets:
-        if QUOTE_SITE in sheets:
-            return QUOTE_SITE
         if "CMS" in sheets:
             return CMS
         if any("KOPOS" in name.upper() for name in sheets):
@@ -58,7 +55,7 @@ def purchase_price(value):
 
 
 def parse(source, site):
-    if site not in (CMS, KOPOS, QUOTE_SITE):
+    if site not in (CMS, KOPOS):
         raise ValueError("Невідомий формат CMS")
     kopos = site == KOPOS
     with closing(openpyxl.load_workbook(source, read_only=True, data_only=True)) as book:
@@ -100,41 +97,3 @@ def parse(source, site):
     if not result:
         raise ValueError("Прайс CMS не містить товарів із додатною ціною")
     return result
-
-
-def quote_catalog(source):
-    """Keep only product fields. Never store the original customer document as a price list."""
-    from io import BytesIO
-    from openpyxl.cell import WriteOnlyCell
-
-    output = openpyxl.Workbook(write_only=True)
-    output.create_sheet(QUOTE_SITE)
-    target = output.create_sheet(SHEET)
-    with closing(openpyxl.load_workbook(source, read_only=True, data_only=True)) as book:
-        lines = book["Деталі (внутрішнє)"].iter_rows(values_only=True)
-        header = next(lines, ())
-        required = ("№", "Назва", "Артикул", "Код 1С", "Ціна клієнту")
-        if not all(key in header for key in required):
-            raise ValueError("Немає колонки ціни клієнту")
-        indexes = [header.index(k) for k in required]
-        units = {r[0]: r[3] for r in book["КП"].iter_rows(values_only=True, max_col=4)
-                 if isinstance(r[0], int)}
-        for _ in range(4):
-            target.append([])
-        target.append(["Артикул", "Опис", "Од.", "Роздріб"])
-        target.append([None, None, None, "грн з ПДВ"])
-        for row in lines:
-            number, name, article, code, raw = (row[i] for i in indexes)
-            if number not in units or not name or not purchase_price(raw):
-                continue
-            sku = article or code or f"CVIT-KP-{number}"
-            cells = []
-            for value in (sku, name, units[number], raw):
-                cell = WriteOnlyCell(target, value=value)
-                if isinstance(value, str):
-                    cell.data_type = "s"
-                cells.append(cell)
-            target.append(cells)
-    buffer = BytesIO()
-    output.save(buffer)
-    return buffer.getvalue()
