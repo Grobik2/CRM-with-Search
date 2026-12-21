@@ -51,6 +51,16 @@ class CmsTest(unittest.TestCase):
             quote.create_sheet("Деталі (внутрішнє)")
             quote.save(root/"proposal.xlsx")
             quote.close()
+            legacy = root/"CMS_CVIT.xlsx"
+            workbook(legacy)
+            book = openpyxl.load_workbook(legacy)
+            book["CMS"].title = "CMS КП"
+            book.save(legacy)
+            book.close()
+            self.assertEqual(cms_price.identify(legacy), cms_price.QUOTE)
+            with engine._connect() as conn:
+                conn.execute("INSERT INTO products(sku,name,site_name,price) VALUES('OLD','Old','CMS КП',650)")
+            conn.close()
             for _ in range(2):
                 self.assertEqual(engine._load_all_prices(), [])
                 self.assertEqual(dict(engine.list_sites()), {"CMS":1, "CMS KOPOS":2})
@@ -63,27 +73,3 @@ class CmsTest(unittest.TestCase):
             with self.assertLogs(se.logger, level="ERROR"):
                 self.assertEqual(engine._load_all_prices(), ["CMS KOPOS"])
             self.assertEqual(engine.count_products(), 3)
-
-    def test_quote_unit_price_only(self):
-        from io import BytesIO
-        from zipfile import ZipFile
-        quote = openpyxl.Workbook()
-        quote.active.title = "КП"
-        quote.active.append(["PRIVATE_CUSTOMER"])
-        quote.active.append([1, "Кабель", 8, "м", 1000, 8000])
-        quote.active.append([2, "Робота", 4, "шт", 30, 120])
-        details = quote.create_sheet("Деталі (внутрішнє)")
-        details.append(["№", "Назва", "Артикул", "Код 1С", "Закупка", "Ціна клієнту", "Сума"])
-        details.append([1, "Кабель", None, "00015", 300, 1000, 8000])
-        details.append([2, "Робота", None, None, 0, 30, 120])
-        data = BytesIO()
-        quote.save(data)
-        quote.close()
-        self.assertEqual(cms_price.identify(data), cms_price.QUOTE)
-        cleaned = cms_price.quote_catalog(data)
-        with ZipFile(BytesIO(cleaned)) as book:
-            self.assertFalse(any(b"PRIVATE_CUSTOMER" in book.read(f) for f in book.namelist()))
-        site = cms_price.identify(BytesIO(cleaned))
-        self.assertEqual(site, "CMS КП")
-        rows = cms_price.parse(BytesIO(cleaned), site)
-        self.assertEqual([(r[0], r[3]) for r in rows], [("00015", 650), ("CVIT-KP-2", 19.5)])

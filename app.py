@@ -1276,7 +1276,7 @@ def nomenclature_page(request: Request):
 
 
 @app.post("/admin/upload")
-async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...), cms_quote: bool = Form(False)):
+async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...)):
     name = file.filename or "upload.bin"
     ext = Path(name).suffix.lower()
     if ext not in (".xlsx", ".xml", ".xls", ".json"):
@@ -1290,11 +1290,7 @@ async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(
         try:
             site = await asyncio.to_thread(cms_price.identify, BytesIO(payload))
             if site == cms_price.QUOTE:
-                if not cms_quote:
-                    raise HTTPException(400, "Для КП CVIT підтвердіть імпорт цін клієнта як прайсу CMS.")
-                payload = await asyncio.to_thread(cms_price.quote_catalog, BytesIO(payload))
-                site = cms_price.QUOTE_SITE
-                dest = prices_path / "CMS_CVIT.xlsx"
+                raise HTTPException(400, "Це КП CVIT із цінами клієнта. Оберіть прайс постачальника.")
             if site:
                 rows = await asyncio.to_thread(cms_price.parse, BytesIO(payload), site)
                 info = f" · {site} · {len(rows)} позицій · закупівля зі знижкою 35%"

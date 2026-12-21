@@ -310,10 +310,12 @@ class PartnerSyncEngine:
                             live.executemany(f"INSERT INTO products({fields}) VALUES(?,?,?,?,?,?,?,?)",
                                              source.execute(f"SELECT {fields} FROM products"))
                 if replaced:
+                    # Retire the former CVIT quote feed, including its shared catalog copy.
+                    live.execute("DELETE FROM products WHERE site_name='CMS КП'")
                     self._reindex(live)
                     if self.pg_catalog:
                         from crm import catalog_store
-                        catalog_store.update(live, replaced)
+                        catalog_store.update(live, replaced | {"CMS КП"})
         if not replaced:
             raise RuntimeError("Не оновлено жодного прайсу. Збережено попередні ціни.")
         if "Brain" in replaced:
