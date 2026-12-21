@@ -13,7 +13,7 @@ LIMIT = 200
 MAX_BYTES = 8 * 1024 * 1024
 HEADERS = {
     "sku": ("артикул", "sku", "модель", "part number", "код товару", "код", "model"),
-    "name": ("назва", "найменування", "номенклатура", "опис", "товар", "наименование",
+    "name": ("назва", "найменування", "номенклатура", "опис", "товар", "товари", "товары", "наименование",
              "название", "name", "product", "description", "item"),
     "qty": ("кількість", "к-сть", "кіл-ть", "qty", "quantity", "количество", "кол-во"),
 }
@@ -45,14 +45,76 @@ def columns(row):
     result = {}
     for i, cell in enumerate(row):
         label = clean(cell).lower().strip(" .:")
+        if re.match(r"^товар[иы]\s*\(", label):
+            result["name"] = i
+            continue
         for key, words in HEADERS.items():
             if any(label == w or label.startswith(w+" ") for w in words):
                 result.setdefault(key, i)
     return result
 
 
+# A printed 1C document has merged cells, a contact block and separate discount rows.
+DOC_TITLE = re.compile(r"^(?:комерційна пропозиція|рахунок на оплату|замовлення покупця)\b", re.I)
+SERVICE = re.compile(r"^(?:(?:монтажні|сервісні|додаткові) )?(?:роботи|послуги|работы|услуги)\b", re.I)
+TOTAL = re.compile(r"^(?:разом|всього|усього|итого|в тому числі пдв)\b", re.I)
+
+
+def document_items(rows, fields, number):
+    services = False
+    for row in rows:
+        values = [clean(v) for v in row]
+
+        def cell(i):
+            return values[i] if i is not None and i < len(values) else ""
+
+        name = cell(fields["name"])
+        qty = cell(fields["qty"]).replace(" ", "").replace(",", ".")
+        label = next((v for v in values if v), "")
+        if TOTAL.match(label):
+            break
+        if not re.fullmatch(r"\d+(?:\.\d+)?", qty):
+            # Ignore separators, repeated page headers and amounts in the discount column.
+            if label and not label[0].isdigit() and not label.startswith("№"):
+                if SERVICE.match(label):
+                    services = True
+                elif not name and cell(number) and not SKIP.match(label):
+                    services = False
+            continue
+        if services or not name or not float(qty) or SERVICE.match(name):
+            continue
+        if number is not None and not re.fullmatch(r"\d+[.)]?", cell(number)):
+            continue
+        sku = cell(fields.get("sku"))
+        if not sku:
+            # Prefer the model embedded in the name, not dimensions such as 600x500.
+            for match in MODEL.finditer(name):
+                token = match.group().strip("./")
+                if token.endswith(")") and token.count(")") > token.count("("):
+                    token = token[:-1]
+                if re.match(r"^[A-Za-z]", token) and len(token) >= 5 and sum(c.isdigit() for c in token) >= 2:
+                    sku = token
+                    break
+        yield position(name, sku, qty)
+
+
 def sheet_items(rows):
-    sample = list(islice(rows, 40))
+    sample = list(islice(rows, 100))
+    document = False
+    for i, row in enumerate(sample):
+        labels = [clean(v).lower().strip(" .:") for v in row]
+        document |= any(DOC_TITLE.match(v) for v in labels)
+        number = next((j for j, v in enumerate(labels) if v in ("№", "№ з/п", "№ п/п")), None)
+        fields = columns(row)
+        if "name" not in fields or "qty" not in fields:
+            continue
+        heading = labels[fields["name"]]
+        if document or heading.startswith(("товари (", "товари(", "товары (")):
+            yield from document_items(chain(sample[i+1:], rows), fields, number)
+            return
+    if document:
+        # Never submit a document preamble to catalogue search if its table is missing.
+        return
     indexes = {}
     catalog = False
     for i, row in enumerate(sample):
