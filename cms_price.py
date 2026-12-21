@@ -1,4 +1,4 @@
-"""CMS supplies its own catalogue and KOPOS. Both quote UAH per unit with VAT."""
+"""CMS, KOPOS and Hager-Berker quote UAH per unit with VAT."""
 from collections import Counter
 from contextlib import closing
 from datetime import date
@@ -14,6 +14,7 @@ import model_index
 SHEET = "Загальний прайс"
 CMS = "CMS"
 KOPOS = "CMS KOPOS"
+HAGER = "CMS Hager-Berker"
 QUOTE = "КП CVIT"
 
 
@@ -24,6 +25,8 @@ def identify(source):
     sheets = {s.get("name") for s in root.findall(".//{*}sheet")}
     if "CMS КП" in sheets or {"КП", "Деталі (внутрішнє)"} <= sheets:
         return QUOTE
+    if {"price", "new-items", "End-of-Life"} <= sheets:
+        return HAGER
     if SHEET in sheets:
         if "CMS" in sheets:
             return CMS
@@ -36,6 +39,9 @@ def version(path):
     path = Path(path)
     stamp = re.search(r"(?<!\d)(\d{1,2})[._-](\d{1,2})[._-](20\d{2})(?!\d)", path.stem)
     modified = path.stat().st_mtime
+    iso = re.search(r"(?<!\d)(20\d{2})[._-](\d{1,2})[._-](\d{1,2})(?!\d)", path.stem)
+    if iso:
+        return date(*map(int, iso.groups())), modified
     if stamp:
         day, month, year = map(int, stamp.groups())
         return date(year, month, day), modified
@@ -55,13 +61,20 @@ def purchase_price(value):
 
 
 def parse(source, site):
-    if site not in (CMS, KOPOS):
+    if site not in (CMS, KOPOS, HAGER):
         raise ValueError("Невідомий формат CMS")
     kopos = site == KOPOS
+    hager = site == HAGER
     with closing(openpyxl.load_workbook(source, read_only=True, data_only=True)) as book:
-        rows = book[SHEET].iter_rows(values_only=True, max_col=13 if kopos else 7)
+        sheet = book["price" if hager else SHEET]
+        rows = sheet.iter_rows(values_only=True, max_col=17 if hager else 13 if kopos else 7)
         header = [next(rows, ()) for _ in range(5 if kopos else 6)]
-        if kopos:
+        if hager:
+            valid = (header[5][:2] == ("Артикул", "Опис товару")
+                     and header[5][3] == "ОВ" and header[5][5] == "Ціна без знижки"
+                     and header[5][16] == "Код EAN"
+                     and "гривнях" in str(header[1][3]) and "ПДВ" in str(header[2][3]))
+        elif kopos:
             valid = header[4] and header[4][4] == "Артикул" and "з пдв в грн, 1 шт/м" in str(header[4][12]).lower()
         else:
             valid = header[5] and header[4][3] == "Роздріб" and header[5][3] == "грн з ПДВ"
@@ -69,7 +82,9 @@ def parse(source, site):
             raise ValueError("Не знайдено колонку CMS із ціною за одиницю в гривнях з ПДВ")
         items = {}
         for number, row in enumerate(rows, len(header) + 1):
-            if kopos:
+            if hager:
+                code, name, unit, raw, ean = row[0], row[1], row[3], row[5], row[16]
+            elif kopos:
                 code, name, unit, raw, ean = row[4], row[5], row[6], row[12], row[3]
                 unit = "м" if str(unit).strip().lower() in ("км", "м") else "шт."
             else:
