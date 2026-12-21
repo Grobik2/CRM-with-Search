@@ -620,6 +620,44 @@ class WorkspaceFlow(unittest.TestCase):
         }""")
         self.assertEqual(labels, ["Збіг коду", "Збіг коду", "", "", ""])
 
+    def test_search_documents(self):
+        from io import BytesIO
+        import openpyxl
+        p = self.page
+        p.goto("/search")
+        book = openpyxl.Workbook()
+        book.active.append(["Назва", "Артикул", "Кількість"])
+        book.active.append(["Диск", "ST4000VX016", 3])
+        book.active.append(["Невідомий", "MISSING999", 1])
+        data = BytesIO()
+        book.save(data)
+        book.close()
+        with p.expect_file_chooser() as picker:
+            p.locator("#doc-choose").click()
+        picker.value.set_files(dict(name="items.xlsx", mimeType="application/octet-stream", buffer=data.getvalue()))
+        expect(p.locator("#doc-info")).to_contain_text("1 із 2")
+        expect(p.locator("#doc-list")).to_contain_text("Кількість 3")
+        expect(p.locator("#doc-list")).to_contain_text("Seagate SkyHawk")
+        p.locator("#doc-list button").first.click()
+        expect(p.locator("#q")).to_have_value("ST4000VX016")
+        expect(p.locator("#status")).to_contain_text("Постачальників на сторінці — 1")
+        p.locator("#doc-clear").click()
+        expect(p.locator("#doc-panel")).not_to_be_visible()
+        p.set_viewport_size({"width":375,"height":812})
+        source = self.browser.new_page()
+        source.set_content("<p>ST4000VX016 x 2</p><p>MISSING999</p>")
+        pdf = source.pdf()
+        source.close()
+        p.locator("#doc-file").set_input_files(dict(name="items.pdf", mimeType="application/pdf", buffer=pdf))
+        expect(p.locator("#doc-info")).to_contain_text("1 із 2")
+        expect(p.locator("#doc-list")).to_contain_text("Кількість 2")
+        self.assertTrue(p.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+        p.locator("#f-pmax").fill("100")
+        p.locator("#f-pmax").press("Tab")
+        expect(p.locator("#doc-info")).to_contain_text("0 із 2")
+        p.locator("#reset-filters").click()
+        expect(p.locator("#doc-info")).to_contain_text("1 із 2")
+
     def test_search(self):
         page = self.page
         page.set_viewport_size({"width": 375, "height": 812})
