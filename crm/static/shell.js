@@ -129,8 +129,9 @@
     "M3 7h5m4 0h9M3 17h10m4 0h4 M12 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"
   ];
   function icon(x) {
-    return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${x===clients?"M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5":paths[[...MAIN,...MORE].indexOf(x)]}"/></svg>`;
+    return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${x===reports?"M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3":x===clients?"M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5":paths[[...MAIN,...MORE].indexOf(x)]}"/></svg>`;
   }
+  const reports = {href:"/crm/service-reports",label:"Сервісні звіти"};
   const clients = {href:"/clients",label:"Клієнти"};
   const PICK_KEY = "cvit_picked_v2";
   const MAIN = [
@@ -741,8 +742,8 @@
       [home,boardLink,jobs,catalog,insights]],
     projects: ["Проджект-менеджер", [home,jobs,orders,boardLink,"/proposal",catalog,"/clients",chat,"activity"],
       [home,jobs,orders,boardLink,catalog]],
-    service: ["Сервіс-менеджер", [home,"service",boardLink,"/clients",chat,catalog,orders,"calendar"],
-      [home,"service",boardLink,chat,orders]],
+    service: ["Сервіс-менеджер", [home,reports.href,"service",boardLink,"/clients",chat,catalog,orders,"calendar"],
+      [home,"service",reports.href,boardLink,chat]],
     purchasing: ["Закупівельник", [home,orders,catalog,stock,"/bulk",boardLink,jobs,chat],
       [home,orders,catalog,stock,boardLink]],
     estimator: ["Кошторисник", [home,jobs,"/proposal","/excel",catalog,"/bulk",boardLink,chat],
@@ -1320,6 +1321,7 @@
       <nav class="sb-nav" aria-label="Основна навігація">
         <button class="sb-item cv-tool" data-cvwork="search"><span class="ic">${icon(MAIN[3])}</span><span>Пошук у CRM</span><kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
+        ${!tech && me.rights?.customers!==false && (me.menu==="service"||me.role==="admin") ? item(reports) : ""}
         ${!tech && (me.menu==="service"||me.role==="admin")?'<button type="button" class="sb-item cv-tool" data-cvwork="service"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 13v-2a9 9 0 0 1 18 0v5a4 4 0 0 1-4 4h-5M3 11h4v7H5a2 2 0 0 1-2-2z M21 11h-4v6h4"/></svg></span><span>ШІ-помічник сервісу</span></button>':""}
         <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span><span>Календар</span></button>
         ${tech?"":'<button type="button" class="sb-item cv-tool" data-cvwork="activity"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span>Активність</span></button>'}
@@ -1397,6 +1399,7 @@
     const serviceButton=sb.querySelector('[data-cvwork="service"]');
     if(serviceButton)shortcuts.set("service",serviceButton);
     const shortNames = new Map(MAIN.map(x=>[x.href,x.short]));
+    shortNames.set(reports.href,"Звіти");
     shortNames.set(orders,"Закупівлі");
     const links = [...new Set([...quick,jobs,boardLink,chat,catalog])]
       .filter(key=>shortcuts.has(key)).slice(0,5);
