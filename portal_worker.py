@@ -140,7 +140,7 @@ async def new_context(browser, p, sessions_dir: Path):
                           "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"))
     sess = sessions_dir / f"{p['key']}.json"
     ss = {}
-    if sess.exists():
+    if sess.exists() and p["key"] != "cms":
         try:
             data = json.loads(sess.read_text(encoding="utf-8"))
             ss = data.pop("cvit_session_storage", {}) or {}
@@ -297,7 +297,7 @@ async def run_portal(browser, p, job):
             await debug_dump(page, ddir, "search")
             res.update(status="error", message="Не знайшов поле пошуку на сайті (потрібне налаштування)")
             return res
-        items = await page.evaluate(EXTRACT_JS, {"max": 80})
+        items = await page.evaluate(EXTRACT_JS, {"max": 80, "portal": p["key"]})
         await debug_dump(page, ddir, "search")
         if needs_login and res["logged_in"]:
             await save_session(ctx, page, sess)
