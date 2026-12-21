@@ -95,6 +95,45 @@ def test_odata_paging_and_auth(onec, monkeypatch):
     assert onec.status()["last"]["ok"] is False and onec.status()["items"] == 120  # старі дані лишились
 
 
+@pytest.mark.parametrize("payload", [
+    {}, {"value": []}, {"value": [{"Description": "Без ключа"}]},
+    {"value": [{"Ref_Key": "p1"}], "@odata.count": 2},
+    {"value": [{"Ref_Key": "p1"}], "odata.nextLink": "next"},
+])
+def test_incomplete_odata_keeps_both_catalogs(onec, monkeypatch, payload):
+    assert onec.sync()["ok"]
+    monkeypatch.delenv("ONEC_MOCK_FILE")
+    monkeypatch.setenv("ONEC_ODATA_URL", "https://h.example/odata")
+    calls = []
+    def handler(req):
+        calls.append(req)
+        if len(calls) > 3:
+            pytest.fail("Повторна сторінка не зупинила обмін")
+        if "Номенклатура" in req.url.path:
+            return httpx.Response(200, json={"value":[{"Ref_Key":"new", "Description":"Новий товар"}]})
+        return httpx.Response(200, json=payload)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert not onec.sync(client)["ok"]
+    status = onec.status()
+    assert (status["items"], status["partners"]) == (5, 3)
+    assert onec.search_items("00-00000102")[0]["sku"] == "DS3E2326P"
+    assert not onec.search_items("Новий товар")
+
+
+def test_short_odata_page_with_continuation(onec, monkeypatch):
+    monkeypatch.delenv("ONEC_MOCK_FILE")
+    monkeypatch.setenv("ONEC_ODATA_URL", "https://h.example/odata")
+    def handler(req):
+        skip = int(req.url.params["$skip"])
+        assert skip in (0, 1)
+        data = {"value":[{"Ref_Key":str(skip)}], "@odata.count":2}
+        if skip == 0:
+            data["@odata.nextLink"] = "next"
+        return httpx.Response(200, json=data)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        assert [r["Ref_Key"] for r in onec.fetch_all("items", client)] == ["0", "1"]
+
+
 def _xlsx(rows):
     from io import BytesIO
     import openpyxl

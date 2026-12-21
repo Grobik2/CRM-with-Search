@@ -1,3 +1,4 @@
+import math
 import sqlite3
 import os
 import sys
@@ -87,6 +88,31 @@ NEGATIVE_NAME_HINTS = {
 }
 
 
+def _supplier_price(value):
+    text = re.sub(r"\s+|грн\.?$|₴$", "", str(value or "").strip(), flags=re.I)
+    try:
+        price = float(text.replace(",", "."))
+    except ValueError:
+        return 0.0
+    return price if math.isfinite(price) and price > 0 else 0.0
+
+
+def _supplier_stock(value):
+    raw = str(value if value is not None else "").strip().lower()
+    if raw in ("yes", "true", "+", "так", "да", "есть", "в наличии"):
+        return "В наявності"
+    if raw in ("no", "false", "-", "ні", "нет", "нема", "немає"):
+        return "Немає в наявності"
+    if raw == "few":
+        return "Закінчується"
+    count = re.fullmatch(r"([+-]?[0-9]+(?:[.,][0-9]+)?)\s*(?:шт\.?|\+)?", raw)
+    if count:
+        return "В наявності" if float(count[1].replace(",", ".")) > 0 else "Немає в наявності"
+    state = catalog_search.stock_state(raw)
+    return {"low": "Закінчується", "available": "В наявності",
+            "out": "Немає в наявності"}.get(state, "Під замовлення")
+
+
 def _stock_rank(value):
     if not catalog_search._in_stock(value):
         return 0
@@ -170,7 +196,13 @@ class PartnerSyncEngine:
 
     def _load_all_prices(self, stop=None):
         _check_stop(stop)
-        xlsx_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx")))
+        xlsx_files = []
+        for path in sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx"))):
+            name = os.path.basename(path)
+            if name.startswith("~$") or re.match(r"^cms[ _-]+price\b", name, re.I):
+                logger.info("Пропущено сторонній або тимчасовий файл Excel: %s", name)
+                continue
+            xlsx_files.append(path)
         xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
         xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
         json_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.json")))
@@ -235,6 +267,12 @@ class PartnerSyncEngine:
                     count = load() if arg is None else load(arg)
                     if not count:
                         raise ValueError("порожній прайс")
+                    with closing(stage._connect()) as check:
+                        valid = check.execute(
+                            "SELECT max(price), min(price) FROM products"
+                        ).fetchone()
+                        if not valid[0] or not math.isfinite(valid[0]) or valid[1] < 0:
+                            raise ValueError("Прайс без коректних цін")
                     batches.setdefault(group, []).append(stage._stage)
                 except Exception:
                     logger.exception("Не вдалося оновити %s",group)
@@ -385,12 +423,10 @@ class PartnerSyncEngine:
                 name = name[6:].strip()
             if not name:
                 continue
-            try:
-                price = float(row.get("price") or 0)
-            except (TypeError, ValueError):
-                price = 0.0
-            stock_raw = str(prod.get("total_available") or "")
-            stock = avail_map.get(stock_raw, stock_raw or "—")
+            price = _supplier_price(row.get("price"))
+            available = prod.get("total_available")
+            stock_raw = str(available if available is not None else "").strip()
+            stock = avail_map.get(stock_raw) or (_supplier_stock(stock_raw) if stock_raw else "—")
             # кількість на складі Київ, якщо є
             wh = prod.get("warehouse") or {}
             if isinstance(wh, dict) and wh.get("kyiv_available_qty") is not None:
@@ -455,12 +491,9 @@ class PartnerSyncEngine:
         filename = os.path.basename(filepath)
         print(f"Завантажую {filename} (Brain, Excel)...")
         conn = self._connect()
-        wb = openpyxl.load_workbook(filepath, read_only=True)
+        wb = openpyxl.load_workbook(filepath, read_only=True, data_only=True)
         ws = wb.active
-        try:
-            ws.reset_dimensions = True
-        except Exception:
-            pass
+        ws.reset_dimensions()
 
         # Реальні колонки Brain прайсу
         COL = {
@@ -483,13 +516,9 @@ class PartnerSyncEngine:
                 article = str(row[COL["article"]] or "").strip()
                 retail = row[COL["retail"]]
                 price_usd = row[COL["price_usd"]]
-                try:
-                    price = float(retail) if retail else 0.0
-                except (ValueError, TypeError):
-                    price = 0.0
+                price = _supplier_price(retail)
                 url = str(row[COL["url"]] or "").strip()
-                available = str(row[COL["available"]] or "0").strip()
-                stock = "В наявності" if available not in ("0", "", "none", "None") else "Під замовлення"
+                stock = _supplier_stock(row[COL["available"]])
                 cat = str(row[COL["category"]] or "").strip()
                 class_name = str(row[COL["class_name"]] or "").strip()
                 category = class_name or cat
@@ -543,6 +572,9 @@ class PartnerSyncEngine:
             tag = child.tag.lower().split("}")[-1]
             if tag in aliases and tag not in found:
                 found[tag] = (child.text or "").strip()
+        # In Viatec exports <price> is USD when a UAH column is present.
+        if field == "price" and ("price_uah" in found or "priceuah" in found):
+            return found.get("price_uah") or found.get("priceuah") or ""
         for a in aliases:
             if a in found and found[a]:
                 return found[a]
@@ -613,18 +645,9 @@ class PartnerSyncEngine:
                 if not name:
                     continue
                 price_raw = self._find_field(p, "price")
-                try:
-                    price = float(price_raw.replace(",", ".")) if price_raw else 0.0
-                except (ValueError, AttributeError):
-                    price = 0.0
+                price = _supplier_price(price_raw)
                 url = self._find_field(p, "url")
-                stock_raw = self._find_field(p, "stock").lower()
-                if stock_raw in ("yes", "true", "1", "+"):
-                    stock = "В наявності"
-                elif stock_raw == "few":
-                    stock = "Закінчується"
-                else:
-                    stock = "Під замовлення"
+                stock = _supplier_stock(self._find_field(p, "stock") or p.get("available"))
                 brand = self._find_field(p, "brand")
                 warranty = self._find_field(p, "warranty")
                 cat_id = self._find_field(p, "category_id")

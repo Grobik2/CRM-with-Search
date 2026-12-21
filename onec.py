@@ -203,12 +203,25 @@ def _pick(row: dict, override: str, patterns: list[str]):
     return None
 
 
+def _validate_page(entity, rows, seen):
+    if not isinstance(rows, list):
+        raise ValueError(f"1С не повернула список «{entity}»")
+    for row in rows:
+        key = row.get("Ref_Key") if isinstance(row, dict) else None
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError(f"Немає Ref_Key у «{entity}»")
+        if key in seen:
+            raise ValueError(f"Повторний Ref_Key у «{entity}». Перевірте сторінки OData")
+        seen.add(key)
+    return rows
+
+
 def fetch_all(entity: str, client: httpx.Client | None = None) -> list[dict]:
     """Усі записи сутності OData (з посторінковим читанням)."""
     s = settings()
     if s["mock_file"]:
         with open(s["mock_file"], encoding="utf-8") as f:
-            return list(json.load(f).get(entity, []))
+            return _validate_page(entity, json.load(f).get(entity), set())
     if not s["url"]:
         raise RuntimeError("Не задано ONEC_ODATA_URL у .env")
 
@@ -220,10 +233,12 @@ def fetch_all(entity: str, client: httpx.Client | None = None) -> list[dict]:
             timeout=httpx.Timeout(120.0, connect=20.0),
         )
     try:
-        out, skip, size = [], 0, max(50, s["page_size"])
+        out, seen, size = [], set(), max(50, s["page_size"])
+        expected = None
+        more = False
         url = f"{s['url']}/{quote(entity)}"
         while True:
-            r = client.get(url, params={"$format": "json", "$top": size, "$skip": skip})
+            r = client.get(url, params={"$format": "json", "$top": size, "$skip": len(out)})
             if r.status_code == 401:
                 raise RuntimeError("1С відхилила логін/пароль (ONEC_USER / ONEC_PASSWORD)")
             if r.status_code == 404:
@@ -232,11 +247,24 @@ def fetch_all(entity: str, client: httpx.Client | None = None) -> list[dict]:
                     f"{s['url']}/$metadata і чи ввімкнено його в складі OData"
                 )
             r.raise_for_status()
-            page = r.json().get("value", [])
+            payload = r.json()
+            if not isinstance(payload, dict) or "error" in payload or "odata.error" in payload:
+                raise ValueError(f"Помилка у відповіді 1С для «{entity}»")
+            page = _validate_page(entity, payload.get("value"), seen)
+            count = payload.get("@odata.count", payload.get("odata.count"))
+            if count is not None:
+                if expected is not None and int(count) != expected:
+                    raise ValueError(f"Під час обміну змінився розмір «{entity}»")
+                expected = int(count)
             out.extend(page)
-            if len(page) < size:
+            previous_more = more
+            more = payload.get("@odata.nextLink") or payload.get("odata.nextLink")
+            if (more or previous_more) and not page:
+                raise ValueError(f"Порожня проміжна сторінка «{entity}»")
+            if len(page) < size and not more:
+                if expected is not None and len(out) != expected:
+                    raise ValueError(f"Неповний довідник «{entity}»")
                 return out
-            skip += size
     finally:
         if own:
             client.close()
@@ -292,6 +320,11 @@ def sync(client: httpx.Client | None = None) -> dict:
         now = datetime.now().isoformat(timespec="microseconds")  # мітка цього прогону
         conn = connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
+            for table, rows, name in (("onec_items", items, "Номенклатура"),
+                                      ("onec_partners", partners, "Контрагенти")):
+                if not rows and conn.execute(f"SELECT 1 FROM {table} WHERE deleted=0 LIMIT 1").fetchone():
+                    raise ValueError(f"1С повернула порожній довідник «{name}». Попередні дані збережено")
             conn.executemany(
                 """INSERT INTO onec_items(ref_key, code, name, sku, sku_norm, name_norm, is_folder, deleted, seen_at)
                    VALUES(?,?,?,?,?,?,?,?,?)
