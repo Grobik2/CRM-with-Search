@@ -131,6 +131,10 @@
   function icon(x) {
     return `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${x===reports?"M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3":x===clients?"M3 20v-3q0-4 7-4t7 4v3z M10 3a4 4 0 1 0 .01 0 M17 5q6 3 0 6 M19 14q3 1 3 5":paths[[...MAIN,...MORE].indexOf(x)]}"/></svg>`;
   }
+  function canSeeReports(me) {
+    return (me.role==="admin" || (me.role==="member" && me.menu==="service"))
+      && me.rights?.customers!==false && me.rights?.costs!==false;
+  }
   const reports = {href:"/crm/service-reports",label:"Сервісні звіти"};
   const clients = {href:"/clients",label:"Клієнти"};
   const PICK_KEY = "cvit_picked_v2";
@@ -250,6 +254,7 @@
       title("ШІ-помічник сервісу");
       dialog.classList.add("cv-service");
       body.innerHTML=`<form>
+        ${canSeeReports(me) ? `<a href="${reports.href}" target="_blank" rel="noopener" style="color:var(--link);font-weight:600" aria-label="Сервісні звіти (нова вкладка)">Сервісні звіти ↗</a>` : ""}
         <label>Магазин або об’єкт<input name="store" maxlength="120" placeholder="Наприклад, магазин №17"></label>
         <label>Обладнання · модель або артикул<input required minlength="2" maxlength="120" name="model" placeholder="Наприклад, DS-2CD2143G2-I"></label>
         <label>Що сталося або що потрібно уточнити?<textarea rows="3" name="symptom" maxlength="600" placeholder="Зникло зображення з однієї камери. Що уточнити перед виїздом?"></textarea></label>
@@ -1321,7 +1326,7 @@
       <nav class="sb-nav" aria-label="Основна навігація">
         <button class="sb-item cv-tool" data-cvwork="search"><span class="ic">${icon(MAIN[3])}</span><span>Пошук у CRM</span><kbd>Ctrl K</kbd></button>
         ${item(MAIN[0])}${item(MAIN[1])}
-        ${!tech && me.rights?.customers!==false && (me.menu==="service"||me.role==="admin") ? item(reports) : ""}
+        ${canSeeReports(me) ? item(reports) : ""}
         ${!tech && (me.menu==="service"||me.role==="admin")?'<button type="button" class="sb-item cv-tool" data-cvwork="service"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 13v-2a9 9 0 0 1 18 0v5a4 4 0 0 1-4 4h-5M3 11h4v7H5a2 2 0 0 1-2-2z M21 11h-4v6h4"/></svg></span><span>ШІ-помічник сервісу</span></button>':""}
         <button class="sb-item cv-tool" data-cvwork="calendar"><span class="ic"><svg viewBox="0 0 24 24"><path d="M4 5h16v16H4z M8 3v4 M16 3v4 M4 10h16"/></svg></span><span>Календар</span></button>
         ${tech?"":'<button type="button" class="sb-item cv-tool" data-cvwork="activity"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span>Активність</span></button>'}

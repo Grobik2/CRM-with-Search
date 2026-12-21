@@ -410,10 +410,20 @@ class WorkspaceFlow(unittest.TestCase):
         page.locator("#loginForm [name=password]").press("Enter")
         expect(page.locator(".sb-nav")).to_contain_text("Сервіс-менеджер")
         expect(page.locator('.sb-nav > a[href*="section=orders"]')).to_be_visible()
+        reports = 'a[href="/crm/service-reports"]'
+        expect(page.locator(".sb-nav > " + reports)).to_be_visible()
         page.set_viewport_size({"width":320, "height":740})
+        expect(page.locator(".cvit-tabbar " + reports)).to_be_visible()
         page.locator(".cvit-tabbar [data-service]").click()
         dlg = page.locator(".cv-service")
         dlg.locator("[name=store]").fill("Магазин №17")
+        with page.expect_popup() as opened:
+            dlg.locator(reports).click()
+        report_page = opened.value
+        expect(report_page.locator("#report")).to_be_visible()
+        expect(report_page.locator("#template option")).to_have_count(4)
+        report_page.close()
+        expect(dlg.locator("[name=store]")).to_have_value("Магазин №17")
         dlg.locator("[name=model]").fill("ST4000VX016")
         dlg.locator("[name=symptom]").fill("Не видно диск")
         dlg.locator("button[type=submit]").click()
