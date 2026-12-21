@@ -75,3 +75,17 @@ def test_infotech_price(tmp_path, monkeypatch):
     assert [r[4] for r in d["rows"]] == ["В наявності", "Закінчується (2 шт)", "В наявності (інший склад)"]
     monkeypatch.setenv("INFOTECH_PRICE_DIVISOR", "1")
     assert infotech_price.parse(f)["rows"][0][3] == 40500
+
+
+def test_cms_public_purchase_price(monkeypatch):
+    p = sp.BY_KEY["cms"]
+    assert not sp.effective_needs_login(p)
+    monkeypatch.setattr(sp, "rates", lambda: 1 / 0)
+    for raw, expected in [(1000, 650), (39.10, 25.42), (10334.10, 6717.17)]:
+        item = {"name": "Патч-корд", "price": raw, "currency": "UAH"}
+        row, = sp.normalize(p, "Патч-корд", [item])
+        assert row["price"] == expected and row["price_orig"] == raw
+        assert sp.normalize(p, "Патч-корд", [row])[0]["price"] == expected
+    assert not sp.normalize(p, "Кабель", [{"name": "Кабель", "price": x}
+                                          for x in (None, 0, -1, "договірна")])
+    assert not sp.normalize(p, "Кабель", [{"name": "Кабель", "price": 100, "currency": "USD"}])

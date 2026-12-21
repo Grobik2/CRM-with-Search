@@ -48,6 +48,24 @@
     out.push(it);
   };
 
+  // CMS search pages also contain unrelated prices outside the results.
+  if (cfg.portal === "cms") {
+    const seen = new Set();
+    for (const card of document.querySelectorAll(".content-page .products .item-product")) {
+      const link = card.querySelector(".caption a.name-p[href]");
+      const price = card.querySelector(".caption .price-p");
+      const sku = txt(card.querySelector(".caption .model-p"));
+      if (!link || !sku || seen.has(sku) || !vis(price)) continue;
+      const label = txt(price);
+      if (!/^[\d\s]+(?:[.,]\d{1,2})?\s*(?:грн\.?|₴|UAH)$/i.test(label)) continue;
+      const value = Number(label.replace(/\s|грн\.?|₴|UAH/gi, "").replace(",", "."));
+      if (!(value > 0 && Number.isFinite(value))) continue;
+      push({sku, name: txt(link), url: link.href, price: value, currency: "UAH"}, "cms");
+      seen.add(sku);
+    }
+    return out.slice(0, cfg.max || 80);
+  }
+
   // ---------- 1. JSON-LD ----------
   try {
     const walk = (o) => {

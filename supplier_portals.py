@@ -31,6 +31,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
+import cms_price
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -47,6 +48,9 @@ CACHE_SEC = 30 * 60
 
 # needs_login: True — без входу цін немає; "optional" — ціни є і без входу, з входом — ваші (дилерські)
 PORTALS: list[dict] = [
+    {"key": "cms", "name": "CMS (сайт)", "base": "https://cms.ua/", "needs_login": False,
+     "search_url": "https://cms.ua/uk-ua-search/?search={q}",
+     "note": "Закупівельна ціна враховує знижку 35% від відкритої ціни на сайті."},
     {"key": "elko", "name": "ELKO", "base": "https://ecom.elko.ua/", "needs_login": True,
      "note": "JS-застосунок"},
     {"key": "neoservice", "name": "Neoservice", "base": "https://lportal.neoservice.ua/", "needs_login": True,
@@ -215,16 +219,25 @@ def relevance(q: str, name: str, sku: str = "") -> float:
 
 
 def normalize(p: dict, q: str, items: list[dict]) -> list[dict]:
-    rt = rates()
+    cms = p["key"] == "cms"
+    rt = {} if cms else rates()
     rows = []
     for it in items or []:
         name = (it.get("name") or "").strip()
         if not name:
             continue
         cur = (it.get("currency") or "UAH").upper()
-        orig = float(it.get("price") or 0)
-        rate = 1.0 if cur in ("UAH", "") else rt.get(cur, 0)
-        price = round(orig * rate, 2) if rate else 0.0
+        if cms:
+            raw = it.get("price_orig") if it.get("portal") == "cms" else it.get("price")
+            purchase = cms_price.purchase_price(raw)
+            if cur != "UAH" or not purchase:
+                continue
+            orig = float("".join(str(raw).split()).replace(",", "."))
+            price = float(purchase)
+        else:
+            orig = float(it.get("price") or 0)
+            rate = 1.0 if cur in ("UAH", "") else rt.get(cur, 0)
+            price = round(orig * rate, 2) if rate else 0.0
         chars = []
         if cur not in ("UAH", "") and orig:
             chars.append(f"Ціна постачальника: {orig:g} {cur}" + (f" (курс НБУ {rate:.2f})" if rate else " — курс невідомий"))
