@@ -463,6 +463,21 @@ async def api_search(
     }
 
 
+@app.post("/api/search-file")
+async def search_file(file: UploadFile = File(...), site: str = "", price_min: float = 0,
+                      price_max: float = 0, in_stock: int = 0,
+                      stock_filter: Literal["", "low", "out", "unknown"] = ""):
+    import file_search
+    data = await file.read(file_search.MAX_BYTES + 1)
+    try:
+        return await asyncio.to_thread(
+            file_search.search, data, Path(file.filename or "").suffix.lower(), engine,
+            site=site.strip() or None, price_min=price_min, price_max=price_max,
+            in_stock_only=bool(in_stock), stock_filter=stock_filter)
+    except file_search.DocumentError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/sites")
 def api_sites():
     try:
