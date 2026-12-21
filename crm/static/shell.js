@@ -738,7 +738,7 @@
         stock="/projects?section=warehouse", finance="/projects?section=finance",
         insights="/projects?section=dashboard";
   const menus = {
-    admin: ["Керівник", [home,boardLink,jobs,insights,finance,"/crm/manage",chat],
+    admin: ["Керівник", [home,boardLink,jobs,reports.href,insights,finance,"/crm/manage",chat],
       [home,boardLink,jobs,catalog,insights]],
     projects: ["Проджект-менеджер", [home,jobs,orders,boardLink,"/proposal",catalog,"/clients",chat,"activity"],
       [home,jobs,orders,boardLink,catalog]],
@@ -748,7 +748,7 @@
       [home,orders,catalog,stock,boardLink]],
     estimator: ["Кошторисник", [home,jobs,"/proposal","/excel",catalog,"/bulk",boardLink,chat],
       [home,jobs,"/proposal",catalog,"/excel"]],
-    accounting: ["Бухгалтер", [home,finance,"/clients",orders,jobs,"/proposal",boardLink,chat],
+    accounting: ["Бухгалтер", [home,finance,"/clients",reports.href,orders,jobs,"/proposal",boardLink,chat],
       [home,finance,"/clients",orders,jobs,boardLink]],
     installer: ["Монтажник", [home,boardLink,jobs,"calendar",stock,chat],
       [home,boardLink,jobs,stock,chat]],

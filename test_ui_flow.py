@@ -366,6 +366,16 @@ class WorkspaceFlow(unittest.TestCase):
         expect(page.locator("#role")).to_have_value("job:purchasing")
         expect(page.locator('[name="costs"]')).to_be_checked()
 
+    def test_admin_reports_from_board(self):
+        page = self.page
+        page.goto("/crm/?view=board")
+        link = page.locator('.sb-nav > a[href="/crm/service-reports"]')
+        expect(link).to_be_visible()
+        expect(link).to_have_text("Сервісні звіти")
+        link.click()
+        expect(page.locator("#report")).to_be_visible()
+        expect(page.locator("#template option")).to_have_count(4)
+
     def test_service_profile_to_unsent_dm(self):
         page = self.page
         password = secrets.token_urlsafe()
