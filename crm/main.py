@@ -2,7 +2,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import re
 import secrets
@@ -10,14 +10,20 @@ import secrets
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from . import auth, db
+from . import auth, db, access, identity, sales_store, service_reports
 from .bot import TelegramBot
+from . import administration, recovery, help_center, monitoring, licensing, project_store as work
+from datetime import datetime, timedelta, date
 from .config import settings
+from .profile_schema import AVATAR_NAME_RE, AVATAR_MAX
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("crm")
+# httpx пише в лог повні адреси запитів до Telegram разом із токеном бота — вимикаємо ці рядки
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 STATIC = Path(__file__).parent / "static"
 STATUSES = ("new", "in_progress", "done")
@@ -35,8 +41,11 @@ async def crm_startup():
     if _bot_task is not None or bot is not None:
         return
     db.init()
+    import projects
+    projects.init()
     pw = auth.ensure_admin()
-    if pw:
+    licensing.initialize()
+    if pw and not settings.ADMIN_PASSWORD:
         log.warning("CRM: створено адміністратора: логін '%s', пароль '%s'. Змініть пароль після входу",
                     settings.ADMIN_LOGIN, pw)
     if settings.BOT_TOKEN:
@@ -68,6 +77,15 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="CVIT CRM", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+app.middleware("http")(licensing.guard)
+app.include_router(licensing.router)
+app.include_router(administration.router)
+app.include_router(recovery.router)
+app.include_router(monitoring.router)
+app.include_router(help_center.router)
+app.include_router(service_reports.router)
+
+
 def fire(coro):
     """Запустити сповіщення у фоні, не блокуючи відповідь."""
     if coro is not None:
@@ -81,29 +99,96 @@ class LoginIn(BaseModel):
     password: str
 
 
-@app.post("/api/login")
-async def login(data: LoginIn, response: Response):
-    u = db.q1("SELECT * FROM users WHERE lower(login)=? AND active=1", (data.login.strip().lower(),))
-    if not u or not auth.check_password(data.password, u["password_hash"]):
-        raise HTTPException(401, "Невірний логін або пароль")
-    token = auth.create_session(u["id"])
+def _session_cookie(response, user):
+    token = auth.create_session(user)
     response.set_cookie(auth.COOKIE, token, httponly=True, samesite="lax",
                         secure=settings.COOKIE_SECURE, max_age=settings.SESSION_DAYS * 86400)
+
+
+@app.post("/api/login")
+def login(data: LoginIn, response: Response):
+    u = identity.login_user(data.login)
+    if not u or u["role"] not in access.PERMISSIONS or not auth.check_password(data.password, u["password_hash"]):
+        raise HTTPException(401, "Невірний логін або пароль")
+    _session_cookie(response, u)
+    with work.connect() as c:
+        administration.audit(c,u["id"],"Вхід у CRM")
     return auth.public_user(u)
 
 
 @app.post("/api/logout")
-async def logout(request: Request, response: Response):
+def logout(request: Request, response: Response):
     token = request.cookies.get(auth.COOKIE)
     if token:
-        db.ex("DELETE FROM sessions WHERE token=?", (token,))
+        identity.logout(token)
     response.delete_cookie(auth.COOKIE)
     return {"ok": True}
 
 
+@app.get("/api/company")
+def company():
+    return administration.public()
+
+
+MenuItem = Literal[
+    "/crm/", "/crm/?view=board", "calendar", "activity", "help", "service", "/crm/service-reports", "/projects?chat", "/clients",
+    "/projects", "/search", "/proposal", "/projects?section=orders",
+    "/projects?section=warehouse", "/projects?section=finance",
+    "/projects?section=dashboard", "/projects?section=manage", "/excel",
+    "/bulk", "/nomenclature", "/portals", "/templates", "/admin", "/crm/manage",
+]
+
+
+Widget = Literal["greeting", "metrics", "tasks", "actions"]
+WIDGETS = ("greeting", "metrics", "tasks", "actions")
+
+
+class Workspace(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    accent: Literal["indigo", "blue", "teal", "berry"] = "indigo"
+    compact: bool = False
+    admin_menu: Literal["admin", "accounting"] = "admin"
+    order: list[MenuItem] = Field(default_factory=list, max_length=32)
+    favorites: list[MenuItem] = Field(default_factory=list, max_length=32)
+    widgets: list[Widget] = Field(default_factory=lambda: list(WIDGETS), min_length=4, max_length=4)
+    widths: dict[Widget, Literal[2, 3, 4, 6]] = Field(default_factory=dict)
+    task_rows: Literal[3, 6, 10, 15] = 6
+    metrics: bool = True
+    greeting: bool = True
+    tasks: bool = True
+    actions: bool = True
+
+    @model_validator(mode="after")
+    def valid_layout(self):
+        if set(self.widgets) != set(WIDGETS):
+            raise ValueError("Перевірте порядок віджетів")
+        if not self.tasks and not self.actions:
+            raise ValueError("Залиште задачі або швидкі дії")
+        if any(len(keys) != len(set(keys)) for keys in (self.order, self.favorites)):
+            raise ValueError("Пункт меню повторюється")
+        return self
+
+
+def workspace_key(u):
+    return f"workspace.v1.{u['id']}"
+
+
+@app.put("/api/me/workspace")
+def save_workspace(data: Workspace, account: int, u=Depends(auth.current_user)):
+    # A different person might have signed in from another tab.
+    if account != u["id"]:
+        raise HTTPException(409, "Обліковий запис змінився. Оновіть сторінку.")
+    work.kv_set(workspace_key(u), data.model_dump_json())
+    return data
+
+
 @app.get("/api/me")
-async def me(u=Depends(auth.current_user)):
-    return {**auth.public_user(u), "bot_enabled": bool(settings.BOT_TOKEN),
+def me(u=Depends(auth.current_user)):
+    try:
+        workspace = Workspace.model_validate_json(work.kv_get(workspace_key(u), "{}"))
+    except ValueError:
+        workspace = Workspace()
+    return {**auth.public_user(u), "license": u["license"], "workspace": workspace, "rights":u["rights"], "profile_name":u.get("profile_name"), "menu":u.get("menu","auto"), "permissions": sorted(access.PERMISSIONS[u["role"]]), "bot_enabled": bool(settings.BOT_TOKEN),
             "bot_username": (bot.me.get("username") if bot else None)}
 
 
@@ -113,10 +198,19 @@ class PasswordIn(BaseModel):
 
 
 @app.post("/api/me/password")
-async def change_my_password(data: PasswordIn, u=Depends(auth.current_user)):
+def change_my_password(data: PasswordIn, response: Response, u=Depends(auth.current_user)):
     if not auth.check_password(data.old_password, u["password_hash"]):
         raise HTTPException(400, "Старий пароль невірний")
-    db.ex("UPDATE users SET password_hash=? WHERE id=?", (auth.hash_password(data.new_password), u["id"]))
+    new_hash = auth.hash_password(data.new_password)
+    with work.connect() as c:
+        changed = c.execute("""UPDATE users SET password_hash=? WHERE id=? AND active=1
+            AND EXISTS(SELECT 1 FROM identity_versions WHERE user_id=users.id AND version=?)""",
+            (new_hash, u["id"], u["auth_version"])).rowcount
+        if not changed:
+            raise HTTPException(409, "Обліковий запис змінився")
+        updated = dict(c.execute(identity.USER + "WHERE u.id=?", (u["id"],)).fetchone())
+        administration.audit(c,u["id"],"Змінено власний пароль")
+    _session_cookie(response, updated)
     return {"ok": True}
 
 
@@ -124,19 +218,23 @@ async def change_my_password(data: PasswordIn, u=Depends(auth.current_user)):
 
 @app.get("/api/users")
 async def list_users(u=Depends(auth.current_user)):
-    rows = db.q("""SELECT u.*,
-                   (SELECT COUNT(*) FROM tasks t WHERE t.assignee_id=u.id AND t.status!='done') AS open_tasks,
+    rows = work.q("""SELECT u.*, policy.value AS policy,
                    (SELECT dm_chat_id IS NOT NULL FROM tg_users g WHERE g.id=u.tg_user_id) AS bot_started
-                   FROM users u ORDER BY u.active DESC, u.name""")
+                   FROM users u LEFT JOIN kv policy ON policy.key='admin.user.'||u.id
+                   ORDER BY u.active DESC, u.name""")
     if u["role"] != "admin":
         # співробітнику потрібен лише список людей, щоб передати задачу
         return [{"id": r["id"], "name": r["name"], "active": r["active"], "avatar_url": db.avatar_url(r)}
                 for r in rows if r["active"]]
-    return [{**auth.public_user(r), "open_tasks": r["open_tasks"], "bot_started": bool(r["bot_started"])}
+    counts = {r["assignee_id"]:r["n"] for r in work.q("SELECT assignee_id,count(*) n FROM tasks WHERE status!='done' GROUP BY assignee_id")}
+    profiles = administration.get("roles", {})
+    return [{**auth.public_user(r), "profile_name": administration.profile_name(r, profiles),
+             "open_tasks": counts.get(r["id"],0), "bot_started": bool(r["bot_started"])}
             for r in rows]
 
 
 class UserIn(BaseModel):
+    assignment: administration.Assignment | None = None
     login: str = Field(min_length=2)
     name: str = Field(min_length=1)
     password: str = Field(min_length=6)
@@ -154,33 +252,55 @@ def _norm_username(v: Optional[str]) -> Optional[str]:
 
 def _check_tg_unique(tg_user_id, uid=None):
     if tg_user_id:
-        other = db.q1("SELECT id, name FROM users WHERE tg_user_id=? AND id!=?", (tg_user_id, uid or 0))
+        other = work.q1("SELECT id, name FROM users WHERE tg_user_id=? AND id!=?", (tg_user_id, uid or 0))
         if other:
             raise HTTPException(400, f"Цей Telegram уже прив'язаний до: {other['name']}")
 
 
-@app.post("/api/users")
-async def create_user(data: UserIn, admin=Depends(auth.admin_user)):
-    if data.role not in ("admin", "member"):
-        raise HTTPException(400, "Невідома роль")
-    if db.q1("SELECT id FROM users WHERE lower(login)=?", (data.login.strip().lower(),)):
+def _require_unique_login(c, login, uid=0):
+    if any(r["login"].strip().lower() == login.strip().lower()
+           for r in c.execute("SELECT login FROM users WHERE id!=?", (uid,))):
         raise HTTPException(400, "Такий логін уже є")
+
+
+@app.post("/api/users")
+def create_user(data: UserIn, admin=Depends(auth.admin_user)):
+    if data.role not in access.PERMISSIONS:
+        raise HTTPException(400, "Невідома роль")
+    if len(data.login.strip()) < 2 or not data.name.strip():
+        raise HTTPException(400, "Перевірте логін та ім’я")
     tg_username = _norm_username(data.tg_username)
     tg_user_id = data.tg_user_id
     if not tg_user_id and tg_username:
-        seen = db.q1("SELECT id FROM tg_users WHERE lower(username)=?", (tg_username.lower(),))
+        seen = work.q1("SELECT id FROM tg_users WHERE lower(username)=?", (tg_username.lower(),))
         tg_user_id = seen["id"] if seen else None
     _check_tg_unique(tg_user_id)
-    uid = db.ex("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (data.login.strip(), data.name.strip(), auth.hash_password(data.password), data.role,
-                 tg_username, tg_user_id, db.now()))
-    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    hashed = auth.hash_password(data.password)
+    with work.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        _require_unique_login(c, data.login)
+        base_role = data.role
+        if data.assignment is not None:
+            if base_role == "admin" or not data.assignment.role:
+                raise HTTPException(400, "Оберіть посаду працівника")
+            profile = administration.require_profile(c, data.assignment.role)
+            if profile.get("menu") == "installer":
+                base_role = "installer"
+        licensing.require_seat(c)
+        uid = c.execute("INSERT INTO users(login,name,password_hash,role,tg_username,tg_user_id,created_at) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (data.login.strip(), data.name.strip(), hashed, base_role,
+                         tg_username, tg_user_id, db.now())).lastrowid
+        administration.audit(c,admin["id"],"Створено працівника №"+str(uid))
+        if data.assignment is not None:
+            administration.save_assignment(c, uid, data.assignment, admin, data.name.strip())
+    user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     moved = db.assign_pending_tasks(user)
     return {**auth.public_user(user), "assigned_pending": moved}
 
 
 class UserPatch(BaseModel):
+    login: Optional[str] = None
     name: Optional[str] = None
     role: Optional[str] = None
     password: Optional[str] = Field(default=None, min_length=6)
@@ -190,16 +310,22 @@ class UserPatch(BaseModel):
 
 
 @app.patch("/api/users/{uid}")
-async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
-    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user)):
+    user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     if not user:
         raise HTTPException(404, "Користувача не знайдено")
     f = data.model_dump(exclude_unset=True)
     sets, params = [], []
-    if "name" in f and f["name"]:
+    if "login" in f:
+        if not f["login"] or len(f["login"].strip()) < 2:
+            raise HTTPException(400, "Логін має містити щонайменше 2 символи")
+        sets.append("login=?"); params.append(f["login"].strip())
+    if "name" in f:
+        if not f["name"] or not f["name"].strip():
+            raise HTTPException(400, "Вкажіть ім’я працівника")
         sets.append("name=?"); params.append(f["name"].strip())
     if "role" in f:
-        if f["role"] not in ("admin", "member"):
+        if f["role"] not in access.PERMISSIONS:
             raise HTTPException(400, "Невідома роль")
         if uid == admin["id"] and f["role"] != "admin":
             raise HTTPException(400, "Не можна зняти права адміністратора з себе")
@@ -215,20 +341,26 @@ async def update_user(uid: int, data: UserPatch, admin=Depends(auth.admin_user))
         if uid == admin["id"] and not f["active"]:
             raise HTTPException(400, "Не можна вимкнути власний акаунт")
         sets.append("active=?"); params.append(1 if f["active"] else 0)
-        if not f["active"]:
-            db.ex("DELETE FROM sessions WHERE user_id=?", (uid,))
     if sets:
-        db.ex(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
-    user = db.q1("SELECT * FROM users WHERE id=?", (uid,))
-    moved = db.assign_pending_tasks(user)
+        with work.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if "login" in f:
+                _require_unique_login(c, f["login"], uid)
+            if f.get("active"):
+                licensing.require_seat(c, uid)
+            c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*params, uid))
+            action = "Оновлено дані працівника"
+            if "active" in f:
+                action = "Активовано працівника" if f["active"] else "Деактивовано працівника"
+            elif f.get("password"):
+                action = "Змінено пароль працівника"
+            administration.audit(c, admin["id"], f"{action} №{uid}")
+    user = work.q1("SELECT * FROM users WHERE id=?", (uid,))
+    moved = db.assign_pending_tasks(user) if user["active"] else 0
     return {**auth.public_user(user), "assigned_pending": moved}
 
 
 # ---------- фото користувачів ----------
-
-AVATAR_MAX = 2 * 1024 * 1024
-AVATAR_NAME_RE = re.compile(r"^u\d+_[A-Za-z0-9_-]{8,}\.(jpg|png|webp)$")
-
 
 def _image_ext(data: bytes) -> str | None:
     if data[:3] == b"\xff\xd8\xff":
@@ -251,7 +383,7 @@ def _remove_avatar_file(name: str | None):
 def _check_avatar_rights(u: dict, uid: int) -> dict:
     if uid != u["id"] and not is_admin(u):
         raise HTTPException(403, "Можна змінювати лише своє фото")
-    target = db.q1("SELECT * FROM users WHERE id=?", (uid,))
+    target = work.q1("SELECT * FROM users WHERE id=?", (uid,))
     if not target:
         raise HTTPException(404, "Користувача не знайдено")
     return target
@@ -267,17 +399,23 @@ async def upload_avatar(uid: int, file: UploadFile = File(...), u=Depends(auth.c
     if not ext:
         raise HTTPException(400, "Підтримуються лише фото JPG, PNG або WEBP")
     name = f"u{uid}_{secrets.token_urlsafe(9)}.{ext}"
-    (db.avatars_dir() / name).write_bytes(data)
-    db.ex("UPDATE users SET avatar=? WHERE id=?", (name, uid))
-    _remove_avatar_file(target.get("avatar"))
+    with work.connect() as c:
+        c.execute("UPDATE users SET avatar=? WHERE id=?", (name, uid))
+        c.execute("""INSERT INTO profile_photos(user_id,name,data) VALUES(?,?,?)
+            ON CONFLICT(user_id) DO UPDATE SET name=excluded.name,data=excluded.data""",(uid,name,data))
+    if not sales_store.DSN:
+        _remove_avatar_file(target.get("avatar"))
     return {"avatar_url": db.avatar_url({"avatar": name})}
 
 
 @app.delete("/api/users/{uid}/avatar")
 async def delete_avatar(uid: int, u=Depends(auth.current_user)):
     target = _check_avatar_rights(u, uid)
-    db.ex("UPDATE users SET avatar=NULL WHERE id=?", (uid,))
-    _remove_avatar_file(target.get("avatar"))
+    with work.connect() as c:
+        c.execute("UPDATE users SET avatar=NULL WHERE id=?", (uid,))
+        c.execute("DELETE FROM profile_photos WHERE user_id=?", (uid,))
+    if not sales_store.DSN:
+        _remove_avatar_file(target.get("avatar"))
     return {"ok": True}
 
 
@@ -285,16 +423,17 @@ async def delete_avatar(uid: int, u=Depends(auth.current_user)):
 async def get_avatar(name: str, u=Depends(auth.current_user)):
     if not AVATAR_NAME_RE.match(name):
         raise HTTPException(404, "Не знайдено")
-    path = db.avatars_dir() / name
-    if not path.is_file():
+    photo = work.q1("SELECT data FROM profile_photos WHERE name=?", (name,))
+    if not photo:
         raise HTTPException(404, "Не знайдено")
-    # ім'я файлу змінюється з кожним новим фото, тож можна кешувати надовго
-    return FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+    mime={"jpg":"image/jpeg","png":"image/png","webp":"image/webp"}[name.rsplit(".",1)[1]]
+    return Response(content=photo["data"],media_type=mime,
+                    headers={"Cache-Control":"private, max-age=31536000, immutable"})
 
 
 @app.get("/api/tg-users")
 async def list_tg_users(admin=Depends(auth.admin_user)):
-    return db.q("""SELECT g.*, u.id AS crm_user_id, u.name AS crm_user_name
+    return work.q("""SELECT g.*, u.id AS crm_user_id, u.name AS crm_user_name
                    FROM tg_users g LEFT JOIN users u ON u.tg_user_id=g.id
                    ORDER BY g.last_seen DESC""")
 
@@ -302,7 +441,7 @@ async def list_tg_users(admin=Depends(auth.admin_user)):
 # ---------- задачі ----------
 
 def is_admin(u: dict) -> bool:
-    return u["role"] == "admin"
+    return access.can(u, "administer")
 
 
 def can_access(u: dict, t: dict) -> bool:
@@ -344,21 +483,24 @@ async def list_tasks(assignee: str = "me", status: str = "", q: str = "", done_d
         where.append("(t.title LIKE ? OR t.description LIKE ? OR CAST(t.id AS TEXT)=?)")
         params += [like, like, q.strip().lstrip("#")]
     # виконані показуємо лише за останні N днів, щоб дошка не розросталась
-    where.append("(t.status!='done' OR t.done_at >= datetime('now','localtime', ?))")
-    params.append(f"-{max(done_days, 1)} days")
+    where.append("(t.status!='done' OR t.done_at >= ?)")
+    params.append((datetime.now()-timedelta(days=min(max(done_days,1),365000))).isoformat(sep=" ",timespec="seconds"))
     sql = db.TASK_SELECT + (" WHERE " + " AND ".join(where) if where else "")
     sql += """ ORDER BY CASE t.priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END,
                COALESCE(t.due_date,'9999-12-31'), t.id DESC"""
-    return db.q(sql, params)
+    rows = work.q(sql, params)
+    for row in rows:
+        row["can_delete"] = access.can_delete_task(u, row)
+    return rows
 
 
 @app.get("/api/tasks/counts")
 async def task_counts(u=Depends(auth.current_user)):
-    r = db.q1("""SELECT
+    r = work.q1("""SELECT
         SUM(CASE WHEN assignee_id=? AND status!='done' THEN 1 ELSE 0 END) AS mine,
         SUM(CASE WHEN assignee_id IS NULL AND status!='done' THEN 1 ELSE 0 END) AS unassigned,
-        SUM(CASE WHEN assignee_id=? AND status!='done' AND due_date < date('now','localtime') THEN 1 ELSE 0 END) AS overdue
-        FROM tasks""", (u["id"], u["id"]))
+        SUM(CASE WHEN assignee_id=? AND status!='done' AND due_date < ? THEN 1 ELSE 0 END) AS overdue
+        FROM tasks""", (u["id"], u["id"],date.today().isoformat()))
     out = {k: (v or 0) for k, v in r.items()}
     if not is_admin(u):
         out["unassigned"] = 0
@@ -375,7 +517,7 @@ class TaskIn(BaseModel):
 
 
 def active_user(uid: int) -> dict:
-    t = db.q1("SELECT * FROM users WHERE id=? AND active=1", (uid,))
+    t = work.q1("SELECT * FROM users WHERE id=? AND active=1", (uid,))
     if not t:
         raise HTTPException(400, "Такого активного співробітника немає")
     return t
@@ -383,6 +525,9 @@ def active_user(uid: int) -> dict:
 
 @app.post("/api/tasks")
 async def create_task(data: TaskIn, u=Depends(auth.current_user)):
+    access.require_action(u, "task_create")
+    if data.assignee_id and data.assignee_id != u["id"]:
+        access.require_action(u, "task_assign")
     if data.priority not in PRIORITIES or data.status not in STATUSES:
         raise HTTPException(400, "Невірний статус або пріоритет")
     assignee_id = data.assignee_id
@@ -395,6 +540,7 @@ async def create_task(data: TaskIn, u=Depends(auth.current_user)):
                          due_date=data.due_date or None, author_id=u["id"], author_name=u["name"],
                          source="web", done_at=db.now() if data.status == "done" else None)
     task = db.get_task(tid)
+    task["can_delete"] = access.can_delete_task(u, task)
     if bot and task["assignee_id"] and task["assignee_id"] != u["id"]:
         fire(bot.notify_assigned(task, u["name"]))
     return task
@@ -403,25 +549,32 @@ async def create_task(data: TaskIn, u=Depends(auth.current_user)):
 @app.get("/api/tasks/{tid}")
 async def get_task(tid: int, u=Depends(auth.current_user)):
     task = load_task_for(u, tid)
-    task["comments"] = db.q("SELECT * FROM comments WHERE task_id=? ORDER BY id", (tid,))
-    task["can_delete"] = is_admin(u)
+    task["comments"] = work.q("SELECT * FROM comments WHERE task_id=? ORDER BY id", (tid,))
+    task["can_delete"] = access.can_delete_task(u, task)
     return task
 
 
 def add_system_comment(tid: int, actor: dict, text: str):
-    db.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+    work.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
           (tid, None, actor["name"], text, db.now()))
 
 
 def do_transfer(task: dict, to_user: dict, actor: dict, reason: str = "") -> dict:
     """Передати задачу іншій людині: запис в історії + сповіщення в Telegram."""
     old_name = task["assignee_name"] or task.get("pending_label") or "—"
-    db.ex("UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=? WHERE id=?",
-          (to_user["id"], db.now(), task["id"]))
     text = f"🔁 Передано: {old_name} → {to_user['name']}"
     if reason:
         text += f"\nПричина: {reason}"
-    add_system_comment(task["id"], actor, text)
+    with work.connect() as c:
+        changed=c.execute("""UPDATE tasks SET assignee_id=?, pending_tg_key=NULL, pending_label=NULL, updated_at=?
+            WHERE id=? AND coalesce(assignee_id,-1)=?""",
+            (to_user["id"], db.now(), task["id"], task["assignee_id"] or -1)).rowcount
+        if not changed:
+            raise HTTPException(409,"Виконавець змінився. Оновіть задачу.")
+        c.execute("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+                  (task["id"],None,actor["name"],text,db.now()))
+        if task["status"] != "done":
+            db.notify_assignment(c, to_user["id"], task["id"])
     new = db.get_task(task["id"])
     if bot:
         fire(bot.notify_transfer(new, old_assignee_id=task["assignee_id"], old_name=old_name,
@@ -451,6 +604,7 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
 
     new_assignee = f.pop("assignee_id", old["assignee_id"])
     if new_assignee != old["assignee_id"]:
+        access.require_action(u, "task_assign")
         if new_assignee is None:
             if not is_admin(u):
                 raise HTTPException(400, "Оберіть, кому передати задачу")
@@ -468,7 +622,7 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
         sets.append("done_at=?"); params.append(db.now() if f["status"] == "done" else None)
     if sets:
         sets.append("updated_at=?"); params.append(db.now())
-        db.ex(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", (*params, tid))
+        work.ex(f"UPDATE tasks SET {', '.join(sets)} WHERE id=?", (*params, tid))
     task = db.get_task(tid)
 
     if task["status"] != old["status"]:
@@ -479,12 +633,13 @@ async def update_task(tid: int, data: TaskPatch, u=Depends(auth.current_user)):
 
     if new_assignee != old["assignee_id"]:
         if new_assignee is None:
-            db.ex("UPDATE tasks SET assignee_id=NULL, updated_at=? WHERE id=?", (db.now(), tid))
+            work.ex("UPDATE tasks SET assignee_id=NULL, updated_at=? WHERE id=?", (db.now(), tid))
             add_system_comment(tid, u, f"⚙️ виконавця знято ({old['assignee_name'] or '—'})")
             task = db.get_task(tid)
         else:
             task = do_transfer(task, active_user(new_assignee), u)
 
+    task["can_delete"] = access.can_delete_task(u, task)
     task["accessible"] = can_access(u, task)
     return task
 
@@ -498,6 +653,7 @@ class TransferIn(BaseModel):
 @app.post("/api/tasks/transfer")
 async def transfer_tasks(data: TransferIn, u=Depends(auth.current_user)):
     """Передати одну або кілька задач іншому співробітнику (наприклад, коли не виходиш на роботу)."""
+    access.require_action(u, "task_assign")
     to_user = active_user(data.to_user_id)
     reason = (data.reason or "").strip()
     done, skipped = [], []
@@ -514,8 +670,21 @@ async def transfer_tasks(data: TransferIn, u=Depends(auth.current_user)):
 
 
 @app.delete("/api/tasks/{tid}")
-async def delete_task(tid: int, admin=Depends(auth.admin_user)):
-    db.ex("DELETE FROM tasks WHERE id=?", (tid,))
+def delete_task(tid: int, u=Depends(auth.current_user)):
+    with work.connect() as c:
+        c.execute("BEGIN IMMEDIATE")
+        row = c.execute("SELECT author_id,assignee_id FROM tasks WHERE id=?", (tid,)).fetchone()
+        if not row or not can_access(u, row):
+            raise HTTPException(404, "Задачу не знайдено")
+        if not access.can_delete_task(u, row):
+            raise HTTPException(403, "Можна видалити лише створену й призначену собі задачу")
+        # Repeat the ownership check at deletion in case of a concurrent transfer.
+        condition = "" if is_admin(u) else " AND author_id=? AND assignee_id=?"
+        args = (tid,) if is_admin(u) else (tid, u["id"], u["id"])
+        if c.execute("DELETE FROM tasks WHERE id=?" + condition, args).rowcount != 1:
+            raise HTTPException(409, "Задача змінилася. Оновіть список")
+        c.execute("DELETE FROM alerts WHERE token LIKE ? OR token LIKE ?",
+                  (f"assigned:{tid}:%", f"task:{tid}:%"))
     return {"ok": True}
 
 
@@ -526,12 +695,13 @@ class CommentIn(BaseModel):
 @app.post("/api/tasks/{tid}/comments")
 async def add_comment(tid: int, data: CommentIn, u=Depends(auth.current_user)):
     task = load_task_for(u, tid)
-    cid = db.ex("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
-                (tid, u["id"], u["name"], data.text.strip(), db.now()))
-    db.ex("UPDATE tasks SET updated_at=? WHERE id=?", (db.now(), tid))
+    with work.connect() as c:
+        cid = c.execute("INSERT INTO comments(task_id,user_id,author_name,text,created_at) VALUES(?,?,?,?,?)",
+                (tid, u["id"], u["name"], data.text.strip(), db.now())).lastrowid
+        c.execute("UPDATE tasks SET updated_at=? WHERE id=?", (db.now(), tid))
     if bot:
         fire(bot.notify_comment(task, u["name"], data.text.strip(), u["id"]))
-    return db.q1("SELECT * FROM comments WHERE id=?", (cid,))
+    return work.q1("SELECT * FROM comments WHERE id=?", (cid,))
 
 
 # ---------- фронтенд ----------

@@ -12,7 +12,7 @@ from datetime import date
 
 import httpx
 
-from . import db
+from . import db, project_store
 from .config import settings
 
 log = logging.getLogger("bot")
@@ -90,7 +90,7 @@ def task_url(task_id: int) -> str | None:
 def remember_tg_user(u: dict, dm_chat_id: int | None = None):
     if not u or u.get("is_bot"):
         return
-    db.ex(
+    project_store.ex(
         """INSERT INTO tg_users(id,username,first_name,last_name,dm_chat_id,last_seen)
            VALUES(?,?,?,?,?,?)
            ON CONFLICT(id) DO UPDATE SET
@@ -102,34 +102,34 @@ def remember_tg_user(u: dict, dm_chat_id: int | None = None):
         (u["id"], u.get("username"), u.get("first_name"), u.get("last_name"), dm_chat_id, db.now()))
     # Автоприв'язка: у користувача CRM вказано @username, але ще немає Telegram ID
     if u.get("username"):
-        crm = db.q1("SELECT * FROM users WHERE tg_user_id IS NULL AND lower(tg_username)=?",
+        crm = project_store.q1("SELECT * FROM users WHERE tg_user_id IS NULL AND lower(tg_username)=?",
                     (u["username"].lower(),))
-        if crm and not db.q1("SELECT id FROM users WHERE tg_user_id=?", (u["id"],)):
-            db.ex("UPDATE users SET tg_user_id=? WHERE id=?", (u["id"], crm["id"]))
+        if crm and not project_store.q1("SELECT id FROM users WHERE tg_user_id=?", (u["id"],)):
+            project_store.ex("UPDATE users SET tg_user_id=? WHERE id=?", (u["id"], crm["id"]))
             crm["tg_user_id"] = u["id"]
             db.assign_pending_tasks(crm)
 
 
 def find_crm_user(tg_id: int | None, username: str | None) -> dict | None:
     if tg_id:
-        u = db.q1("SELECT * FROM users WHERE tg_user_id=? AND active=1", (tg_id,))
+        u = project_store.q1("SELECT * FROM users WHERE tg_user_id=? AND active=1", (tg_id,))
         if u:
             return u
     if username:
         un = username.lower()
-        u = db.q1("SELECT * FROM users WHERE lower(tg_username)=? AND active=1", (un,))
+        u = project_store.q1("SELECT * FROM users WHERE lower(tg_username)=? AND active=1", (un,))
         if u:
             return u
-        t = db.q1("SELECT id FROM tg_users WHERE lower(username)=?", (un,))
+        t = project_store.q1("SELECT id FROM tg_users WHERE lower(username)=?", (un,))
         if t:
-            return db.q1("SELECT * FROM users WHERE tg_user_id=? AND active=1", (t["id"],))
+            return project_store.q1("SELECT * FROM users WHERE tg_user_id=? AND active=1", (t["id"],))
     return None
 
 
 def dm_chat_for_user(user: dict | None) -> int | None:
     if not user or not user.get("tg_user_id"):
         return None
-    t = db.q1("SELECT dm_chat_id FROM tg_users WHERE id=?", (user["tg_user_id"],))
+    t = project_store.q1("SELECT dm_chat_id FROM tg_users WHERE id=?", (user["tg_user_id"],))
     return t["dm_chat_id"] if t else None
 
 
@@ -172,18 +172,24 @@ class TelegramBot:
                 log.error("getMe не вдався (%s), повтор через 10 с", e)
                 await asyncio.sleep(10)
         await self.api("deleteWebhook")
-        offset = int(db.kv_get("tg_offset", 0))
+        offset = int(project_store.kv_get("tg_offset", 0))
         while not self._stop:
             try:
+                from . import licensing
+                if not await asyncio.to_thread(licensing.writable):
+                    await asyncio.sleep(60)
+                    continue
                 updates = await self.api("getUpdates", offset=offset, timeout=30,
                                          allowed_updates=["message"])
                 for upd in updates:
+                    if not await asyncio.to_thread(licensing.writable):
+                        break
                     offset = upd["update_id"] + 1
                     try:
                         await self.handle_update(upd)
                     except Exception:
                         log.exception("Помилка обробки оновлення %s", upd.get("update_id"))
-                    db.kv_set("tg_offset", offset)
+                    project_store.kv_set("tg_offset", offset)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -232,7 +238,7 @@ class TelegramBot:
                 await self.send(chat_id, "Ваш Telegram ще не прив'язаний до CRM. "
                                          f"Передайте адміністратору ваш ID: <code>{sender.get('id')}</code>")
                 return
-            rows = db.q("SELECT * FROM tasks WHERE assignee_id=? AND status!='done' "
+            rows = project_store.q("SELECT * FROM tasks WHERE assignee_id=? AND status!='done' "
                         "ORDER BY COALESCE(due_date,'9999'), id LIMIT 30", (crm["id"],))
             if not rows:
                 await self.send(chat_id, "🎉 Відкритих задач немає.")
@@ -393,7 +399,7 @@ class TelegramBot:
             if w2.isdigit() and not words:
                 ids.append(int(w2))
             elif w2.lower() in ("all", "усі", "всі", "все") and not words and not ids:
-                ids = [t["id"] for t in db.q("SELECT id FROM tasks WHERE assignee_id=? AND status!='done'",
+                ids = [t["id"] for t in project_store.q("SELECT id FROM tasks WHERE assignee_id=? AND status!='done'",
                                              (crm["id"],))]
                 if not ids:
                     await self.send(chat_id, "У вас немає відкритих задач.")
@@ -424,7 +430,7 @@ class TelegramBot:
                               actor: dict, reason: str = ""):
         reason_line = f"\nПричина: {html.escape(reason)}" if reason else ""
         # новому виконавцю — в особисті
-        new_user = db.q1("SELECT * FROM users WHERE id=?", (task["assignee_id"],))
+        new_user = project_store.q1("SELECT * FROM users WHERE id=?", (task["assignee_id"],))
         dm = dm_chat_for_user(new_user)
         if dm and task["assignee_id"] != actor["id"]:
             who = html.escape(old_name)
@@ -441,7 +447,7 @@ class TelegramBot:
             await self.send(dm, "\n".join(lines) + reason_line)
         # попередньому виконавцю, якщо передав не він сам
         if old_assignee_id and old_assignee_id != actor["id"]:
-            old_user = db.q1("SELECT * FROM users WHERE id=?", (old_assignee_id,))
+            old_user = project_store.q1("SELECT * FROM users WHERE id=?", (old_assignee_id,))
             dm_old = dm_chat_for_user(old_user)
             if dm_old:
                 await self.send(dm_old, f"Задачу #{task['id']} «{html.escape(task['title'])}» передано "
@@ -464,7 +470,7 @@ class TelegramBot:
                         task.get("tg_message_id"))
 
     async def notify_assigned(self, task: dict, by_name: str):
-        assignee = db.q1("SELECT * FROM users WHERE id=?", (task["assignee_id"],)) if task.get("assignee_id") else None
+        assignee = project_store.q1("SELECT * FROM users WHERE id=?", (task["assignee_id"],)) if task.get("assignee_id") else None
         dm = dm_chat_for_user(assignee)
         if not dm:
             return
@@ -480,7 +486,7 @@ class TelegramBot:
     async def notify_comment(self, task: dict, author_name: str, text: str, author_id: int):
         if not task.get("assignee_id") or task["assignee_id"] == author_id:
             return
-        assignee = db.q1("SELECT * FROM users WHERE id=?", (task["assignee_id"],))
+        assignee = project_store.q1("SELECT * FROM users WHERE id=?", (task["assignee_id"],))
         dm = dm_chat_for_user(assignee)
         if dm:
             await self.send(dm, f"💬 Коментар до задачі #{task['id']} від {html.escape(author_name)}:\n"

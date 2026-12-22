@@ -3,6 +3,7 @@
 Запуск:  python -m uvicorn app:app --host 0.0.0.0 --port 8000
 """
 import os
+import asyncio
 import re
 import base64
 import secrets
@@ -10,16 +11,18 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from io import BytesIO
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request, HTTPException, Depends, UploadFile, File
+from fastapi import Response, FastAPI, Request, HTTPException, Depends, UploadFile, File
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from sync_engine import PartnerSyncEngine, PRICES_DIR
+from sync_engine import SyncStopped, PartnerSyncEngine, PRICES_DIR, AI_MODEL, AI_URL
+from offer_review import ReviewRequest, review
 from web_search_util import search_web, format_web_context
 from html_price_compare import (
     extract_products_from_excel,
@@ -29,8 +32,13 @@ from html_price_compare import (
     rows_to_html_report,
 )
 from bulk_text import parse_product_lines, search_bulk, bulk_rows_to_excel
+from order_import import parse_1c_pdf, parse_1c_xlsx
+import kp_export
+import brain_api
+import cms_price
 
-load_dotenv()
+if not os.getenv("CVIT_PRIMARY_ENV"):
+    load_dotenv()
 
 APP_DIR = Path(__file__).resolve().parent
 os.chdir(APP_DIR)
@@ -39,9 +47,12 @@ os.chdir(APP_DIR)
 from urllib.parse import quote
 from fastapi import Form
 from fastapi.responses import RedirectResponse
+from crm import licensing
 from crm.main import app as crm_app, crm_startup, crm_shutdown
 from crm.auth import user_from_request as crm_user_from_request
+from crm.access import can as crm_can
 from crm.config import settings as crm_settings
+import projects
 
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "admin123")
 ADMIN_USER = os.getenv("ADMIN_USER", "admin")
@@ -63,6 +74,118 @@ app.mount("/static", StaticFiles(directory=str(APP_DIR / "static")), name="stati
 # CRM задач доступна за адресою /crm/ (свій логін для кожного співробітника)
 app.mount("/crm", crm_app)
 
+# Зв'язок з 1С (BAS): довідники номенклатури й контрагентів, зіставлення товарів
+import onec
+from onec_routes import router as onec_router
+app.include_router(onec_router)
+
+
+# Пошук у кабінетах постачальників без API (Playwright, автологін з .env)
+import supplier_portals
+from crm.auth import admin_user as crm_admin_user
+app.include_router(supplier_portals.build_router(crm_admin_user))
+
+
+@app.get("/portals", response_class=HTMLResponse)
+async def portals_page(request: Request):
+    return templates.TemplateResponse(request, "portals.html", {})
+
+
+# Шаблони КП під замовників
+import kp_templates
+from kp_routes import router as kp_router
+app.include_router(kp_router)
+app.include_router(projects.router)
+
+
+@app.get("/projects")
+def projects_page(request: Request, u=Depends(projects.auth.current_user)):
+    return templates.TemplateResponse(request, "projects.html", {})
+
+
+@app.get("/sw.js")
+def worker():
+    return Response((APP_DIR / "static" / "sw.js").read_bytes(),media_type="application/javascript")
+
+
+
+def _stock_rank(stock: str) -> int:
+    t = (stock or "").lower()
+    if any(x in t for x in ("немає", "нема", "відсут", "нет", "закінч", "під замовл")):
+        return 2
+    if any(x in t for x in ("наявн", "є ", "в наявності", "склад", "достатньо", "багато")) or t.strip() in ("є", "+", "так"):
+        return 0
+    return 1
+
+
+_SKU_CACHE = {"stamp": None, "index": {}}
+_SKU_LOCK = threading.Lock()
+
+
+def _sku_index(conn) -> dict:
+    """Індекс «нормалізований артикул → товари постачальників»; перебудовується лише після оновлення прайсів."""
+    stamp = (last_sync_info.get("at"), conn.execute("SELECT COUNT(*), MAX(id) FROM products").fetchone())
+    with _SKU_LOCK:
+        if _SKU_CACHE["stamp"] != stamp:
+            idx = {}
+            for r in conn.execute("SELECT sku,name,site_name,price,in_stock,url FROM products WHERE IFNULL(sku,'') <> ''"):
+                idx.setdefault(onec.norm_sku(r[0]), []).append(r)
+            _SKU_CACHE.update(stamp=stamp, index=idx)
+        return _SKU_CACHE["index"]
+
+
+def _supplier_offers(items: list, per_item: int = 6) -> list:
+    """Для кожної позиції — пропозиції з прайсів постачальників: за артикулом, артикулом у назві, схожою назвою."""
+    conn = engine._connect()
+    try:
+        by_sku = _sku_index(conn)
+        out = []
+        for p in items:
+            sku_n = onec.norm_sku(p.get("sku"))
+            seen, offers = set(), []
+
+            def add(r, how):
+                key = (r[2], r[0], r[1])
+                if key in seen:
+                    return
+                seen.add(key)
+                offers.append({"sku": r[0] or "", "name": r[1] or "", "site": r[2] or "", "price": float(r[3] or 0),
+                               "stock": r[4] or "", "url": r[5] or "", "how": how})
+
+            for r in by_sku.get(sku_n, []) if sku_n else []:
+                add(r, "артикул")
+            raw_sku = str(p.get("sku") or "").strip()
+            if len(offers) < per_item and len(sku_n) >= 5 and raw_sku.isascii():
+                # вбудований LIKE SQLite (без Python-функції) — швидкий і нечутливий до регістру для латиниці
+                for r in conn.execute("SELECT sku,name,site_name,price,in_stock,url FROM products "
+                                      "WHERE name LIKE ? LIMIT 20", (f"%{raw_sku}%",)):
+                    add(r, "артикул у назві")
+            if not offers and p.get("name"):  # схожі назви — лише якщо за артикулом нічого немає
+                for r in engine.search_product(str(p.get("name")), limit=per_item):
+                    add(r, "схожа назва")
+            order = {"артикул": 0, "артикул у назві": 1, "схожа назва": 2}
+            offers.sort(key=lambda o: (order[o["how"]], _stock_rank(o["stock"]), o["price"] <= 0, o["price"]))
+            out.append(offers[:per_item])
+        return out
+    finally:
+        conn.close()
+
+
+@app.post("/api/supplier-check")
+async def api_supplier_check(request: Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Невірний JSON"})
+    items = [p for p in (body.get("items") or [])[:300] if isinstance(p, dict)]
+    import asyncio as _aio
+    return {"ok": True, "results": await _aio.to_thread(_supplier_offers, items)}
+
+
+@app.get("/templates", response_class=HTMLResponse)
+async def templates_page(request: Request):
+    return templates.TemplateResponse(request, "kp_templates.html", {})
+
 
 @app.get("/crm", include_in_schema=False)
 async def crm_redirect():
@@ -76,14 +199,31 @@ _OPEN_PATHS = ("/crm/", "/static/")
 @app.middleware("http")
 async def require_crm_login(request: Request, call_next):
     path = request.url.path
+    if path == "/sw.js":
+        return await call_next(request)
+    who = await asyncio.to_thread(crm_user_from_request, request) if not path.startswith(_OPEN_PATHS) else None
+    if who:
+        # Share this request's validated identity with FastAPI dependencies only.
+        request.state.crm_user = who
+        rights = who["rights"]
+        if (not rights["chat"] and path.startswith(("/api/projects/chat", "/api/projects/groups"))) or (
+            not rights["customers"] and (path == "/clients" or path.startswith("/api/projects/client"))
+        ):
+            return JSONResponse(status_code=403, content={"detail":"Доступ обмежено адміністратором"})
+    if who and not crm_can(who, "manage_projects") and path not in ("/","/crm","/projects","/projects/") and not (path == "/api/projects" or path.startswith("/api/projects/")):
+        return JSONResponse(status_code=403, content={"detail":"Для монтажника доступні задачі й проєкти"})
+    if who and (path.startswith("/admin") or path in ("/templates","/portals")) and not crm_can(who, "administer"):
+        return JSONResponse(status_code=403,content={"detail":"Лише для адміністратора"})
     if (crm_settings.PROTECT_SITE and path not in ("/", "/crm", "/favicon.ico")
             and not path.startswith(_OPEN_PATHS)
-            and not crm_user_from_request(request)):
+            and not who):
         if path.startswith("/api/") or request.method != "GET":
             return JSONResponse(status_code=401, content={"ok": False, "message": "Увійдіть у CVIT CRM"})
         return RedirectResponse("/crm/?next=" + quote(path))
     return await call_next(request)
 
+
+app.middleware("http")(licensing.guard)
 
 @app.get("/", include_in_schema=False)
 async def root():
@@ -93,19 +233,39 @@ async def root():
 @app.on_event("startup")
 async def _crm_start():
     await crm_startup()
+    from crm import catalog_store
+    await asyncio.to_thread(catalog_store.init, engine)
+    onec.start_auto_sync()
+    app.state.catalog = engine
+    app.state.maintenance = asyncio.create_task(projects.maintain())
+    from crm.monitoring import Monitor
+    crm_app.state.monitor = Monitor(lambda: (last_sync_info, _sync_lock.locked()))
+    app.state.monitor_task = asyncio.create_task(crm_app.state.monitor.run())
 
 
 @app.on_event("shutdown")
 async def _crm_stop():
+    app.state.monitor_task.cancel()
+    await asyncio.gather(app.state.monitor_task, return_exceptions=True)
+    _sync_stop.set()
+    worker = getattr(app.state, "price_worker", None)
+    if worker is not None:
+        await asyncio.to_thread(worker.join)
+        app.state.price_worker = None
+    app.state.maintenance.cancel()
+    await asyncio.gather(app.state.maintenance,return_exceptions=True)
     await crm_shutdown()
 security = HTTPBasic()
 engine = PartnerSyncEngine()
 last_sync_info = {"ok": None, "message": "Ще не синхронізовано", "at": None, "products": 0}
 _sync_lock = threading.Lock()
+_sync_stop = threading.Event()
 
 
 def run_sync(source: str = "manual") -> dict:
     global last_sync_info
+    if not licensing.writable():
+        return {"ok": False, "message": "Лише перегляд"}
     if not _sync_lock.acquire(blocking=False):
         return {
             "ok": False,
@@ -113,21 +273,29 @@ def run_sync(source: str = "manual") -> dict:
             "products": last_sync_info.get("products") or 0,
         }
     try:
-        engine._load_all_prices()
+        failures = engine._load_all_prices(stop=_sync_stop)
+        projects.observe(engine)
+        message = "Збережено попередні прайси: " + ", ".join(failures) if failures else f"OK ({source})"
+        if failures:
+            projects.sync_alert(message)
         count = engine.count_products()
         last_sync_info = {
-            "ok": True,
-            "message": f"OK ({source})",
+            "ok": not failures,
+            "failed": list(failures),
+            "message": message,
             "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "products": count,
         }
         return {
-            "ok": True,
-            "message": f"Готово. У базі {count} товарів.",
+            "ok": not failures,
+            "message": message if failures else f"Готово. У базі {count} товарів.",
             "products": count,
             "at": last_sync_info["at"],
         }
+    except SyncStopped:
+        return {"ok": False, "message": "Оновлення зупинено разом із сервером"}
     except Exception as e:
+        projects.sync_alert("Не вдалося оновити прайси")
         last_sync_info = {
             "ok": False,
             "message": str(e),
@@ -140,19 +308,20 @@ def run_sync(source: str = "manual") -> dict:
 
 
 def _auto_sync_loop(interval_sec: int):
-    time.sleep(45)
-    while True:
+    delay = 45
+    while not _sync_stop.wait(delay):
         try:
             print("[auto-sync] старт…")
             run_sync(source="auto")
             print(f"[auto-sync] {last_sync_info}")
         except Exception as e:
             print(f"[auto-sync] помилка: {e}")
-        time.sleep(interval_sec)
+        delay = interval_sec
 
 
 @app.on_event("startup")
 def _start_auto_sync():
+    _sync_stop.clear()
     try:
         hours = float(os.getenv("SYNC_INTERVAL_HOURS", "6") or "6")
     except ValueError:
@@ -161,7 +330,8 @@ def _start_auto_sync():
         print("[auto-sync] вимкнено (SYNC_INTERVAL_HOURS<=0)")
         return
     sec = max(300, int(hours * 3600))
-    threading.Thread(target=_auto_sync_loop, args=(sec,), daemon=True).start()
+    app.state.price_worker = threading.Thread(target=_auto_sync_loop, args=(sec,), name="price-sync", daemon=False)
+    app.state.price_worker.start()
     print(f"[auto-sync] увімкнено, інтервал {hours} год")
 
 
@@ -186,7 +356,7 @@ def _rows_to_results(rows):
             "name": name or "",
             "site": site or "",
             "price": float(price or 0),
-            "stock": stock or "",
+            "stock": str(stock if stock is not None else ""),
             "url": url or "",
             "chars": chars or "",
         })
@@ -194,7 +364,7 @@ def _rows_to_results(rows):
 
 
 @app.get("/search", response_class=HTMLResponse)
-async def index(request: Request):
+def index(request: Request):
     count = 0
     try:
         count = engine.count_products()
@@ -212,6 +382,7 @@ async def index(request: Request):
             "product_count": count,
             "ai_enabled": bool(engine.ai_key),
             "partner_sites": PARTNER_SITES,
+            "brain_enabled": brain_api.configured(),
             "page_size": PAGE_SIZE,
             "max_results": MAX_RESULTS,
             "sites": sites,
@@ -219,6 +390,18 @@ async def index(request: Request):
             "sync_interval": float(os.getenv("SYNC_INTERVAL_HOURS", "6") or "6"),
         },
     )
+
+
+@app.get("/api/brain/product")
+def brain_product(request: Request, sku: str = ""):
+    from crm.auth import current_user
+    from crm.access import manager
+    manager(current_user(request))
+    try:
+        product = brain_api.lookup(sku)
+    except brain_api.BrainError as exc:
+        raise HTTPException(502, str(exc)) from None
+    return JSONResponse(product, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/search")
@@ -230,6 +413,8 @@ async def api_search(
     in_stock: int = 0,
     price_min: float = 0,
     price_max: float = 0,
+    compare: bool = False,
+    stock_filter: Literal["", "low", "out", "unknown"] = "",
 ):
     q = (q or "").strip()
     page = max(1, int(page or 1))
@@ -244,21 +429,30 @@ async def api_search(
         pmax = float(price_max or 0)
     except (TypeError, ValueError):
         pmax = 0
-    rows = engine.search_product(
+    rows = await asyncio.to_thread(engine.search_product,
         q,
         limit=MAX_RESULTS,
         price_min=pmin,
         price_max=pmax,
         site=(site or "").strip() or None,
         in_stock_only=bool(int(in_stock or 0)),
+        stock_filter=stock_filter,
     )
-    all_results = _rows_to_results(rows)
-    total = len(all_results)
+    if compare:
+        all_results = _rows_to_results(rows)
+        from model_index import comparison_groups
+        groups = comparison_groups(q, all_results)
+        pages = (len(groups) + limit - 1) // limit
+        page = min(page, pages or 1)
+        selected = groups[(page-1)*limit:page*limit]
+        return dict(query=q, count=len(all_results), page=page, page_size=limit,
+                    total_pages=pages, results=[item for group in selected for item in group])
+    total = len(rows)
     total_pages = max(1, (total + limit - 1) // limit) if total else 0
     if page > total_pages and total_pages:
         page = total_pages
     start = (page - 1) * limit
-    chunk = all_results[start:start + limit]
+    chunk = _rows_to_results(rows[start:start + limit])
     return {
         "query": q,
         "count": total,
@@ -269,8 +463,23 @@ async def api_search(
     }
 
 
+@app.post("/api/search-file")
+async def search_file(file: UploadFile = File(...), site: str = "", price_min: float = 0,
+                      price_max: float = 0, in_stock: int = 0,
+                      stock_filter: Literal["", "low", "out", "unknown"] = ""):
+    import file_search
+    data = await file.read(file_search.MAX_BYTES + 1)
+    try:
+        return await asyncio.to_thread(
+            file_search.search, data, Path(file.filename or "").suffix.lower(), engine,
+            site=site.strip() or None, price_min=price_min, price_max=price_max,
+            in_stock_only=bool(in_stock), stock_filter=stock_filter)
+    except file_search.DocumentError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
 @app.get("/api/sites")
-async def api_sites():
+def api_sites():
     try:
         sites = engine.list_sites()
     except Exception:
@@ -279,7 +488,7 @@ async def api_sites():
 
 
 @app.get("/api/product")
-async def api_product(sku: str = "", name: str = "", site: str = ""):
+def api_product(sku: str = "", name: str = "", site: str = ""):
     prod = engine.get_product(sku=sku or "", name=name or "", site=site or "")
     if not prod:
         return JSONResponse(status_code=404, content={"ok": False, "error": "Не знайдено"})
@@ -287,7 +496,7 @@ async def api_product(sku: str = "", name: str = "", site: str = ""):
 
 
 @app.get("/api/ai-search")
-async def api_ai_search(q: str = ""):
+def api_ai_search(q: str = ""):
     q = (q or "").strip()
     if not q:
         return {"ok": False, "text": "Введіть запит", "results": [], "count": 0}
@@ -332,6 +541,46 @@ async def api_ai_search(q: str = ""):
         return {"ok": False, "text": f"Помилка ШІ: {e}", "results": results[:PAGE_SIZE], "count": len(results)}
 
 
+@app.get("/api/web-search")
+async def api_web_search(q: str = "", parse: int = 1):
+    """Пошук в інтернеті: Google + Google Shopping + магазини UA (Serper), DuckDuckGo, ціни зі сторінок; порівняння з каталогом."""
+    import asyncio
+    import web_sources
+    q = (q or "").strip()
+    if len(q) < 2:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Введіть, що шукати"})
+    res, catalog = await asyncio.gather(
+        asyncio.to_thread(web_sources.web_search, q, bool(parse)),
+        asyncio.to_thread(engine.search_product, q, 5),
+    )
+    ours = _rows_to_results(catalog)
+    st = res.get("stats")
+    uah = lambda v: f"{v:,.0f}".replace(",", " ")
+    lines = []
+    if st:
+        cheapest = res["priced"][0]
+        lines.append(f"В інтернеті знайдено {st['count']} пропозицій з ціною: від {uah(st['min'])} до {uah(st['max'])} грн, "
+                     f"медіана {uah(st['median'])} грн. Найдешевше — {cheapest.get('shop') or cheapest.get('domain')}.")
+    else:
+        lines.append("Цін у видачі не знайдено — дивіться посилання нижче.")
+    priced_ours = [r for r in ours if r["price"] > 0]
+    if priced_ours:
+        best = min(priced_ours, key=lambda r: r["price"])
+        line = f"У нашому каталозі: від {uah(best['price'])} грн ({best['site']})."
+        if st and st["median"]:
+            diff = (st["median"] - best["price"]) / st["median"] * 100
+            line += f" Це на {abs(diff):.0f}% {'нижче' if diff >= 0 else 'вище'} медіани в інтернеті."
+        lines.append(line)
+    if not res.get("serper"):
+        lines.append("Додайте SERPER_API_KEY у .env, щоб шукати через Google і Google Shopping (зараз лише DuckDuckGo).")
+    return {"ok": True, "summary": " ".join(lines), **res, "catalog": ours}
+
+
+@app.post("/api/offer-review")
+def api_offer_review(data: ReviewRequest):
+    return review(data, engine.ai_key, AI_URL, AI_MODEL)
+
+
 @app.post("/api/chat")
 async def api_chat(request: Request):
     if not engine.ai_key:
@@ -342,10 +591,10 @@ async def api_chat(request: Request):
         return {"ok": False, "reply": "Невірний запит"}
     message = (body.get("message") or "").strip()
     history = body.get("history") or []
-    clarify = body.get("clarify", True)
+    clarify = bool(body.get("clarify", False))
     if not message:
         return {"ok": False, "reply": "Напишіть повідомлення"}
-    rows = engine.search_product(message, limit=12)
+    rows = engine.search_product(message, limit=12) or engine.search_product(message, limit=12, soft=True)
     catalog = ""
     if rows:
         catalog = "\n".join(
@@ -367,58 +616,27 @@ async def api_chat(request: Request):
         )
 
     if clarify:
-        mode_block = """=== РЕЖИМ ПІДБОРУ (з уточненнями) ===
-Якщо користувач шукає товар приблизно / не знає точну модель (напр. «якась камера», «під двір», «недорогу IP»):
-1) НЕ сип одразу довгий список моделей.
-2) Задай 1–3 уточнювальні питання ЗА РАЗ.
-3) До КОЖНОГО питання одразу дай підказку варіантів (що буває і навіщо).
-4) Коли вже є відповіді в історії діалогу — врахуй їх і звужуй вибір.
-5) Коли параметрів достатньо — запропонуй 2–4 варіанти з нашого каталогу (якщо є) або типові рекомендації + посилання на партнерів/відкриті джерела.
-
-Для КАМЕР відеоспостереження типовий чекліст питань (бери по 1–3 за раз, не всі одразу):
-• Де ставити? — вулиця / приміщення / піддашок
-• Тип сигналу? — IP (мережа) / HDCVI-AHD (по коаксіалу) / Wi-Fi
-• Роздільність? — 2 Мп (Full HD) / 4 Мп / 5–8 Мп (детальніше, дорожче)
-• Форма корпусу? — циліндр (bullet) / купол (dome) / міні / PTZ (поворотна)
-• Кріплення? — стеля / стіна / кут / на стовп (часто залежить від кронштейна)
-• Живлення? — 12 В окремим БЖ / PoE (по одному кабелю з даними)
-• Ніч? — ІЧ 20–30 м / 40–50+ м / з мікрофоном / з карткою SD
-• Бюджет? — економ / середній / топ
-
-Для ІНШИХ товарів (реєстратор, інвертор, ноутбук…) — аналогічно: питай ключові параметри і одразу пояснюй варіанти.
-
-=== ВІДПОВІДЬ ===
-Структура, якщо ще мало даних:
-- 1 речення розуміння задачі
-- 1–3 питання з підказками варіантів
-- (опційно) що підготувати до наступної відповіді
-
-Якщо даних уже достатньо:
-- короткий висновок «вам підійде…»
-- 2–4 рекомендації
-- що купити в комплекті (кабель, БЖ, реєстратор), якщо доречно"""
+        mode_block = """РЕЖИМ: можна одне уточнення.
+- Спершу одразу дай 2–3 конкретні варіанти (з каталогу, якщо є збіги), зробивши розумні припущення.
+- Лише в кінці, ОДНИМ коротким рядком, можеш поставити ОДНЕ питання, якщо без нього вибір справді неточний
+  (напр. «Камера потрібна на вулицю чи в приміщення?»). Ніколи не став кілька питань."""
     else:
-        mode_block = """=== РЕЖИМ БЕЗ УТОЧНЕНЬ ===
-Користувач увімкнув режим без уточнювальних питань. 
-1) НЕ задавай жодних питань у відповіді.
-2) Одразу дай конкретні варіанти / рекомендації на основі того, що вже відомо з повідомлення та історії.
-3) Якщо даних мало — зроби розумні типові припущення (наприклад для «камера на двір»: IP, 4 Мп, bullet, PoE, вулиця) і одразу запропонуй 2–4 варіанти.
-4) Коротко поясни, на які припущення спираєшся (1 речення), і дай рекомендації.
-5) Якщо в каталозі є збіги — покажи їх (назва, ціна, наявність).
+        mode_block = """РЕЖИМ: без питань.
+- Не став жодних питань. Зроби розумні типові припущення й одразу дай 2–3 конкретні варіанти."""
 
-=== ВІДПОВІДЬ ===
-- короткий висновок «вам підійде…» (з припущеннями, якщо треба)
-- 2–4 рекомендації з каталогу або типові
-- що купити в комплекті, якщо доречно
-- без питань"""
-
-    prompt = f"""Ти консультант з продажів компанії ЦВіТ (відеонагляд, енергетика, IT).
-Відповідай українською, коротко і по суті.
+    prompt = f"""Ти консультант з продажів компанії ЦВіТ (відеонагляд, енергетика, мережі, IT). Відповідай українською.
 
 {mode_block}
 
-Якщо в каталозі є збіги — спочатку покажи їх (назва, ціна, наявність).
-Ціни з інтернету НЕ видавай як наші оптові. Наявність на складі не вигадуй.
+ФОРМАТ ВІДПОВІДІ — коротко, до 8 рядків, без вступів і без довгих пояснень:
+1) Одне речення: що підійде (і на яке припущення спираєшся, якщо запит неточний).
+2) 2–3 варіанти списком: назва — ціна — наявність — постачальник (з каталогу ЦВіТ, якщо є).
+3) За потреби один рядок «Ще знадобиться: …» (кабель, БЖ, реєстратор, кріплення).
+
+Правила:
+- Ціни й наявність бери ТІЛЬКИ з каталогу ЦВіТ нижче. Ціни з інтернету не видавай за наші.
+- Якщо в каталозі нічого схожого немає — так і скажи одним рядком і назви, що шукати (тип, бренд, характеристики).
+- Без технічних лекцій і переліків характеристик, лише те, що допомагає вибрати.
 
 === КОНТЕКСТ ===
 Історія діалогу:
@@ -426,14 +644,12 @@ async def api_chat(request: Request):
 
 Повідомлення зараз: «{message}»
 
-1) Каталог ЦВіТ:
+Каталог ЦВіТ (знайдено за запитом):
 {catalog or "немає прямих збігів"}
 
-2) Партнери: {sites}
-
-3) {web_ctx}
+{web_ctx}
 """
-    reply = engine._ask_ai(prompt, max_tokens=900)
+    reply = engine._ask_ai(prompt, max_tokens=600)
     if not reply:
         return {"ok": False, "reply": "Не вдалося отримати відповідь від ШІ."}
     return {"ok": True, "reply": reply}
@@ -471,7 +687,7 @@ async def api_photo_search(file: UploadFile = File(...)):
 
 
 @app.get("/api/ai-status")
-async def api_ai_status():
+def api_ai_status():
     if not engine.ai_key:
         return {"enabled": False, "message": "AI_API_KEY не задано"}
     try:
@@ -486,7 +702,7 @@ async def admin_page(request: Request, _: str = Depends(require_admin)):
     count = engine.count_products()
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
-    files = sorted([f.name for f in prices_path.iterdir() if f.suffix.lower() in (".xlsx", ".xml")])
+    files = sorted([f.name for f in prices_path.iterdir() if f.suffix.lower() in (".xlsx", ".xlsm", ".xml")])
     return templates.TemplateResponse(request, "admin.html", {
         "product_count": count, "files": files, "prices_dir": str(prices_path),
         "ai_enabled": bool(engine.ai_key),
@@ -495,7 +711,7 @@ async def admin_page(request: Request, _: str = Depends(require_admin)):
 
 @app.post("/admin/sync")
 async def admin_sync(_: str = Depends(require_admin)):
-    result = run_sync(source="admin")
+    result = await asyncio.to_thread(run_sync, source="admin")
     if not result.get("ok"):
         return JSONResponse(status_code=500, content=result)
     return result
@@ -513,17 +729,19 @@ async def api_sync_status():
         "at": last_sync_info.get("at"),
         "products": last_sync_info.get("products") or 0,
         "interval_hours": hours,
+        "brain": getattr(engine, "brain_status", ""),
     }
 
 
 @app.get("/api/export")
-async def api_export(
+def api_export(
     q: str = "",
     site: str = "",
     in_stock: int = 0,
     price_min: float = 0,
     price_max: float = 0,
     limit: int = 500,
+    stock_filter: Literal["", "low", "out", "unknown"] = "",
 ):
     """Експорт результатів пошуку в Excel (.xlsx)."""
     q = (q or "").strip()
@@ -542,6 +760,7 @@ async def api_export(
         price_max=pmax,
         site=(site or "").strip() or None,
         in_stock_only=bool(int(in_stock or 0)),
+        stock_filter=stock_filter,
     )
     from openpyxl import Workbook
     from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
@@ -626,6 +845,13 @@ async def api_export_selected(request: Request):
     customer = (body.get("customer") or "").strip() or "________________"
     note = (body.get("note") or "").strip()
     proposal_no = (body.get("number") or "").strip()
+    tpl = None
+    if body.get("template_id"):
+        try:
+            tpl = kp_templates.get_template(int(body.get("template_id")))
+        except (TypeError, ValueError):
+            tpl = None
+    tpl = tpl or {}
     # кількість за замовчуванням 1, можна передати qty в items
     vat_rate = 0.20  # ПДВ 20%
 
@@ -649,11 +875,19 @@ async def api_export_selected(request: Request):
     header_fill = PatternFill("solid", fgColor="D9E2F3")
     total_fill = PatternFill("solid", fgColor="C6EFCE")
     section_fill = PatternFill("solid", fgColor="FFF2CC")
-    blue_font = Font(name="Arial", size=11, bold=True, color="1F4E79")
+    accent = tpl.get("accent") or "1F4E79"
+    blue_font = Font(name="Arial", size=11, bold=True, color=accent)
     title_font = Font(name="Arial", size=16, bold=True)
     normal = Font(name="Arial", size=10)
     bold = Font(name="Arial", size=10, bold=True)
     small = Font(name="Arial", size=9)
+
+    # друк: на одну сторінку завширшки, А4 книжкова
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.page_setup.orientation = "portrait"
 
     # Ширини колонок: A №  B Назва  C К-сть  D Од.  E Ціна  F Сума
     widths = {"A": 5, "B": 55, "C": 8, "D": 10, "E": 12, "F": 14}
@@ -678,6 +912,21 @@ async def api_export_selected(request: Request):
         "Тел./факс (032) 233-86-32\n"
         "www.cvt.com.ua, sales@cvt.com.ua"
     )
+    if tpl.get("header_left"):
+        left = tpl["header_left"]
+    if tpl.get("header_right"):
+        right = tpl["header_right"]
+    logo = kp_templates.logo_path(tpl)
+    if logo:
+        try:
+            from openpyxl.drawing.image import Image as _XLImage
+            img = _XLImage(logo)
+            ratio = 60 / max(1, img.height)
+            img.height, img.width = 60, int(img.width * ratio)
+            ws.add_image(img, "A1")
+            left = ""  # логотип замість лівого блоку
+        except Exception as e:
+            print(f"[КП] логотип не вставлено: {e}")
     ws["A1"] = left
     ws["D1"] = right
     ws["A1"].font = small
@@ -687,10 +936,10 @@ async def api_export_selected(request: Request):
 
     # Лінія
     for col in range(1, 7):
-        ws.cell(5, col).border = Border(bottom=Side(style="medium", color="1F4E79"))
+        ws.cell(5, col).border = Border(bottom=Side(style="medium", color=accent))
 
     ws.merge_cells("A7:F7")
-    ws["A7"] = "Комерційна пропозиція"
+    ws["A7"] = tpl.get("title") or "Комерційна пропозиція"
     ws["A7"].font = title_font
     ws["A7"].alignment = Alignment(horizontal="center")
 
@@ -706,21 +955,26 @@ async def api_export_selected(request: Request):
     ws["A8"].font = Font(name="Arial", size=11)
     ws["A8"].alignment = Alignment(horizontal="center")
 
-    ws["A10"] = "Замовник:"
-    ws["A10"].font = bold
-    ws.merge_cells("B10:F10")
-    ws["B10"] = customer
-    ws["B10"].font = normal
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+    from openpyxl.cell.text import InlineFont
+    ws.merge_cells("A10:F10")
+    ws["A10"] = CellRichText(TextBlock(InlineFont(rFont="Arial", sz=10, b=True), "Замовник: "),
+                             TextBlock(InlineFont(rFont="Arial", sz=10), customer))
 
+    r_ = 11
     if note:
-        ws["A11"] = "Примітка:"
-        ws["A11"].font = bold
-        ws.merge_cells("B11:F11")
-        ws["B11"] = note
-        ws["B11"].font = normal
-        header_row = 13
-    else:
-        header_row = 12
+        ws.merge_cells(start_row=r_, start_column=1, end_row=r_, end_column=6)
+        ws.cell(r_, 1, CellRichText(TextBlock(InlineFont(rFont="Arial", sz=10, b=True), "Примітка: "),
+                                    TextBlock(InlineFont(rFont="Arial", sz=10), note)))
+        r_ += 1
+    if tpl.get("intro"):
+        ws.merge_cells(start_row=r_, start_column=1, end_row=r_, end_column=6)
+        c = ws.cell(r_, 1, tpl["intro"])
+        c.font = normal
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[r_].height = max(15, 15 * (tpl["intro"].count("\n") + 1 + len(tpl["intro"]) // 110))
+        r_ += 1
+    header_row = r_ + 1
 
     # Заголовки таблиці
     headers = ["№", "Назва", "К-сть", "Од. вим.", "Ціна, грн.", "Сума, грн."]
@@ -752,18 +1006,12 @@ async def api_export_selected(request: Request):
             markup = float(p.get("markup") or 0)
         except (TypeError, ValueError):
             markup = 0.0
-        # ціна для клієнта: явна client_price або база + націнка %
-        if p.get("client_price") not in (None, ""):
-            try:
-                price = float(p.get("client_price"))
-            except (TypeError, ValueError):
-                price = round(base * (1 + markup / 100.0), 2)
-        else:
-            price = round(base * (1 + markup / 100.0), 2)
+        # ціна для клієнта: фіксована → роздріб − знижка → закупка + націнка
+        price = kp_templates.client_price(p, tpl)
         line_sum = round(qty * price, 2)
         grand_total += line_sum
 
-        values = [i, name, qty, "шт", price, line_sum]
+        values = [i, name, qty, p.get("unit") or "шт", price, line_sum]
         for col, val in enumerate(values, 1):
             cell = ws.cell(row, col, val)
             cell.font = normal
@@ -817,11 +1065,21 @@ async def api_export_selected(request: Request):
     cell_vat.number_format = "#,##0.00"
     row += 2
 
+    if tpl.get("terms"):
+        ws.cell(row, 1, "Умови:").font = bold
+        row += 1
+        ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=6)
+        c = ws.cell(row, 1, tpl["terms"])
+        c.font = normal
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[row].height = max(15, 15 * (tpl["terms"].count("\n") + 1 + len(tpl["terms"]) // 110))
+        row += 2
+
     ws.cell(row, 1, "Виписав:")
     ws.cell(row, 1).font = normal
     row += 2
     ws.merge_cells(start_row=row, start_column=1, end_row=row, end_column=3)
-    ws.cell(row, 1, 'ПП "Центр високих інформаційних технологій"')
+    ws.cell(row, 1, tpl.get("signature") or 'ПП "Центр високих інформаційних технологій"')
     ws.cell(row, 1).font = small
     ws.merge_cells(start_row=row, start_column=4, end_row=row, end_column=6)
     ws.cell(row, 4, "________________________")
@@ -830,8 +1088,9 @@ async def api_export_selected(request: Request):
 
     # Другий аркуш — деталі з постачальниками (внутрішній)
     ws2 = wb.create_sheet("Деталі (внутрішнє)")
-    ws2.append(["№", "Назва", "Артикул", "К-сть", "Ціна", "Сума", "Наявність", "Постачальник", "Посилання"])
-    for col in range(1, 10):
+    ws2.append(["№", "Назва", "Артикул", "Код 1С", "К-сть", "Закупка", "Роздріб", "Знижка %", "Ціна клієнту",
+                "Сума", "Маржа", "Наявність", "Постачальник", "Посилання"])
+    for col in range(1, 15):
         ws2.cell(1, col).font = bold
         ws2.cell(1, col).fill = header_fill
     for i, p in enumerate(items, 1):
@@ -845,18 +1104,24 @@ async def api_export_selected(request: Request):
             price = float(p.get("price") or 0)
         except (TypeError, ValueError):
             price = 0
+        cp = kp_templates.client_price(p, tpl)
         ws2.append([
             i,
             p.get("name") or "",
             p.get("sku") or "",
+            p.get("code") or "",
             qty,
             price,
-            round(qty * price, 2),
+            float(p.get("retail") or 0) or "",
+            p.get("discount_pct") if p.get("discount_pct") not in (None, "") and float(p.get("retail") or 0) > 0 else "",
+            cp,
+            round(qty * cp, 2),
+            round(qty * (cp - price), 2) if price else "",
             p.get("stock") or "",
             p.get("site") or "",
             p.get("url") or "",
         ])
-    for col, w in enumerate([5, 50, 16, 8, 12, 12, 16, 14, 30], 1):
+    for col, w in enumerate([5, 50, 16, 12, 8, 12, 12, 9, 12, 12, 12, 16, 14, 30], 1):
         ws2.column_dimensions[get_column_letter(col)].width = w
 
     buf = BytesIO()
@@ -864,6 +1129,11 @@ async def api_export_selected(request: Request):
     buf.seek(0)
     stamp = _dt.now().strftime("%Y%m%d_%H%M")
     ascii_name = f"KP_CVIT_{stamp}.xlsx"
+    if body.get("customer_ref"):
+        from crm import customers
+        summary = dict(number=no_str, title=ws["A7"].value, total=grand_total)
+        await asyncio.to_thread(customers.record_quote, body["customer_ref"], summary,
+                                "Excel", crm_user_from_request(request))
     return StreamingResponse(
         buf,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -892,7 +1162,13 @@ async def api_export_1c(request: Request):
     wb = Workbook()
     ws = wb.active
     ws.title = "1C"
-    headers = ["Артикул", "Назва", "Кількість", "Ціна", "Сума", "Од.", "Постачальник"]
+    headers = ["Артикул", "Назва", "Кількість", "Ціна", "Сума", "Од.", "Постачальник",
+               "Код 1С", "Артикул 1С", "Назва в 1С", "Статус 1С"]
+    items = [p for p in items if isinstance(p, dict)]
+    matches = onec.match_items(items) if onec.enabled() else [None] * len(items)
+    status_txt = {"linked": "є в 1С", "sku": "є в 1С (артикул)", "name": "є в 1С (назва)",
+                  "ambiguous": "кілька збігів — перевірити", "new": "НОВИЙ — немає в 1С"}
+    new_fill = PatternFill("solid", fgColor="FFF2CC")
     ws.append(headers)
     header_font = Font(bold=True, color="FFFFFF")
     fill = PatternFill("solid", fgColor="1A6FD4")
@@ -907,9 +1183,7 @@ async def api_export_1c(request: Request):
         cell.font = header_font
         cell.fill = fill
         cell.alignment = Alignment(horizontal="center")
-    for p in items:
-        if not isinstance(p, dict):
-            continue
+    for p, m in zip(items, matches):
         try:
             qty = float(p.get("qty") or 1) or 1
         except (TypeError, ValueError):
@@ -922,13 +1196,7 @@ async def api_export_1c(request: Request):
             markup = float(p.get("markup") or 0)
         except (TypeError, ValueError):
             markup = 0.0
-        if p.get("client_price") not in (None, ""):
-            try:
-                price = float(p.get("client_price"))
-            except (TypeError, ValueError):
-                price = round(base * (1 + markup / 100.0), 2)
-        else:
-            price = round(base * (1 + markup / 100.0), 2)
+        price = kp_templates.client_price(p)
         ws.append([
             p.get("sku") or "",
             p.get("name") or "",
@@ -937,17 +1205,38 @@ async def api_export_1c(request: Request):
             round(qty * price, 2),
             "шт",
             p.get("site") or "",
+            *(((m or {}).get("onec") or {}).get(k, "") for k in ("code", "sku", "name")),
+            status_txt.get((m or {}).get("status"), "") if m else "1С не підключено",
         ])
-    for row in ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=7):
+        if m and m.get("status") in ("new", "ambiguous"):
+            for c in ws[ws.max_row]:
+                c.fill = new_fill
+    for row in ws.iter_rows(min_row=1, max_row=ws.max_row, max_col=len(headers)):
         for cell in row:
             cell.border = thin
-    for col, w in enumerate([18, 55, 10, 12, 12, 8, 16], 1):
-        ws.column_dimensions[chr(64 + col) if col < 27 else "A"].width = w
     from openpyxl.utils import get_column_letter
-    for i, w in enumerate([18, 55, 10, 12, 12, 8, 16], 1):
+    for i, w in enumerate([18, 55, 10, 12, 12, 8, 16, 12, 16, 45, 24], 1):
         ws.column_dimensions[get_column_letter(i)].width = w
-    ws.auto_filter.ref = f"A1:G{ws.max_row}"
+    ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{ws.max_row}"
     ws.freeze_panes = "A2"
+
+    # Реквізити пропозиції та покупець з 1С — окремим аркушем, щоб таблиця товарів лишалась «чистою» для імпорту
+    buyer = onec.get_partner(body.get("customer_ref") or "") if onec.enabled() else None
+    req = wb.create_sheet("Реквізити")
+    for row in [
+        ("Покупець", (buyer or {}).get("name") or body.get("customer") or ""),
+        ("Код покупця в 1С", (buyer or {}).get("code") or ""),
+        ("ЄДРПОУ / ІПН", (buyer or {}).get("edrpou") or (buyer or {}).get("ipn") or ""),
+        ("Статус покупця", ("є в 1С" if buyer else ("НОВИЙ — немає в 1С" if body.get("customer") else ""))),
+        ("№ пропозиції", body.get("number") or ""),
+        ("Дата", _dt.now().strftime("%d.%m.%Y")),
+        ("Позицій нових (немає в 1С)", sum(1 for m in matches if m and m.get("status") == "new")),
+    ]:
+        req.append(row)
+    for c in req["A"]:
+        c.font = Font(bold=True)
+    req.column_dimensions["A"].width = 30
+    req.column_dimensions["B"].width = 50
 
     buf = BytesIO()
     wb.save(buf)
@@ -961,7 +1250,7 @@ async def api_export_1c(request: Request):
 
 
 @app.get("/api/nomenclature")
-async def api_nomenclature(
+def api_nomenclature(
     q: str = "",
     page: int = 1,
     limit: int = 50,
@@ -980,8 +1269,13 @@ async def api_nomenclature(
     return data
 
 
+@app.get("/clients", response_class=HTMLResponse)
+async def clients_page(request: Request):
+    return templates.TemplateResponse(request, "clients.html", {})
+
+
 @app.get("/nomenclature", response_class=HTMLResponse)
-async def nomenclature_page(request: Request):
+def nomenclature_page(request: Request):
     count = 0
     sites = []
     try:
@@ -1000,13 +1294,49 @@ async def nomenclature_page(request: Request):
 async def admin_upload(_: str = Depends(require_admin), file: UploadFile = File(...)):
     name = file.filename or "upload.bin"
     ext = Path(name).suffix.lower()
-    if ext not in (".xlsx", ".xml"):
-        raise HTTPException(400, "Лише .xlsx або .xml")
+    if ext not in (".xlsx", ".xlsm", ".xml", ".xls", ".json"):
+        raise HTTPException(400, "Лише .xlsx, .xlsm, .xls, .json або .xml")
     prices_path = APP_DIR / PRICES_DIR
     prices_path.mkdir(exist_ok=True)
     dest = prices_path / Path(name).name
-    dest.write_bytes(await file.read())
-    return {"ok": True, "message": f"Збережено: {dest.name}"}
+    payload = await file.read()
+    info = ""
+    if ext in (".xlsx", ".xlsm"):
+        try:
+            site = await asyncio.to_thread(cms_price.identify, BytesIO(payload))
+            if ext == ".xlsm" and site != cms_price.HAGER:
+                raise HTTPException(400, "Для .xlsm підтримується лише прайс Hager-Berker від CMS.")
+            if site == cms_price.QUOTE:
+                raise HTTPException(400, "Це КП CVIT із цінами клієнта. Оберіть прайс постачальника.")
+            if site:
+                rows = await asyncio.to_thread(cms_price.parse, BytesIO(payload), site)
+                info = f" · {site} · {len(rows)} позицій · закупівля зі знижкою 35%"
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(400, "Не вдалося перевірити Excel. Перевірте формат прайсу й ціни.") from exc
+    dest.write_bytes(payload)
+    msg = f"Збережено: {dest.name}{info}"
+    if ext == ".xls":
+        import neo_price
+        if not neo_price.is_neo(dest):
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, "Цей .xls не схожий на прайс Neoservice. Інші прайси завантажуйте як .xlsx або .xml")
+        # старі прайси Neoservice більше не потрібні — лишаємо тільки новий
+        old = [f for f in prices_path.glob("*.xls") if f != dest and neo_price.is_neo(f)]
+        for f in old:
+            f.unlink(missing_ok=True)
+        msg += " (прайс Neoservice" + (f", замінено старий: {', '.join(f.name for f in old)}" if old else "") + "). Натисніть «Синхронізувати»."
+    if ext == ".json":
+        import infotech_price
+        if not infotech_price.is_infotech(dest):
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, "Цей .json не схожий на прайс Infotech")
+        old = [f for f in prices_path.glob("*.json") if f != dest and infotech_price.is_infotech(f)]
+        for f in old:
+            f.unlink(missing_ok=True)
+        msg += " (прайс Infotech" + (f", замінено старий: {', '.join(f.name for f in old)}" if old else "") + "). Натисніть «Синхронізувати»."
+    return {"ok": True, "message": msg}
 
 
 
@@ -1119,8 +1449,44 @@ async def excel_page(request: Request):
 
 
 @app.get("/proposal", response_class=HTMLResponse)
-async def proposal_page(request: Request):
-    return templates.TemplateResponse(request, "proposal.html", {"product_count": _count_safe()})
+def proposal_page(request: Request, project: int | None = None):
+    data = projects.snapshot(project, projects.auth.current_user(request)) if project else None
+    rights = (getattr(request.state, "crm_user", None) or {}).get("rights", {})
+    if project and not rights.get("project_edit", True):
+        return RedirectResponse("/projects?job=" + str(project))
+    response = templates.TemplateResponse(request, "proposal.html", {
+        "product_count": _count_safe(), "project": data, "can_create": rights.get("project_create", True)})
+    response.headers["Cache-Control"]="no-store"
+    return response
+
+
+def _search_query(name: str) -> str:
+    """Довга назва з 1С → короткий пошуковий запит (без лапок, розмірів і зайвих чисел)."""
+    s = re.sub(r'["|()\[\],;:«»]', " ", name or "")
+    toks = [t for t in s.split() if re.search(r"[A-Za-zА-Яа-яІіЇїЄєҐґ]", t)]
+    return " ".join(toks[:6]) or (name or "")[:70]
+
+
+def _mark_approx(r):
+    """Збіг, у якому не сходяться числа з назви (8 роз. ↔ 6 роз.), позначаємо як «схожий»."""
+    name = r.get("name") or ""
+    nums = set(re.findall(r"\d+", name))
+    # латинські слова з запиту — бренд/модель (Qoltec, Legrand, Mosaic); загальні терміни не враховуємо
+    common = {"utp", "ftp", "stp", "sftp", "poe", "usb", "led", "rj", "cat", "dual", "type", "black", "white", "wifi",
+              "wi-fi", "lan", "ups", "dc", "ac", "pvc", "lszh", "hdmi", "rack", "ip", "hd", "full", "mm", "cm", "pro", "max", "plus"}
+    brands = {w.lower() for w in re.findall(r"[A-Za-z][A-Za-z-]{2,}", name) if w.lower() not in common}
+    for sup in r.get("suppliers") or []:
+        if sup.get("approx"):
+            continue
+        sname = (sup.get("name") or "")
+        slow = f"{sname} {sup.get('sku') or ''}".lower()
+        other = set(re.findall(r"\d+", sname))
+        if nums and other and not (nums & other):
+            sup["approx"] = True
+        elif nums and len(nums - other) > max(1, len(nums) // 2):
+            sup["approx"] = True
+        elif brands and not any(b in slow for b in brands):
+            sup["approx"] = True
 
 
 _MODEL_RE = re.compile(r"[A-Za-z0-9]+(?:[-/.][A-Za-z0-9]+)+|[A-Za-z]+\d[A-Za-z0-9]*|\d+[A-Za-z][A-Za-z0-9]*")
@@ -1165,22 +1531,33 @@ async def api_project_excel(
     file: UploadFile | None = File(None),
     text: str = Form(""),
     with_retail: int = Form(0),
+    search: int = Form(1),
     fmt: str = Form("json"),
 ):
-    """Проєкт (специфікація) з Excel або тексту → пошук кожної позиції в каталозі постачальників."""
+    """Проєкт (специфікація, замовлення з 1С) з Excel/PDF або тексту → пошук кожної позиції в каталозі постачальників."""
     products = []
+    meta = {}
     if file is not None and file.filename:
         raw = await file.read()
         if len(raw) > 8 * 1024 * 1024:
             return JSONResponse(status_code=400, content={"ok": False, "message": "Файл завеликий (макс. 8 МБ)"})
         name = file.filename.lower()
         try:
-            if name.endswith((".xlsx", ".xlsm")):
-                products = extract_products_from_excel(raw, max_items=200)
+            if name.endswith(".pdf"):
+                products, meta = parse_1c_pdf(raw)
+                if not products:
+                    return JSONResponse(status_code=400, content={"ok": False, "message":
+                        "У PDF не знайшов таблиці товарів. Підтримуються документи з 1С (замовлення, рахунок, КП)."})
+            elif name.endswith((".xlsx", ".xlsm")):
+                parsed = parse_1c_xlsx(raw)
+                if parsed:
+                    products, meta = parsed
+                else:
+                    products = extract_products_from_excel(raw, max_items=200)
             elif name.endswith((".html", ".htm")):
                 products = extract_products_from_html(raw.decode("utf-8", errors="ignore"), max_items=200)
             else:
-                return JSONResponse(status_code=400, content={"ok": False, "message": "Підтримуються .xlsx, .xlsm або .html"})
+                return JSONResponse(status_code=400, content={"ok": False, "message": "Підтримуються .xlsx, .xlsm, .pdf або .html"})
         except Exception as e:
             return JSONResponse(status_code=400, content={"ok": False, "message": f"Не вдалося прочитати файл: {e}"})
     elif text.strip():
@@ -1190,13 +1567,27 @@ async def api_project_excel(
     if not products:
         return JSONResponse(status_code=400, content={"ok": False, "message": "Не знайшов товарів. Перевірте колонки «Назва» / «Артикул»."})
 
+    products = products[:200]
     import asyncio
-    rows = await asyncio.to_thread(search_bulk, products, engine, bool(with_retail), 15)
-    await asyncio.to_thread(_project_fallback, rows)
-    # зберегти кількість і ціну з файлу
+    if search:
+        queries = [{"name": _search_query(p.get("name") or ""), "sku": p.get("sku") or "", "qty": p.get("qty") or 1}
+                   for p in products]
+        rows = await asyncio.to_thread(search_bulk, queries, engine, bool(with_retail), 15)
+        await asyncio.to_thread(_project_fallback, rows)
+    else:
+        rows = [{"suppliers": [], "best_supplier": None, "found": False, "retail_price": None} for _ in products]
+    # повернути дані з документа: назва, розділ, код, од., ціна, знижка
     for r, p in zip(rows, products):
+        r["name"] = p.get("name")
+        r["sku"] = p.get("sku") or ""
         r["qty"] = p.get("qty") or 1
-        r["price_in_file"] = p.get("price_in_file")
+        r["price_in_file"] = p.get("price_in_file") if p.get("price_in_file") is not None else p.get("price")
+        r["section"] = p.get("section") or ""
+        r["code"] = p.get("code") or ""
+        r["unit"] = p.get("unit") or "шт"
+        gross = (r["price_in_file"] or 0) * (r["qty"] or 1)
+        r["discount_pct"] = round((p.get("discount") or 0) / gross * 100, 8) if gross else 0
+        _mark_approx(r)
 
     if fmt == "xlsx":
         xlsx = bulk_rows_to_excel(rows, title="Проєкт з Excel · ЦВіТ")
@@ -1209,14 +1600,61 @@ async def api_project_excel(
     return {
         "ok": True,
         "count": len(rows),
-        "found": sum(1 for r in rows if r.get("found")),
+        "found": sum(1 for r in rows if r.get("suppliers")),
+        "meta": meta,
+        "searched": bool(search),
         "rows": [{
             "name": r.get("name"), "sku": r.get("sku"), "qty": r.get("qty"),
             "price_in_file": r.get("price_in_file"), "retail_price": r.get("retail_price"),
+            "section": r.get("section"), "code": r.get("code"), "unit": r.get("unit"),
+            "discount_pct": r.get("discount_pct"),
             "suppliers": r.get("suppliers") or [],
             "best": r.get("best_supplier"),
         } for r in rows],
     }
+
+
+@app.post("/api/export-kp")
+async def api_export_kp(request: Request):
+    """КП у вигляді документа 1С: розділи, код, знижка, сума прописом. fmt = xlsx | html | pdf."""
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Невірний запит"})
+    if not body.get("items"):
+        return JSONResponse(status_code=400, content={"ok": False, "message": "Пропозиція порожня"})
+    me = crm_user_from_request(request) or {}
+    tpl = None
+    if body.get("template_id"):
+        try:
+            tpl = kp_templates.get_template(int(body.get("template_id")))
+        except (TypeError, ValueError):
+            tpl = None
+    model = kp_export.build_model(body, manager=me.get("name") or "", tpl=tpl or {})
+    from crm import administration, customers
+    kp_export.personalize(model, administration.profile(), administration.public().get("logo") or "", body.get("design"))
+    if body.get("fmt") in ("html", "pdf"):
+        html = kp_export.to_html(model)
+        headers = {"Cache-Control": "no-store"}
+        if body["fmt"] == "html":
+            return HTMLResponse(html, headers=headers)
+        try:
+            pdf = await asyncio.wait_for(kp_export.to_pdf(html), timeout=45)
+        except Exception:
+            return JSONResponse(status_code=503, content={"message": "PDF недоступний. Скористайтеся друком у браузері."})
+        if not me.get("license", {}).get("readonly"):
+            await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "PDF", me)
+        headers["Content-Disposition"] = 'inline; filename="proposal.pdf"'
+        return Response(pdf, media_type="application/pdf", headers=headers)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    workbook = kp_export.to_xlsx(model)
+    if not me.get("license", {}).get("readonly"):
+        await asyncio.to_thread(customers.record_quote, body.get("customer_ref"), model, "Excel", me)
+    return StreamingResponse(
+        BytesIO(workbook),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="KP_{stamp}.xlsx"'},
+    )
 
 
 @app.get("/bulk", response_class=HTMLResponse)

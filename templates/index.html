@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="uk">
 <head>
+  <meta name="theme-color" content="#070d18" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ЦВіТ — Пошук товарів</title>
@@ -160,7 +161,36 @@
       color: #fff;
     }
     #btn { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
-    #btn-ai { background: linear-gradient(135deg, #8b5cf6, #6d28d9); }
+    #btn-ai { background: linear-gradient(135deg, #22d3ee, #3b82f6 55%, #8b5cf6); }
+    #btn-portals { background: linear-gradient(135deg, #8b5cf6, #6366f1 55%, #3b82f6); }
+    .pt-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
+    .pt-chip { font-size: .76rem; padding: .25rem .6rem; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(148,163,184,.2); }
+    .pt-chip.ok { color: #34d399; border-color: rgba(52,211,153,.4); }
+    .pt-chip.none { color: var(--muted); }
+    .pt-chip.bad { color: #fbbf24; border-color: rgba(251,191,36,.4); }
+    .pt-chip.wait { color: #7dd3fc; border-style: dashed; }
+    .pt-pick { margin-top: .5rem; font-size: .8rem; color: var(--muted); }
+    .pt-pick summary { cursor: pointer; }
+    .pt-pick label { display: inline-flex; gap: .3rem; align-items: center; margin: .3rem .8rem 0 0; cursor: pointer; }
+    .pt-pick input { width: auto; margin: 0; }
+    .web-box { display: none; margin: 0 0 1rem; }
+    .web-box.show { display: block; }
+    .web-sum { padding: .85rem 1rem; border-radius: 12px; background: linear-gradient(135deg, rgba(59,130,246,.14), rgba(139,92,246,.12));
+      border: 1px solid rgba(99,102,241,.35); margin-bottom: .75rem; line-height: 1.5; }
+    .web-sum .src { font-size: .78rem; color: var(--muted); margin-top: .35rem; }
+    .web-h { font-size: .78rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin: .9rem 0 .45rem; }
+    .web-list { display: grid; gap: .5rem; }
+    .web-item { display: grid; grid-template-columns: 1fr auto; gap: .2rem .9rem; padding: .7rem .9rem; border-radius: 11px;
+      background: rgba(255,255,255,.03); border: 1px solid rgba(148,163,184,.18); text-decoration: none; color: inherit; transition: .15s; }
+    .web-item:hover { border-color: rgba(99,102,241,.6); background: rgba(59,130,246,.08); }
+    .web-item .t { font-weight: 600; color: #e8eef8; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .web-item .m { font-size: .78rem; color: var(--muted); grid-column: 1; }
+    .web-item .m b { color: #7dd3fc; font-weight: 600; }
+    .web-item .p { grid-row: 1 / span 2; grid-column: 2; align-self: center; font-weight: 800; font-size: 1.05rem; white-space: nowrap;
+      background: linear-gradient(135deg, #22d3ee, #8b5cf6); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .web-item .p small { display: block; font-size: .68rem; font-weight: 500; color: var(--muted); -webkit-text-fill-color: var(--muted); text-align: right; }
+    .web-item .sn { font-size: .8rem; color: var(--muted); grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .web-cheap { box-shadow: 0 0 0 1px rgba(52,211,153,.55) inset; }
     #btn-export { background: linear-gradient(135deg, #059669, #047857); }
     .btn-photo {
       display: inline-flex;
@@ -530,7 +560,53 @@
     .chat-input button:disabled { opacity: 0.5; }
   </style>
   <link rel="stylesheet" href="/crm/static/shell.css" />
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
+<style>
+    .search-box #btn, .search-box #btn-portals, .search-box #btn-ai, .search-box #btn-export, .search-box .btn-photo {
+      min-height:42px; border:1px solid #354862; border-radius:9px;
+      background:#18283e; color:#e1ebfa; box-shadow:none; font-weight:600;
+      display:inline-flex; align-items:center; justify-content:center;
+    }
+    .search-box #doc-choose {color:var(--ink);background:var(--well);border:1px solid var(--edge);border-radius:9px}
+    #doc-panel {margin:14px 0;padding:12px;border:1px solid var(--edge);border-radius:12px;background:var(--surface);overflow-wrap:anywhere}
+    #doc-panel summary {cursor:pointer;font-weight:600}
+    #doc-panel button {background:var(--well);color:var(--ink);border:1px solid var(--edge);border-radius:9px;padding:9px;cursor:pointer;font:inherit}
+    #doc-panel .doc-head {display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px}
+    #doc-panel .doc-head strong {min-width:0}
+    #doc-list {max-height:330px;overflow:auto;margin-top:10px}
+    #doc-list button {width:100%;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0 0 6px;font-size:14px}
+    #doc-list button:hover,#doc-list button[aria-current=true]{border-color:var(--accent);background:var(--selection)}
+    #doc-list small {display:block;font-size:13px;color:var(--secondary)}
+    #doc-list b {color:var(--positive)}
+    #doc-list .missing {color:var(--danger)}
+    @media(max-width:600px){ #doc-list button{grid-template-columns:minmax(0,1fr)}}
+    .search-box #btn { background:#215fcf; color:white; border-color:#3775e6 }
+    .search-box #q { min-width:0; border-radius:9px }
+    #reset-filters, .partner-links summary { font:inherit; color:#98c6ff; cursor:pointer }
+    #reset-filters { background:none; border:none; padding:9px 0; box-shadow:none }
+    .partner-links { margin-top:14px; font-size:.86rem }
+    .partner-links summary { width:fit-content }
+    #reset-filters:hover, .partner-links summary:hover { text-decoration:underline }
+    .search-panel :focus-visible { outline:2px solid #93c5fd; outline-offset:3px }
+    @media(max-width:760px) {
+      .layout { grid-template-columns:minmax(0,1fr) }
+      .search-box,.filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+      .search-box #q,.search-box #btn,.filters label:first-child { grid-column:1/-1; width:100% }
+      .filters label,.filters input[type=number],.filters select { min-width:0; width:100%; max-width:100% }
+      .search-box #btn-export { grid-column:1/-1 }
+    }
+  </style>
+<style>
+    .review-label {display:inline-block;margin:4px 4px 0 6px;padding:3px 8px;font:600 12px/1.45 system-ui;border-radius:7px;color:var(--link);background:var(--selection)}
+    .review-label.code {color:var(--positive);background:rgba(20,170,120,.11)}
+    .review-label.warn {color:var(--danger);background:rgba(220,80,80,.1)}
+    .review-option,.review-note {display:block;margin:12px 0;color:var(--muted);font-size:.85rem}
+    .review-option input {width:auto;accent-color:#2463cc}
+  </style>
+  <link rel="stylesheet" href="/crm/static/offers.css">
+  <script defer src="/crm/static/offers.js"></script>
 </head>
 <body>
   <header>
@@ -538,35 +614,32 @@
       <div>
         <h1>Пошук товарів</h1>
         <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій
-          {% if ai_enabled %}<span class="pill on">ШІ</span>{% else %}<span class="pill off">ШІ off</span>{% endif %}
+          {% if ai_enabled %}<span class="pill on">ШІ</span>{% else %}<span class="pill off">ШІ вимкнено</span>{% endif %}
           <span id="sync-info" style="margin-left:0.35rem">
-            {% if sync_at %}· синк {{ sync_at }}{% else %}· автосинк {{ sync_interval }} год{% endif %}
+            {% if sync_at %}· Оновлено {{ sync_at }}{% else %}· Оновлення кожні {{ sync_interval }} год{% endif %}
           </span>
         </div>
       </div>
     </div>
   </header>
 
-  <div class="layout">
+  <div class="layout{% if not ai_enabled %} solo{% endif %}">
     <div>
       <div class="search-panel">
         <div class="search-box">
-          <input id="q" type="search" placeholder="Камера, реєстратор, інвертор, відеокарта…" autocomplete="off" autofocus />
+          <input id="q" type="search" aria-label="Пошук товарів" placeholder="Назва, модель або артикул" autocomplete="off" autofocus />
           <button id="btn" type="button">Шукати</button>
-          <button id="btn-ai" type="button" {% if not ai_enabled %}disabled{% endif %}>ШІ підбір</button>
+          <button id="btn-ai" type="button" title="Google, Google Shopping, магазини України, DuckDuckGo — з посиланнями й цінами">В інтернеті</button>
+          <button id="btn-portals" type="button" title="Шукати в B2B-кабінетах постачальників з нашого акаунта (може тривати до 1–2 хв)">Кабінети</button>
           <label class="btn-photo" {% if not ai_enabled %}style="opacity:0.5;pointer-events:none"{% endif %}>
-            📷 Фото
+            За фото
             <input type="file" id="photo" accept="image/*" capture="environment" hidden {% if not ai_enabled %}disabled{% endif %} />
           </label>
-          <button id="btn-export" type="button" title="Експорт у Excel">Excel</button>
+          <button id="doc-choose" type="button" title="Завантажити список товарів до 8 МБ · до 200 позицій">Завантажити PDF / Excel</button>
+          <input type="file" hidden id="doc-file" accept=".pdf,.xlsx,.xlsm,.xls" />
+          <button id="btn-export" type="button" title="Експорт у Excel">Експорт Excel</button>
         </div>
-        <div class="partners">
-          <span class="label">Партнерські сайти (додатковий пошук):</span>
-          {% for s in partner_sites %}
-          <a href="{{ s.url }}" target="_blank" rel="noopener" title="{{ s.hint }}">{{ s.name }}</a>
-          {% endfor %}
-        </div>
-
+        <div id="catalog-recent"></div>
         <div class="filters" id="filters">
           <label>Постачальник
             <select id="f-site">
@@ -582,11 +655,51 @@
           <label>Ціна до
             <input type="number" id="f-pmax" min="0" step="1" placeholder="—" />
           </label>
-          <label class="chk"><input type="checkbox" id="f-stock" /> Лише в наявності</label>
+          <label>Наявність
+            <select id="f-stock">
+              <option value="">Усі пропозиції</option>
+              <option value="yes">Лише в наявності</option>
+              <option value="low">Мало на складі</option>
+              <option value="out">Немає в наявності</option>
+              <option value="unknown">Треба уточнити</option>
+            </select>
+          </label>
+          {% if brain_enabled %}
+          <button id="brain-lookup" type="button" style="border-radius:10px;padding:9px 14px;background:#514abc;color:white;border:0;cursor:pointer">Brain · за артикулом</button>
+          {% endif %}
+          <button id="reset-filters" type="button">Скинути фільтри</button>
         </div>
         
-        <div class="status" id="status"></div>
+        <section id="doc-panel" hidden aria-label="Пошук за файлом">
+          <div class="doc-head"><strong id="doc-name"></strong><button type="button" id="doc-clear">Прибрати</button></div>
+          <div id="doc-info" role="status"></div>
+          <details id="doc-details" hidden open>
+            <summary>Позиції з файлу</summary>
+            <small>Натисніть на позицію, щоб переглянути пропозиції або уточнити запит.</small>
+            <div id="doc-list"></div>
+          </details>
+        </section>
+        <div id="brain-result" hidden role="status" style="overflow:auto;overflow-wrap:anywhere;padding:14px;margin:10px 0;border:1px solid #8886;border-radius:12px"></div>
+        {% if ai_enabled %}
+        <label class="review-option"><input type="checkbox" id="review-ai">
+          Перевіряти неоднозначні збіги з ШІ в інтернеті та кабінетах.
+          Groq отримає запит і до 10 назв товарів за пошук.
+        </label>
+        {% endif %}
+        {% if partner_sites %}
+        <details class="partner-links">
+          <summary>Пошук на сайтах партнерів</summary>
+          <div class="partners">
+            {% for s in partner_sites %}
+            <a href="{{ s.url }}" target="_blank" rel="noopener" title="{{ s.hint }}">{{ s.name }}</a>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}
+        <div class="status" id="status" role="status"></div>
         <div class="ai-box" id="ai-box"><h3>Відповідь ШІ</h3><div id="ai-text"></div></div>
+        <div class="web-box" id="web-box"></div>
+        <div id="catalog-comparison"></div>
         <div id="results"></div>
         <div class="pager" id="pager">
           <button type="button" id="prev-page">← Назад</button>
@@ -594,6 +707,7 @@
           <button type="button" id="next-page">Далі →</button>
         </div>
         <div class="pick-bar" id="pick-bar">
+          <button type="button" id="pick-toggle" class="btn-show" aria-expanded="false">Вибрані товари</button>
           <div>
             Вибрано: <span class="count" id="pick-count">0</span> ·
             сума: <span class="count" id="pick-sum">0</span> грн
@@ -604,8 +718,9 @@
             </span>
           </div>
           <div style="display:flex;gap:0.45rem;flex-wrap:wrap">
+            <button type="button" class="btn-show" id="price-compare" hidden>Порівняти ціни</button>
             <button type="button" class="btn-show" id="pick-show">Показати вибрані</button>
-            <button type="button" class="btn-xls" id="pick-xls">🧾 Створити пропозицію →</button>
+            <button type="button" class="btn-xls" id="pick-xls">Створити пропозицію →</button>
             <button type="button" class="btn-1c" id="pick-1c">Excel для 1С</button>
             <button type="button" class="btn-clear" id="pick-clear">Очистити</button>
           </div>
@@ -613,16 +728,16 @@
       </div>
     </div>
 
-    <aside class="chat-panel">
-      <h2>💬 Чат з ШІ</h2>
+    <aside class="chat-panel" {% if not ai_enabled %}hidden{% endif %}>
+      <h2>Помічник</h2>
       <div style="display:flex;align-items:center;gap:0.5rem;margin:-0.4rem 0 0.6rem;font-size:0.8rem;color:var(--muted)">
-        <label class="chk" style="margin:0;cursor:pointer;user-select:none" title="Вимкніть, якщо потрібна відповідь одразу без питань">
-          <input type="checkbox" id="chat-clarify" checked style="accent-color:var(--accent)" />
-          Уточнювальні питання
+        <label class="chk" style="margin:0;cursor:pointer;user-select:none" title="Увімкніть, якщо ШІ може поставити одне коротке питання; інакше відповідає одразу">
+          <input type="checkbox" id="chat-clarify" style="accent-color:var(--accent)" />
+          Можна одне уточнення
         </label>
       </div>
       <div class="chat-messages" id="chat-messages">
-        <div class="bubble bot">Привіт! Опишіть, що потрібно — навіть приблизно (напр. «камера на двір»). Увімкніть «Уточнювальні питання», якщо хочете підбір крок за кроком, або вимкніть — і я одразу дам варіанти.</div>
+        <div class="bubble bot">Привіт! Напишіть, що потрібно — навіть приблизно («камера на двір», «ДБЖ для сервера»). Одразу запропоную 2–3 варіанти з нашого каталогу.</div>
       </div>
       <div class="chat-input">
         <input id="chat-q" type="text" placeholder="Питання…" {% if not ai_enabled %}disabled{% endif %} />
@@ -631,6 +746,12 @@
     </aside>
   </div>
 
+    <dialog id="prices" aria-labelledby="prices-title">
+      <form method="dialog"><button aria-label="Закрити">×</button></form>
+      <h2 id="prices-title">Порівняння цін</h2>
+      <p>Закупівельна ціна за одиницю без націнки. Перевірте модель і комплектацію.</p>
+      <div class="offers"></div>
+    </dialog>
     <div class="modal-bg" id="modal-bg">
     <div class="modal" id="modal">
       <button type="button" class="close" id="modal-close" aria-label="Закрити">×</button>
@@ -665,13 +786,19 @@
 
     function money(n) {
       if (!n || n <= 0) return "—";
-      return new Intl.NumberFormat("uk-UA").format(Math.round(n)) + " грн";
+      return new Intl.NumberFormat("uk-UA", {maximumFractionDigits:2}).format(n) + " грн";
     }
-    function stockBadge(s) {
+    function stockBadge(s, state) {
+      if (state) {
+        const cls = state === "available" ? "ok" : state === "low" ? "few" : "out";
+        return '<span class="badge '+cls+'">'+escapeHtml(s || "Треба уточнити")+'</span>';
+      }
       const t = (s || "").toLowerCase();
-      if (t.includes("наявност")) return '<span class="badge ok">В наявності</span>';
+      if (/немає|нема\b|відсутн|out of stock|not available|unavailable|\(0 шт/.test(t)) return '<span class="badge out">Немає в наявності</span>';
+      if (t.includes("менше 5")) return '<span class="badge few">Мало (менше 5 шт.)</span>';
+      if (/наявност|^available$|^(10|50)\+$/.test(t)) return '<span class="badge ok">В наявності</span>';
       if (t.includes("закінч")) return '<span class="badge few">Закінчується</span>';
-      return '<span class="badge out">' + (s || "Під замовлення") + '</span>';
+      return '<span class="badge out">' + escapeHtml(s || "Під замовлення") + '</span>';
     }
     function escapeHtml(s) {
       return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -799,6 +926,12 @@
     function pickList() {
       return Object.values(pickLoad());
     }
+    const pickToggle = document.getElementById("pick-toggle");
+    pickToggle.onclick = () => {
+      const expanded = pickToggle.parentElement.classList.toggle("expanded");
+      pickToggle.setAttribute("aria-expanded", String(expanded));
+      pickUpdateBar();
+    };
     function pickUpdateBar() {
       const items = pickList();
       const n = items.length;
@@ -810,10 +943,30 @@
       const bar = document.getElementById("pick-bar");
       const cnt = document.getElementById("pick-count");
       const sm = document.getElementById("pick-sum");
+      if (!n) {
+        bar.classList.remove("expanded");
+        pickToggle.setAttribute("aria-expanded", "false");
+      }
+      pickToggle.textContent = bar.classList.contains("expanded") ? "Згорнути дії ↑" : "Вибрано: " + n + " · Дії ↓";
       if (cnt) cnt.textContent = String(n);
       if (sm) sm.textContent = new Intl.NumberFormat("uk-UA").format(Math.round(sum));
+      document.getElementById("price-compare").hidden = n < 2;
       if (bar) bar.classList.toggle("show", n > 0);
     }
+    document.getElementById("price-compare").onclick = () => {
+      const dialog = document.getElementById("prices");
+      const offers = Object.values(pickLoad());
+      const price = p => Number(p.price) > 0 ? Number(p.price) : Infinity;
+      offers.sort((a, b) => price(a) - price(b));
+      dialog.querySelector(".offers").innerHTML = offers.map(p => `
+        <article>
+          <div><strong>${escapeHtml(p.site || "—")}</strong> ${stockBadge(p.stock,p.stock_state)}
+            <div>${escapeHtml(p.name)}</div><small>${escapeHtml(p.sku || "")}</small>
+          </div>
+          <b>${Number.isFinite(price(p)) ? money(price(p)) : "Ціну не вказано"}</b>
+        </article>`).join("");
+      dialog.showModal();
+    };
     async function downloadBlob(res, filename) {
       const blob = await res.blob();
       const a = document.createElement("a");
@@ -875,6 +1028,7 @@
     function pickShowSelected() {
       const items = pickList();
       if (!items.length) return;
+      beginSearch();
       currentPage = 1;
       totalPages = 0;
       pager.classList.remove("show");
@@ -953,9 +1107,10 @@
         results.innerHTML = '<div class="empty">Нічого не знайдено в каталозі.</div>';
         return;
       }
-      results.innerHTML = list.map((p, i) => {
-        const num = (currentPage - 1) * PAGE_SIZE + i + 1;
+      const cards = list.map((p, i) => {
+
         const idx = i;
+        const catalog = !editMode && typeof p.available === "boolean";
         const key = pickKey(p);
         const stored = pickLoad()[key] || {};
         const checked = pickHas(key) ? "checked" : "";
@@ -976,33 +1131,52 @@
             <span class="sale-price">${money(sp)}</span>
           </div>` : "");
         return `
-        <div class="card">
+        <div class="card ${catalog && p.best ? "offer-best" : ""}">
           <div class="pick">
             <input type="checkbox" data-pick="${idx}" ${checked} title="Додати до пропозиції" />
             <div style="flex:1;min-width:0">
-              <div class="name">${num}. ${escapeHtml(p.name)}</div>
+              <div class="name">${escapeHtml(p.name)}</div>
               <div class="row">
-                <span class="price">${money(p.price)}</span>
-                ${stockBadge(p.stock)}
-                <span>${escapeHtml(p.site)}</span>
+                <span class="price">${catalog && p.price>0 ? Number(p.price).toLocaleString("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2})+" ₴" : money(p.price)}</span>
+                ${catalog && p.best ? '<span class="offer-label">Найнижча в наявності</span>' : ''}
+                ${stockBadge(p.stock,p.stock_state)}
+                <span class="supplier">${escapeHtml(p.site)}</span>
+                ${catalog && p.sku && p.site ? '<button class="offer-chart" data-act="history" data-i="'+idx+'">Історія цін ↗</button>' : p.sku && p.site ? '<a class="link" href="/projects?'+escapeHtml(new URLSearchParams({sku:p.sku,site:p.site}).toString())+'">Історія цін</a>' : ''}
                 ${p.sku ? '<span class="sku">арт. ' + escapeHtml(p.sku) + '</span>' : ''}
                 ${p.url ? '<a class="link" href="' + escapeHtml(p.url) + '" target="_blank" rel="noopener">Відкрити</a>' : ''}
               </div>
               ${editBlock}
               <div class="actions">
+                ${catalog && p.price>0 ? '<button type="button" data-act="estimate" data-i="'+idx+'">＋ До проєкту</button>' : ''}
                 <button type="button" data-act="copy" data-i="${idx}">Копіювати для клієнта</button>
-                <button type="button" data-act="card" data-i="${idx}">Картка</button>
+                <button type="button" data-act="chat" data-i="${idx}">У чат</button><button type="button" data-act="card" data-i="${idx}">Картка</button>
               </div>
             </div>
           </div>
         </div>`;
-      }).join("");
+      });
+      const blocks = [];
+      for(let i=0;i<list.length;){
+        const first = list[i];
+        let end=i+1;
+        if(!editMode && first.model) while(end<list.length && list[end].model===first.model) end++;
+        if(end===i+1) blocks.push(cards[i]);
+        else {
+          const group=list.slice(i,end);
+          const sites=new Set(group.map(x=>x.site)).size;
+          const available=group.filter(x=>x.available).length;
+          blocks.push(`<section class="offer-group"><div class="offer-heading"><strong>${escapeHtml(first.model)}</strong>
+            <span>Постачальників · ${sites}</span><span>У наявності · ${available} з ${group.length}</span></div>
+            ${cards.slice(i,end).join("")}</section>`);
+        }
+        i=end;
+      }
+      results.innerHTML=blocks.join("");
       results.querySelectorAll("button[data-act]").forEach(btn => {
         btn.addEventListener("click", () => {
           const p = lastResults[Number(btn.getAttribute("data-i"))];
           if (!p) return;
-          if (btn.getAttribute("data-act") === "copy") copyText(clientText(p), btn);
-          else openProduct(p);
+          offerAction(btn.dataset.act,p,btn);
         });
       });
       results.querySelectorAll("input[data-pick]").forEach(cb => {
@@ -1041,16 +1215,58 @@
       const site = document.getElementById("f-site")?.value || "";
       const pmin = document.getElementById("f-pmin")?.value || "";
       const pmax = document.getElementById("f-pmax")?.value || "";
-      const stock = document.getElementById("f-stock")?.checked ? "1" : "0";
+      const stock = document.getElementById("f-stock").value;
       let s = "";
       if (site) s += "&site=" + encodeURIComponent(site);
       if (pmin) s += "&price_min=" + encodeURIComponent(pmin);
       if (pmax) s += "&price_max=" + encodeURIComponent(pmax);
-      if (stock === "1") s += "&in_stock=1";
+      if (stock === "yes") s += "&in_stock=1";
+      else if (stock) s += "&stock_filter=" + encodeURIComponent(stock);
       return s;
     }
 
+    let generation = 0, catalogView, requestController;
+    function beginSearch() {
+      clearTimeout(timer);
+      clearTimeout(ptTimer);
+      ptJob = null;
+      requestController?.abort();
+      btn.disabled = btnAi.disabled = btnPortals.disabled = false;
+      catalogView?.hide();
+      lastResults = [];
+      results.replaceChildren();
+      pager.classList.remove("show");
+      webBox.classList.remove("show");
+      aiBox.classList.remove("show");
+      status.textContent = "";
+      return ++generation;
+    }
+    function offerAction(action, p, target) {
+      if (action === "estimate" || action === "history") window.showOffer(p,action === "history");
+      else if (action === "copy") copyText(clientText(p),target);
+      else if (action === "chat") {
+        sessionStorage.setItem("chatProduct",[p.name,p.sku,p.site].filter(Boolean).join(" · "));
+        location.href="/projects?chat";
+      } else openProduct(p);
+    }
+    document.addEventListener("DOMContentLoaded", () => {
+      if (!window.mountCatalog) return;
+      catalogView = window.mountCatalog({
+        search(q) { qEl.value=q; qEl.dispatchEvent(new Event("input")); doSearch(1); },
+        chosen: () => new Set(Object.keys(pickLoad())),
+        key:pickKey,
+        pick(p,on) { if(on) pickAdd(p); else pickRemove(p); },
+        cards(rows) {
+          if(rows.length)renderCards(rows);
+          else { lastResults=[]; results.replaceChildren(); }
+        },
+        action:offerAction,
+      });
+      window.addEventListener("storage",e=>{if(e.key===PICK_KEY){catalogView.sync();pickUpdateBar()}});
+    });
     async function doSearch(page) {
+      const version=beginSearch();
+      requestController=new AbortController();
       const q = qEl.value.trim();
       aiBox.classList.remove("show");
       if (!q) {
@@ -1062,53 +1278,300 @@
       currentQuery = q;
       currentPage = page || 1;
       btn.disabled = true;
+      const finish = window.cvitUI.busy();
       status.textContent = "Шукаю…";
       try {
-        const res = await fetch("/api/search?q=" + encodeURIComponent(q) + "&page=" + currentPage + "&limit=" + PAGE_SIZE + filterParams());
+        const res = await fetch("/api/search?compare=true&q=" + encodeURIComponent(q) + "&page=" + currentPage + "&limit=" + PAGE_SIZE + filterParams(),{signal:requestController.signal});
+        if(!res.ok) throw Error();
         const data = await res.json();
+        if(version!==generation)return;
         status.textContent = data.count ? ("Знайдено: " + data.count + (data.count >= 100 ? " (показано до 100)" : "")) : "Знайдено: 0";
+        if (data.results.length) {
+          const sites = new Set(data.results.map(item => item.site).filter(Boolean));
+          const available = data.results.filter(item => item.available).length;
+          status.textContent += ` · Постачальників на сторінці — ${sites.size}, у наявності — ${available} з ${data.results.length}`;
+        }
         updatePager(data);
-        renderCards(data.results);
+        if (typeof webBox !== "undefined" && webBox) webBox.classList.remove("show");
+        if(catalogView && data.results.length)catalogView.show(data.results,q);
+        else renderCards(data.results);
       } catch (e) {
-        status.textContent = "Помилка мережі";
+        if(version!==generation)return;
+        status.textContent = "Не вдалося виконати пошук. Спробуйте ще раз.";
         results.innerHTML = "";
       } finally {
-        btn.disabled = false;
+        finish();
+        if(version===generation)btn.disabled = false;
       }
     }
 
+    const webBox = document.getElementById("web-box");
+    const escH = t => String(t ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const fmtUah = v => new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 0 }).format(v) + " грн";
+    // External searches only. Match model codes locally before optional AI review.
+    const reviewSwitch = document.getElementById("review-ai");
+    reviewSwitch?.addEventListener("change", () => {
+      if (!reviewSwitch.checked) {
+        document.querySelectorAll(".review-note,.review-label.model").forEach(node => node.remove());
+      }
+    });
+    // Same visual alphabet and separators as the local supplier index.
+    const modelLetters = Object.fromEntries([..."авсенікомртух"].map((c,i) => [c,"abcehikomptyx"[i]]));
+    const normalizeOffer = value => String(value || "").toLowerCase()
+      .replace(/[\u200b\u2060\ufeff\u00ad]/g, "")
+      .replace(/[авсенікомртух]/g, c => modelLetters[c])
+      .replace(/[‐‑‒–—−_]/g, "-");
+    function reviewOffers(query, offers, nodes) {
+      if (!offers.length || nodes.length !== offers.length) return;
+      const model = normalizeOffer(query).replace(/[\s-]/g, "");
+      const isCode = /^[a-z0-9]{5,64}$/.test(model) && /[a-z]/.test(model) && /\d/.test(model);
+      const pattern = isCode && new RegExp("(^|[^a-z0-9])" + model.split("").join("[\\s-]*") + "(?![a-z0-9]|-[a-z0-9])");
+      const candidates = new Map(), matches = [];
+      const mark = (i, text, kind) => {
+        const label = document.createElement("span");
+        label.className = "review-label " + kind;
+        label.textContent = text;
+        nodes[i].appendChild(label);
+      };
+      offers.forEach((offer, i) => {
+        const title = String(offer.title || offer.name || "").trim();
+        const accessory = /сумісн|чохол|кабель|адаптер|кронштейн|compatible|replacement|\bfor\b|для\s/i.test(title);
+        if (pattern && !accessory && (pattern.test(normalizeOffer(title)) || pattern.test(normalizeOffer(offer.sku)))) {
+          mark(i, "Збіг коду", "code");
+          if (Number(offer.price) > 0) matches.push({i, price:Number(offer.price)});
+        } else if (title) {
+          const key = title.slice(0,180);
+          if (!candidates.has(key)) candidates.set(key, []);
+          candidates.get(key).push(i);
+        }
+      });
+      if (matches.length >= 3) {
+        matches.sort((a,b) => a.price - b.price);
+        const mid = Math.floor(matches.length / 2);
+        const median = (matches[mid].price + matches[Math.floor((matches.length-1)/2)].price) / 2;
+        for (const m of matches) {
+          if (m.price < median * .7) mark(m.i, "Перевірте ціну · понад 30% нижче медіани збігів коду", "warn");
+        }
+      }
+      if (!reviewSwitch?.checked || !candidates.size || query !== qEl.value.trim()) return;
+      const note = document.createElement("div");
+      note.className = "review-note";
+      note.setAttribute("role", "status");
+      webBox.prepend(note);
+      if (query.length < 2 || query.length > 160) {
+        note.textContent = "Для перевірки ШІ введіть від 2 до 160 символів.";
+        return;
+      }
+      const titles = Array.from(candidates.keys()).slice(0,10);
+      note.textContent = "ШІ звіряє назви з вашим запитом…";
+      const labels = {likely:"Ймовірний збіг", alternative:"Можливий аналог",
+                      different:"Інший товар", uncertain:"Бракує даних"};
+      fetch("/api/offer-review", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({query,titles})})
+        .then(r => r.json()).then(data => {
+          if (!note.isConnected || !reviewSwitch.checked || query !== qEl.value.trim()) { note.remove(); return; }
+          if (!data.available || data.labels.length !== titles.length) throw Error();
+          data.labels.forEach((label,k) => {
+            for (const i of candidates.get(titles[k])) mark(i, "ШІ · " + labels[label], "model");
+          });
+          note.textContent = "ШІ перевірив назв: " + titles.length + " з " + candidates.size +
+            ". Перевірте характеристики перед замовленням.";
+        }).catch(() => { note.textContent = "ШІ недоступний. Усі пропозиції залишилися на місці."; });
+    }
+
+    function webItem(x, cheapest) {
+      const price = x.price ? `<span class="p">${fmtUah(x.price)}<small>${x.price_from_page ? "зі сторінки" : escH(x.source || "")}</small></span>` : "";
+      const meta = `<b>${escH(x.shop || x.domain)}</b>${x.shop && x.shop !== x.domain ? " · " + escH(x.domain) : ""}${x.availability ? " · " + escH(x.availability) : ""}`;
+      return `<a class="web-item ${cheapest ? "web-cheap" : ""}" href="${escH(x.url)}" target="_blank" rel="noopener">
+        <span class="t">${escH(x.title)}</span>${price}<span class="m">${meta}</span>${x.snippet ? `<span class="sn">${escH(x.snippet)}</span>` : ""}</a>`;
+    }
     async function doAiSearch() {
       const q = qEl.value.trim();
-      if (!q || !aiEnabled) return;
-      btn.disabled = true;
-      btnAi.disabled = true;
-      status.textContent = "ШІ аналізує…";
+      if (!q) { status.textContent = "Введіть, що шукати"; return; }
+      const version=beginSearch();
+      btn.disabled = true; btnAi.disabled = true;
+      aiBox.classList.remove("show");
+      status.textContent = "🌐 Шукаю в Google, Google Shopping, магазинах України та DuckDuckGo…";
+      webBox.innerHTML = ""; webBox.classList.remove("show");
       try {
-        const res = await fetch("/api/ai-search?q=" + encodeURIComponent(q));
-        const data = await res.json();
-        aiText.textContent = data.text || "";
-        aiBox.classList.add("show");
-        status.textContent = "ШІ · товарів: " + (data.count || 0);
-        currentPage = 1;
-        totalPages = data.count > PAGE_SIZE ? 2 : (data.count ? 1 : 0);
-        pager.classList.toggle("show", totalPages > 1);
-        renderCards(data.results || []);
+        const res = await fetch("/api/web-search?q=" + encodeURIComponent(q));
+        const d = await res.json();
+        if(version!==generation)return;
+        if (!res.ok || !d.ok) { status.textContent = d.message || "Помилка пошуку"; return; }
+        const srcNames = { shopping: "Google Shopping", ua: "магазини UA", google: "Google", ddg: "DuckDuckGo" };
+        let html = `<div class="web-sum">${escH(d.summary)}<div class="src">Джерела: ${(d.sources || []).map(s => srcNames[s] || s).join(", ") || "—"}</div></div>`;
+        if (d.priced.length) html += `<div class="web-h">💰 Ціни в інтернеті (від дешевших)</div><div class="web-list">${d.priced.map((x, i) => webItem(x, i === 0)).join("")}</div>`;
+        if (d.others.length) html += `<div class="web-h">🔗 Інші посилання</div><div class="web-list">${d.others.map(x => webItem(x)).join("")}</div>`;
+        if (d.catalog && d.catalog.length) html += `<div class="web-h">📦 У нашому каталозі</div>`;
+        webBox.innerHTML = html; webBox.classList.add("show");
+        status.textContent = `🌐 В інтернеті: ${d.priced.length} з ціною, ${d.others.length} інших посилань`;
+        currentPage = 1; totalPages = (d.catalog || []).length ? 1 : 0;
+        pager.classList.remove("show");
+        renderCards(d.catalog || []);
+        reviewOffers(q, [...d.priced, ...d.others], webBox.querySelectorAll(".web-item .t"));
       } catch (e) {
-        status.textContent = "Помилка ШІ";
+        if(version===generation)status.textContent = "Помилка мережі";
       } finally {
-        btn.disabled = false;
-        btnAi.disabled = !aiEnabled;
+        if(version===generation)btn.disabled = btnAi.disabled = false;
       }
     }
+
+    const brainBtn = document.getElementById("brain-lookup");
+    if (brainBtn) {
+      const panel = document.getElementById("brain-result");
+      let version = 0;
+      qEl.addEventListener("input", () => {
+        version++;
+        panel.hidden = true;
+        brainBtn.disabled = false;
+      });
+      brainBtn.onclick = async () => {
+        const sku = qEl.value.trim(), current = ++version;
+        panel.hidden = false;
+        panel.textContent = "Перевіряю артикул у Brain…";
+        if (sku.length < 2) {
+          panel.textContent = "Введіть артикул у рядку пошуку, наприклад ST4000VX016";
+          return;
+        }
+        brainBtn.disabled = true;
+        try {
+          const res = await fetch("/api/brain/product?sku=" + encodeURIComponent(sku), {cache:"no-store"});
+          const p = await res.json();
+          if (current !== version) return;
+          if (!res.ok) {
+            panel.textContent = p.detail || "Brain недоступний. Скористайтеся пошуком у каталозі.";
+            return;
+          }
+          panel.innerHTML = '<button type="button" aria-label="Закрити" style="float:right">×</button>' +
+            (p.image ? '<img alt="" referrerpolicy="no-referrer" style="float:left;width:72px;margin:0 14px 8px 0" src="'+escapeHtml(p.image)+'">' : '') +
+            '<strong>'+escapeHtml(p.name)+'</strong><div>Brain · '+escapeHtml(p.sku)+' · '+escapeHtml(p.stock)+'</div>' +
+            '<b>'+(p.price > 0 ? p.price.toLocaleString("uk-UA",{style:"currency",currency:"UAH"}) : "Ціну не надано")+'</b>' +
+            (p.chars ? '<details><summary>Характеристики</summary><div style="white-space:pre-wrap">'+escapeHtml(p.chars)+'</div></details>' : '');
+          panel.querySelector("button").onclick = () => panel.hidden = true;
+        } catch {
+          if (current === version) panel.textContent = "Brain недоступний. Локальний пошук працює окремо.";
+        } finally {
+          if (current === version) brainBtn.disabled = false;
+        }
+      };
+    }
+    // ---- Пошук у кабінетах постачальників ----
+    const btnPortals = document.getElementById("btn-portals");
+    const PT_KEY = "cvit_commercial_portals_sel";
+    let ptList = null, ptJob = null, ptTimer = null;
+    function ptSel() { try { return JSON.parse(localStorage.getItem(PT_KEY) || "null"); } catch (e) { return null; } }
+    function ptPicker() {
+      const sel = ptSel();
+      const av = (ptList || []).filter(p => p.available);
+      if (!av.length) return `<div class="pt-pick">Жоден кабінет ще не підключено — <a href="/portals" style="color:#7dd3fc">налаштувати</a></div>`;
+      return `<details class="pt-pick"><summary>Де шукати (${sel ? av.filter(p => sel.includes(p.key)).length : av.length} з ${av.length}) · <a href="/portals" style="color:#7dd3fc">налаштування кабінетів</a></summary>
+        <button type="button" data-pt-all>Усі доступні</button>
+        ${av.map(p => `<label><input type="checkbox" data-pt="${p.key}" ${!sel || sel.includes(p.key) ? "checked" : ""}>${escH(p.name)}</label>`).join("")}</details>`;
+    }
+    function refreshPicker(picker) {
+      picker.outerHTML = ptPicker().replace("<details ", "<details open ");
+    }
+    document.addEventListener("click", e => {
+      if (!e.target.matches("[data-pt-all]")) return;
+      localStorage.removeItem(PT_KEY);
+      refreshPicker(e.target.closest(".pt-pick"));
+    });
+    document.addEventListener("change", e => {
+      if (!e.target.matches("[data-pt]")) return;
+      const picker = e.target.closest(".pt-pick");
+      const keys = [...picker.querySelectorAll("[data-pt]:checked")].map(x => x.dataset.pt);
+      if (keys.length === picker.querySelectorAll("[data-pt]").length) localStorage.removeItem(PT_KEY);
+      else localStorage.setItem(PT_KEY, JSON.stringify(keys));
+      refreshPicker(picker);
+    });
+    function ptRender(d) {
+      const chips = (d.results || []).map(r => {
+        const n = (r.items || []).length;
+        const cls = r.status === "ok" ? (n ? "ok" : "none") : "bad";
+        const PT_ST = { captcha: "🧩 потрібен ручний вхід", login_failed: "⛔ вхід не вдався", locked: "⏸️ пауза після помилки входу",
+          timeout: "⏱️ не встиг", error: "⚠️ помилка", no_creds: "🔑 немає логіна" };
+        const txt = r.status === "ok" ? (n ? `${n}` : "0") : (PT_ST[r.status] || r.status);
+        return `<span class="pt-chip ${cls}" title="${escH(r.message || "")}${r.cached ? " (з кешу)" : ""}">${escH(r.name)}: ${escH(txt)}</span>`;
+      }).concat((d.pending || []).map(n => `<span class="pt-chip wait">${escH(n)}: шукаю…</span>`)).join("");
+      const items = [].concat(...(d.results || []).map(r => r.items || []));
+      items.sort((a, b) => (b.score - a.score) || ((a.price || 1e12) - (b.price || 1e12)));
+      const priced = items.filter(x => x.price > 0);
+      let sum = d.done ? `Кабінети постачальників: знайдено ${items.length} позицій` : `Шукаю в кабінетах… ${d.elapsed || 0} с`;
+      if (priced.length) {
+        const best = priced.reduce((a, b) => (a.price <= b.price ? a : b));
+        sum += ` · найдешевше ${fmtUah(best.price)} (${best.site})`;
+      }
+      if (d.error) sum += ` · ${d.error}`;
+      webBox.innerHTML = `<div class="web-sum">${escH(sum)}<div class="pt-chips">${chips}</div>${ptPicker()}
+        <div class="src">Ціни в доларах/євро переведено за курсом НБУ; оригінал — у характеристиках товару.</div></div>`;
+      webBox.classList.add("show");
+      currentPage = 1; totalPages = items.length ? 1 : 0; pager.classList.remove("show");
+      if (items.length || d.done) renderCards(items);
+      if (d.done) reviewOffers(d.q || "", items, results.querySelectorAll(".card .name"));
+      if (!items.length && d.done) results.innerHTML = '<div class="empty">У кабінетах нічого не знайдено.</div>';
+      else if (!items.length) results.innerHTML = "";
+    }
+    async function doPortalSearch() {
+      const q = qEl.value.trim();
+      if (!q) { status.textContent = "Введіть, що шукати"; return; }
+      const version=beginSearch();
+      aiBox.classList.remove("show");
+      btnPortals.disabled = true;
+      try {
+        if (!ptList) { const r = await fetch("/api/portals"); ptList = (await r.json()).portals || []; }
+        if(version!==generation)return;
+        const sel = ptSel();
+        if (sel && !ptList.some(p => p.available && sel.includes(p.key))) {
+          status.textContent = "Оберіть хоча б один доступний кабінет";
+          webBox.innerHTML = ptPicker();
+          webBox.classList.add("show");
+          btnPortals.disabled = false;
+          return;
+        }
+        const res = await fetch("/api/portal-search", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ q, portals: sel || null }) });
+        const d = await res.json();
+        if(version!==generation)return;
+        if (!res.ok || !d.ok) {
+          status.textContent = d.message || "Помилка";
+          webBox.innerHTML = `<div class="web-sum">${escH(d.message || "Помилка")}${ptPicker()}</div>`; webBox.classList.add("show");
+          btnPortals.disabled = false; return;
+        }
+        ptJob = d.job;
+        status.textContent = "🏢 Шукаю в кабінетах постачальників… це може тривати до 1–2 хв, результати з'являються по мірі готовності";
+        const tick = async () => {
+          if (ptJob !== d.job) return;
+          try {
+            const r = await fetch("/api/portal-search/" + d.job); const v = await r.json();
+            if(version!==generation)return;
+            ptRender(v);
+            if (v.done) {
+              btnPortals.disabled = false;
+              const n = [].concat(...v.results.map(x => x.items || [])).length;
+              status.textContent = `🏢 Кабінети: ${n} позицій з ${v.results.length} сайтів`;
+              return;
+            }
+          } catch (e) {}
+          if(version===generation)ptTimer = setTimeout(tick, 2000);
+        };
+        tick();
+      } catch (e) {
+        if(version!==generation)return;
+        status.textContent = "Помилка мережі"; btnPortals.disabled = false;
+      }
+    }
+    btnPortals.addEventListener("click", doPortalSearch);
 
     async function doPhotoSearch(file) {
       if (!file || !aiEnabled) return;
+      const version=beginSearch();
       status.textContent = "Аналізую фото…";
       const fd = new FormData();
       fd.append("file", file);
       try {
         const res = await fetch("/api/photo-search", { method: "POST", body: fd });
         const data = await res.json();
+        if(version!==generation)return;
         const info = data.info || {};
         let summary = "";
         if (info.description) summary += info.description + "\n";
@@ -1122,7 +1585,7 @@
         if (data.query) qEl.value = data.query;
         renderCards(data.results || []);
       } catch (e) {
-        status.textContent = "Помилка фото";
+        if(version===generation)status.textContent = "Помилка фото";
       }
       photoInput.value = "";
     }
@@ -1154,7 +1617,7 @@
           body: JSON.stringify({
           message: msg,
           history: chatHistory,
-          clarify: document.getElementById("chat-clarify")?.checked !== false,
+          clarify: document.getElementById("chat-clarify")?.checked === true,
         }),
         });
         const data = await res.json();
@@ -1183,6 +1646,7 @@
     document.getElementById("pick-1c")?.addEventListener("click", pickExport1c);
     document.getElementById("pick-clear")?.addEventListener("click", () => {
       localStorage.removeItem(PICK_KEY);
+      catalogView?.sync();
       pickUpdateBar();
       if (lastResults.length) renderCards(lastResults);
       status.textContent = "Вибір очищено";
@@ -1204,10 +1668,16 @@
       const db = document.getElementById("db-count");
       if (db && d.products) db.textContent = d.products;
       if (el) {
-        if (d.at) el.textContent = "· синк " + d.at;
-        else el.textContent = "· автосинк кожні " + (d.interval_hours || 6) + " год";
+        if (d.at) el.textContent = "· Оновлено " + d.at;
+        else el.textContent = "· Оновлення кожні " + (d.interval_hours || 6) + " год";
+        if (d.brain) el.textContent += " · Brain " + d.brain;
       }
     }).catch(() => {});
+    const serviceQuery = new URLSearchParams(location.search).get("equipment");
+    if (serviceQuery) document.addEventListener("DOMContentLoaded", () => {
+      qEl.value = serviceQuery.slice(0,120);
+      doSearch(1);
+    });
     btn.addEventListener("click", () => doSearch(1));
     btnAi.addEventListener("click", doAiSearch);
     qEl.addEventListener("keydown", e => { if (e.key === "Enter") doSearch(1); });
@@ -1217,6 +1687,89 @@
     document.getElementById("next-page").addEventListener("click", () => {
       if (currentPage < totalPages) doSearch(currentPage + 1);
     });
+    (() => {
+      const el = id => document.getElementById("doc-"+id);
+      let file, pending;
+      const money = new Intl.NumberFormat("uk-UA",{style:"currency",currency:"UAH"});
+      function text(tag,value,cls="") {
+        const n=document.createElement(tag);
+        n.textContent=value;
+        n.className=cls;
+        return n;
+      }
+      function render(row) {
+        const b=document.createElement("button");
+        b.type="button";
+        const name=text("span",row.name);
+        const code=row.sku && row.sku!==row.name ? row.sku+" · " : "";
+        name.append(text("small",code+"Кількість "+row.qty));
+        const offer=row.offer;
+        const match=offer ? text("span",offer.name) : text("span","Не знайдено · уточнити","missing");
+        if (offer) {
+          if(row.sku && !offer.exact)match.prepend(text("small","Схожий товар · перевірте артикул","missing"));
+          const meta=text("small",[offer.sku,offer.site].filter(Boolean).join(" · ")+" · ");
+          meta.append(text("b",offer.price>0?money.format(offer.price):"Ціну не вказано"));
+          match.append(meta);
+        }
+        b.append(name,match);
+        b.onclick=()=>{
+          el("list").querySelector("[aria-current]")?.removeAttribute("aria-current");
+          b.setAttribute("aria-current","true");
+          el("details").open=false;
+          qEl.value=row.query;
+          qEl.dispatchEvent(new Event("input"));
+          doSearch(1);
+          if(!offer){ qEl.focus(); qEl.select(); }
+        };
+        return b;
+      }
+      async function run() {
+        if(!file)return;
+        pending?.abort();
+        const controller=pending=new AbortController();
+        el("name").textContent=file.name;
+        el("panel").hidden=false;
+        el("list").replaceChildren();
+        el("details").hidden=true;
+        el("info").textContent="Шукаю позиції у прайсах…";
+        if(file.size>8*1024*1024){el("info").textContent="Оберіть файл до 8 МБ.";return;}
+        const data=new FormData();
+        data.append("file",file);
+        try {
+          const response=await fetch("/api/search-file?"+filterParams().slice(1),{
+            method:"POST",body:data,signal:controller.signal
+          });
+          const result=await response.json();
+          if(controller.signal.aborted)return;
+          if(!response.ok)throw Error(typeof result.detail==="string"?result.detail:result.message||"Перевірте файл і фільтри.");
+          el("list").replaceChildren(...result.rows.map(render));
+          el("info").textContent="Знайдено позицій у каталозі: "+result.rows.filter(x=>x.offer).length+" із "+result.rows.length+
+            (result.truncated?" · Оброблено перші 200 позицій. Розділіть файл для решти.":"");
+          el("details").hidden=false;
+          el("details").open=true;
+        } catch(e) {
+          if(!controller.signal.aborted)el("info").textContent=e instanceof SyntaxError?"Не вдалося прочитати відповідь сервера.":e.message;
+        }
+      }
+      el("clear").onclick=()=>{
+        pending?.abort();
+        file=null;
+        el("panel").hidden=true;
+        el("list").replaceChildren();
+        el("name").textContent="";
+      };
+      el("choose").onclick=()=>el("file").click();
+      el("file").onchange=()=>{
+        if(!el("file").files.length)return;
+        file=el("file").files[0];
+        el("file").value="";
+        qEl.value="";
+        beginSearch();
+        run();
+      };
+      document.getElementById("filters").addEventListener("change",run);
+      document.getElementById("reset-filters").addEventListener("click",()=>setTimeout(run,0));
+    })();
     if (photoInput) photoInput.addEventListener("change", () => {
       const f = photoInput.files && photoInput.files[0];
       if (f) doPhotoSearch(f);
@@ -1241,6 +1794,14 @@
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") closeModal();
     });
+    document.getElementById("reset-filters").addEventListener("click", () => {
+      for (const id of ["f-site", "f-pmin", "f-pmax"]) document.getElementById(id).value = "";
+      document.getElementById("f-stock").value = "";
+      clearTimeout(timer);
+      if (qEl.value.trim().length >= 2) doSearch(1);
+      qEl.focus();
+    });
+
     ["f-site", "f-pmin", "f-pmax", "f-stock"].forEach(id => {
       const el = document.getElementById(id);
       if (!el) return;
@@ -1248,7 +1809,7 @@
     });
 
     qEl.addEventListener("input", () => {
-      clearTimeout(timer);
+      beginSearch();
       timer = setTimeout(() => {
         if (qEl.value.trim().length >= 3) doSearch(1);
       }, 450);

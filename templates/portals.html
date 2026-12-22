@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta name="theme-color" content="#070d18" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Кабінети постачальників · CVIT CRM</title>
+  <link rel="stylesheet" href="/crm/static/pages.css" />
+  <link rel="stylesheet" href="/crm/static/shell.css" />
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
+  <script src="/crm/static/shell.js" defer></script>
+  <style>
+    .grid-p{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:14px}
+    .pc{display:flex;flex-direction:column;gap:9px}
+    .pc .top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+    .pc .nm{font-weight:700;font-size:16px}
+    .pc .url{font-size:12px;color:var(--dim);word-break:break-all}
+    .pc .url a{color:inherit}
+    .pc .note{font-size:12.5px;color:var(--muted)}
+    .pc .last{font-size:12.5px;padding:8px 10px;border-radius:10px;background:rgba(255,255,255,.04)}
+    .pc .last.ok{color:var(--green)} .pc .last.bad{color:var(--amber)} .pc .last.err{color:var(--red)}
+    .pc .acts{display:flex;gap:6px;flex-wrap:wrap}
+    .pc code{font-size:11.5px;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:5px}
+    .pc .shot{max-width:100%;border-radius:10px;border:1px solid var(--line);cursor:zoom-in;max-height:160px;object-fit:cover;object-position:top}
+    .info{padding:14px 16px;border-radius:14px;background:rgba(59,130,246,.08);border:1px solid var(--line2);margin-bottom:16px;font-size:14px;line-height:1.55}
+    .info code{background:rgba(255,255,255,.07);padding:1px 6px;border-radius:6px;font-size:12.5px}
+    .info summary{cursor:pointer;font-weight:600;color:var(--link)}
+    .info[open] summary{margin-bottom:10px}
+    .warn{background:rgba(251,191,36,.1);border-color:rgba(251,191,36,.35);color:var(--amber)}
+    .zoom{position:fixed;inset:0;background:rgba(0,0,0,.8);display:grid;place-items:center;z-index:60;cursor:zoom-out}
+    .zoom img{max-width:95vw;max-height:92vh;border-radius:10px}
+    .busy{opacity:.55;pointer-events:none}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <div class="ph">
+    <div>
+      <h1>Кабінети постачальників</h1>
+      <div class="sub">CRM шукає товари в кабінетах постачальників через облікові записи компанії.</div>
+    </div>
+    <button class="btn" id="reload" type="button">↻ Оновити</button>
+  </div>
+
+  <div class="info warn hidden" id="pwWarn"></div>
+  <details class="info">
+    <summary>Як підключити кабінет</summary> Логін і пароль вписуються лише у файл <code>.env</code> на сервері (не в чат і не на сайт), напр.:
+    <code>SUP_DEPS_LOGIN=...</code> <code>SUP_DEPS_PASSWORD=...</code>, потім перезапустіть сервер.
+    Назви змінних для кожного кабінету — на картках нижче. Якщо на вході капча, SMS чи сертифікат — натисніть
+    <b>«Увійти вручну»</b>: на комп'ютері-сервері відкриється вікно браузера, увійдіть один раз, і сесія збережеться.
+    Після невдалого входу кабінет робить паузу 30 хв, щоб акаунт не заблокували.
+    <br>Якщо пошук знаходить не те — натисніть <b>«Діагностика»</b> і надішліть архів розробнику: там скріншот і сторінка результатів, за ними налаштовується розпізнавання.
+  </details>
+
+  <div class="grid-p" id="list"></div>
+</div>
+
+<script>
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const STATUS = {ok:"✅", login_failed:"⛔", captcha:"🧩", no_creds:"🔑", error:"⚠️", timeout:"⏱️", locked:"⏸️", manual:"🖥️", cancelled:"✖️", forgot:"🗑️"};
+let poll = null;
+
+async function load() {
+  const r = await fetch("/api/portals"); const d = await r.json();
+  const w = document.getElementById("pwWarn");
+  if (!d.playwright) { w.innerHTML = "На сервері ще не встановлено браузер для автоматизації. Виконайте один раз у папці проєкту:<br><code>pip install playwright</code> &nbsp; <code>python -m playwright install chromium</code>"; w.classList.remove("hidden"); }
+  else w.classList.add("hidden");
+  document.getElementById("list").innerHTML = d.portals.map(card).join("");
+  clearTimeout(poll);
+  if (d.portals.some(p => p.manual_running)) poll = setTimeout(load, 3000);
+}
+
+function card(p) {
+  const nl = p.needs_login === true ? "потрібен вхід" : p.needs_login === "optional" ? "вхід — за бажанням" : "відкритий сайт";
+  let pills = `<span class="pill">${nl}</span>`;
+  if (p.needs_login) pills += p.has_creds ? `<span class="pill ok">логін у .env</span>` : `<span class="pill no">немає логіна</span>`;
+  if (p.has_session) pills += `<span class="pill cy">сесія збережена</span>`;
+  if (!p.enabled) pills += `<span class="pill">вимкнено</span>`;
+  const l = p.last;
+  const cls = !l ? "" : l.status === "ok" ? "ok" : ["error","login_failed"].includes(l.status) ? "err" : "bad";
+  const last = l ? `<div class="last ${cls}">${STATUS[l.status] || "•"} ${esc(l.message)}${l.at ? ` <span style="color:var(--dim)">· ${esc(l.at)}</span>` : ""}</div>` : "";
+  const lock = p.locked_min ? `<div class="last bad">⏸️ Пауза після невдалого входу ще ~${p.locked_min} хв (кнопка «Перевірити вхід» знімає паузу)</div>` : "";
+  const shot = p.debug.includes("search") ? "search" : p.debug.includes("check") ? "check" : p.debug.includes("login") ? "login" : "";
+  return `<div class="box pc" id="p-${p.key}">
+    <div class="top"><div><div class="nm">${esc(p.name)}</div><div class="url"><a href="${esc(p.base)}" target="_blank" rel="noopener">${esc(p.base)}</a></div></div>
+      <div style="text-align:right">${p.available ? `<span class="pill ok">у пошуку</span>` : `<span class="pill">не в пошуку</span>`}</div></div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap">${pills}</div>
+    ${p.note ? `<div class="note">${esc(p.note)}</div>` : ""}
+    ${p.needs_login ? `<div class="note"><code>${esc(p.env_login)}</code> <code>${esc(p.env_password)}</code></div>` : ""}
+    ${last}${lock}
+    ${shot ? `<img class="shot" src="/api/portals/${p.key}/shot/${shot}?t=${Date.now()}" alt="" onclick="zoom(this.src)">` : ""}
+    <div class="acts">
+      <button class="btn small" onclick="act('${p.key}','check',this)">🔐 Перевірити вхід</button>
+      ${p.needs_login ? `<button class="btn small" onclick="act('${p.key}','manual-login',this)" ${p.manual_running ? "disabled" : ""}>🖥️ Увійти вручну</button>` : ""}
+      ${p.debug.length ? `<a class="btn small ghost" href="/api/portals/${p.key}/debug">📦 Діагностика</a>` : ""}
+      ${p.has_session ? `<button class="btn small ghost" onclick="act('${p.key}','forget',this)">Забути сесію</button>` : ""}
+    </div>
+  </div>`;
+}
+
+async function act(key, what, btn) {
+  if (what === "forget" && !confirm("Видалити збережену сесію? Наступного разу система увійде заново.")) return;
+  const box = document.getElementById("p-" + key);
+  box.classList.add("busy");
+  const old = btn.textContent;
+  if (what === "check") btn.textContent = "⏳ Входжу… (до 1–2 хв)";
+  try {
+    const r = await fetch(`/api/portals/${key}/${what}`, { method: "POST" });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) alert(d.detail || d.message || "Помилка");
+    else if (what === "manual-login") alert(d.message);
+  } finally {
+    btn.textContent = old;
+    box.classList.remove("busy");
+    load();
+  }
+}
+function zoom(src) {
+  const z = document.createElement("div"); z.className = "zoom"; z.innerHTML = `<img src="${src}">`;
+  z.onclick = () => z.remove(); document.body.appendChild(z);
+}
+document.getElementById("reload").onclick = load;
+load();
+</script>
+</body>
+</html>

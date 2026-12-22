@@ -1,11 +1,15 @@
 <!DOCTYPE html>
 <html lang="uk">
 <head>
+  <meta name="theme-color" content="#070d18" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Створити пропозицію · CVIT CRM</title>
   <link rel="stylesheet" href="/crm/static/pages.css" />
   <link rel="stylesheet" href="/crm/static/shell.css" />
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
+  <script src="/crm/static/company.js"></script>
   <script src="/crm/static/shell.js" defer></script>
   <style>
     .add{position:relative;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -13,7 +17,8 @@
     .add .q input{padding-left:36px}
     .add .q svg{position:absolute;left:12px;top:50%;transform:translateY(-50%);opacity:.55}
     .dd{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;background:#111c32;border:1px solid var(--line2);border-radius:14px;
-      box-shadow:0 20px 50px rgba(0,0,0,.55);max-height:420px;overflow:auto;padding:6px}
+      box-shadow:0 20px 50px rgba(0,0,0,.55);max-height:440px;overflow:auto;padding:6px}
+    .dd .grp{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);padding:8px 10px 4px}
     .dd .it{display:flex;gap:12px;align-items:center;padding:9px 10px;border-radius:10px;cursor:pointer}
     .dd .it:hover,.dd .it.k{background:rgba(59,130,246,.12)}
     .dd .it .t{flex:1;min-width:0}
@@ -23,6 +28,7 @@
     .dd .none{padding:14px;color:var(--muted);text-align:center}
     .in{width:92px;text-align:right;padding:7px 9px}
     .in.w{width:100%;text-align:left}
+    .in.sm{width:64px}
     .del{border:0;background:none;color:var(--dim);font-size:18px;padding:4px 8px;border-radius:8px}
     .del:hover{color:var(--red);background:rgba(248,113,113,.1)}
     .tot{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px}
@@ -30,45 +36,138 @@
     .marg.neg .v{color:var(--red)!important;-webkit-text-fill-color:var(--red)}
     .gm{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
     @media (max-width:900px){ .tot{grid-template-columns:1fr 1fr} }
+    .c1{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:8px}
+    .c1 .dot{width:8px;height:8px;border-radius:50%;background:var(--dim)} .c1 .dot.ok{background:#34d399} .c1 .dot.err{background:var(--red)}
+    .cust{position:relative}
+    .p1c{border:0;cursor:pointer;font-size:12px;padding:3px 8px;border-radius:999px;white-space:nowrap}
+    .p1c.ok{background:rgba(52,211,153,.14);color:#34d399} .p1c.nw{background:rgba(251,191,36,.16);color:#fbbf24}
+    .p1c.amb{background:rgba(248,113,113,.14);color:var(--red)}
+    .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:50}
+    .modal .card{background:#111c32;border:1px solid var(--line2);border-radius:16px;padding:18px;width:min(640px,92vw);max-height:84vh;overflow:auto}
+    .modal .card.wide{width:min(1100px,96vw)}
+    .tplrow{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+    .tplrow select{min-width:280px}
+    .off{display:grid;grid-template-columns:22px 1fr auto auto;gap:10px;align-items:center;padding:6px 8px;border-radius:10px;cursor:pointer}
+    .off:hover{background:rgba(59,130,246,.08)}
+    .off .st{font-size:12px;color:var(--muted);white-space:nowrap}
+    .off .st.in{color:#34d399} .off .st.out{color:var(--red)}
+    .chk-item{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:10px}
+    .chk-item h4{margin:0 0 6px;font-size:14px}
+    .how{font-size:11px;padding:1px 6px;border-radius:6px;background:rgba(139,92,246,.15);color:#c4b5fd;margin-left:6px}
+    th.n2{font-size:11px}
+    tr.sech td{background:linear-gradient(90deg,rgba(59,130,246,.16),rgba(139,92,246,.10));border-bottom:1px solid var(--line2);padding:8px 12px}
+    tr.sech input{background:transparent;border-color:transparent;font-weight:700;font-size:14.5px;padding:5px 8px;max-width:420px;width:100%}
+    tr.sech input:hover{border-color:var(--line2)} tr.sech input:focus{background:var(--bg2)}
+    .secsel{width:auto;padding:2px 6px;font-size:12px;border-radius:7px;background:transparent;color:var(--muted);border-color:transparent}
+    .secsel:hover{border-color:var(--line2)}
+    .in.u{width:52px;text-align:center}
+    .addsec{display:flex;gap:6px;align-items:center;color:var(--muted);font-size:13px}
+    .addsec select{width:auto;min-width:170px}
   </style>
+<style>
+    #labor {width:min(570px,94vw);max-height:88dvh;overflow:auto;background:var(--surface,var(--panel));color:var(--text);border:1px solid var(--line);padding:22px;border-radius:16px}
+    #labor::backdrop {background:#07142ca8}
+    #laborForm {display:grid;gap:14px;min-width:0}
+    #laborForm>* {min-width:0}
+    #laborForm h2 {margin:0;font-size:19px}
+    #labor label {display:grid;gap:5px;font-size:13px;align-content:end;min-width:0}
+    #laborFields {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;border:0;padding:0}
+    #laborFields:disabled,#laborList:empty {display:none}
+    #laborName {padding:0 0 14px;font-weight:600;overflow-wrap:anywhere}
+    #laborList {max-height:36dvh;overflow:auto}
+    #laborList button {display:block;width:100%;padding:12px 6px;background:none;color:var(--text);text-align:left;border:0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+    #laborList button:hover,#laborList button:focus-visible {background:var(--selection)}
+    .labor-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+    #laborSum {color:var(--link);font-variant-numeric:tabular-nums}
+    @media(max-width:500px){ #labor{padding:14px}#laborFields{grid-template-columns:1fr}#labor input{font-size:16px}}
+  </style>
+  <link rel="stylesheet" href="/crm/static/estimate.css">
+  <link rel="stylesheet" href="/crm/static/document.css">
 </head>
-<body>
-<div class="wrap">
+<body class="work-page proposal">
+<div class="wrap estimate-wrap">
+  <div id="estimateSummary" aria-label="Підсумок кошторису"></div>
+  <div class="box" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
+    <a href="/projects">← Проєкти</a>
+    {% if project %}<b>{{ project.name|e }}</b><span role="status" id="projectState">Версія {{ project.rev }}</span>
+    {% else %}<b>Локальна чернетка</b>{% endif %}
+    <button type="button" id="saveNow" class="btn small{% if not project %} hidden{% endif %}">Зберегти</button>
+    <button type="button" id="asJob" class="btn small{% if can_create is false %} hidden{% endif %}">{% if project %}Зберегти копію{% else %}Зберегти як проєкт{% endif %}</button>
+    <button type="button" id="appendDraft" class="btn small{% if not project %} hidden{% endif %}">Додати з чернетки</button>
+    <button type="button" id="suggest" class="btn small">Підібрати роботи й матеріали</button>
+  </div>
+  <dialog id="recipe" style="background:var(--surface);color:var(--text);max-width:92vw;border:1px solid var(--edge);border-radius:12px">
+    <h2>Комплектація за правилами</h2><div id="ruleList"></div>
+    <button type="button" class="btn primary" id="acceptRules">Додати вибрані</button>
+    <button type="button" class="btn" onclick="this.closest('dialog').close()">Скасувати</button>
+  </dialog>
   <div class="ph">
     <div>
-      <h1>🧾 Комерційна <span class="g">пропозиція</span></h1>
-      <div class="sub">Товари, вибрані в «Пошуку» та «Проєкті з Excel», потрапляють сюди автоматично</div>
+      <h1>Комерційна пропозиція</h1>
+      <div class="sub">Товари підбираються з номенклатури 1С. Ціни постачальників — кнопкою «Перевірити у постачальників»</div>
+      <div class="c1 hidden" id="c1bar"><span class="dot" id="c1dot"></span><span id="c1txt"></span>
+        <button class="btn small hidden" id="c1sync" type="button">Оновити з 1С</button>
+        <button class="btn small" id="c1fi" type="button" title="Список номенклатури, вивантажений з BAS у .xlsx">⬆ Номенклатура з 1С (Excel)</button>
+        <button class="btn small" id="c1fp" type="button" title="Список контрагентів, вивантажений з BAS у .xlsx">⬆ Контрагенти з 1С (Excel)</button>
+        <input type="file" id="c1file" accept=".xlsx" class="hidden"></div>
     </div>
   </div>
 
   <div class="box">
-    <div class="grid g3">
-      <div><label class="f">Замовник</label><input id="customer" placeholder="Назва компанії або ПІБ" /></div>
+    <h2>Дані пропозиції</h2>
+    <div class="tplrow">
+      <div><label class="f">Шаблон замовника</label>
+        <select id="tpl"><option value="">— без шаблону —</option></select></div>
+      <button class="btn" id="tplApply" type="button">Застосувати шаблон</button>
+      <button class="btn hidden" id="tplSave" type="button">💾 Зберегти як шаблон</button>
+      <a class="btn ghost small hidden" id="tplManage" href="/templates">⚙ Керувати шаблонами</a>
+      <span class="s" id="tplInfo"></span>
+    </div>
+  </div>
+
+  <div class="box">
+    <div class="grid" style="grid-template-columns:1.3fr 1.3fr .6fr">
+      <div class="cust"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+          <label class="f">Замовник</label>
+          <button type="button" class="btn ghost small hidden" id="custFull" style="padding:0 4px;margin:-4px 0 1px;font-size:12px" title="Повна назва, реквізити, дані з 1С">ℹ️ Повна інформація</button></div>
+        <input id="customer" placeholder="Назва компанії або ПІБ" autocomplete="off" />
+        <div class="dd hidden" id="cdd"></div><div class="s" id="custInfo" style="margin-top:4px"></div></div>
+      <div><label class="f">Об'єкт / проєкт</label><input id="object" placeholder="Напр.: Pepco_UA_Mukachevo_Silver_Park" /></div>
       <div><label class="f">№ пропозиції</label><input id="number" placeholder="авто" /></div>
-      <div><label class="f">Примітка</label><input id="note" placeholder="Напр.: ціни дійсні 5 днів, доставка за рахунок постачальника" /></div>
     </div>
+    <div style="margin-top:12px"><label class="f">Примітка</label><input id="note" placeholder="Напр.: ціни дійсні 5 днів, доставка за рахунок постачальника" /></div>
   </div>
 
   <div class="box">
+    <h2>Товари та послуги</h2>
     <div class="add">
       <div class="q">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="q" placeholder="Додати товар з прайсів: назва або артикул…" autocomplete="off" />
+        <input id="q" placeholder="Додати товар з номенклатури: назва, артикул або код 1С…" autocomplete="off" />
         <div class="dd hidden" id="dd"></div>
       </div>
+      <button class="btn" id="addLabor" type="button">＋ Робота з 1С</button>
       <button class="btn" id="addManual" type="button">＋ Власна позиція</button>
-      <div class="gm">Націнка на всі
+      <div class="gm">Націнка на товари
         <input type="number" id="gmarkup" class="in" style="width:72px" value="0" step="1" /> %
         <button class="btn small" id="applyMarkup" type="button">Застосувати</button>
       </div>
+    </div>
+    <div class="add" style="margin-top:12px">
+      <div class="addsec">Додавати в розділ
+        <select id="curSec"></select>
+        <button class="btn small" id="newSec" type="button">＋ Новий розділ</button>
+      </div>
+      <span class="s">Розділи (Мережеве обладнання, Відеоспостереження, Роботи…) з підсумками потрапляють у «КП як у 1С» і друк</span>
     </div>
   </div>
 
   <div id="tableWrap" class="tw hidden">
     <table>
       <thead><tr>
-        <th>#</th><th>Найменування</th><th class="num">Закупка</th><th class="num">К-сть</th><th class="num">Націнка %</th>
-        <th class="num">Ціна клієнту</th><th class="num">Сума</th><th></th>
+        <th>#</th><th>Найменування</th><th class="num">Закупка</th><th class="num">Роздріб</th><th class="num n2">Знижка %</th>
+        <th class="num n2">Націнка %</th><th class="num">К-сть</th><th class="num">Од.</th><th class="num">Ціна клієнту</th><th class="num">Сума</th>
+        <th class="c1col hidden">1С</th><th></th>
       </tr></thead>
       <tbody id="rows"></tbody>
     </table>
@@ -77,93 +176,480 @@
   <div id="empty" class="box empty hidden">
     <div class="big">🧾</div>
     <h3>Пропозиція поки порожня</h3>
-    <div>Знайдіть товар у полі вище, виберіть товари в <a href="/search">Пошуку</a> або завантажте специфікацію в <a href="/excel">Проєкт з Excel</a>.</div>
+    <div>Знайдіть товар у полі вище, виберіть шаблон замовника або завантажте специфікацію в <a href="/excel">Проєкт з Excel</a>.</div>
   </div>
 
+  <dialog id="labor" aria-labelledby="laborTitle">
+    <form id="laborForm">
+      <div class="labor-head"><h2 id="laborTitle">Робота з 1С</h2>
+        <button type="button" class="btn small" id="laborClose" aria-label="Закрити">×</button></div>
+      <label>Назва або код роботи
+        <input id="laborQuery" autocomplete="off" placeholder="Наприклад, монтаж камери" autofocus>
+      </label>
+      <div id="laborList"></div>
+      <div id="laborHint" class="hint" role="status"></div>
+      <fieldset id="laborFields" disabled>
+        <legend id="laborName"></legend>
+        <label>Обсяг<input id="laborQty" type="number" min="0.01" step="0.01" required value="1"></label>
+        <label>Одиниця<input id="laborUnit" required maxlength="32" placeholder="год, м, шт"></label>
+        <label>Тариф за одиницю, грн<input id="laborRate" type="number" min="0.01" step="0.01" required></label>
+        <label>Собівартість за одиницю, грн<input id="laborCost" type="number" min="0" step="0.01" placeholder="Необов’язково"></label>
+      </fieldset>
+      <div class="labor-head"><span>До сплати <strong id="laborSum">—</strong></span>
+        <button type="submit" class="btn primary" id="laborAdd" disabled>Додати роботу</button></div>
+    </form>
+  </dialog>
+  {% if project %}
+  <section class="box est-costs">
+    <h2>Витрати проєкту</h2>
+    <label>Транспорт, грн<input type="number" min="0" max="1000000000" step="0.01" id="travel" value="{{ project.travel }}"></label>
+    <label>Інші витрати, грн<input type="number" min="0" max="1000000000" step="0.01" id="expenses" value="{{ project.expenses }}"></label>
+    <p class="hint">Ці витрати зменшують плановий прибуток і не змінюють суму для клієнта.</p>
+  </section>
+  {% endif %}
+  <p class="hint">Націнка розраховується від собівартості товарів і робіт. Для розрахунку прибутку вкажіть собівартість кожної позиції.</p>
   <div id="totals" class="tot hidden"></div>
 
+  <p class="hint">Для клієнта оберіть «Редактор КП і PDF». Файли КП в Excel містять внутрішній аркуш із закупівельними цінами.</p>
   <div class="bar" id="bar">
     <button class="btn danger small" id="clear" type="button">Очистити</button>
     <span class="sp"></span>
+    <button class="btn" id="chk" type="button">Перевірити у постачальників</button>
     <button class="btn" id="x1c" type="button">Excel для 1С</button>
-    <button class="btn primary" id="kp" type="button">📄 Завантажити КП (Excel)</button>
+    <button class="btn" id="print" type="button" title="Документ як у 1С: розділи, знижка, сума прописом">Редактор КП і PDF</button>
+    <button class="btn" id="kp1c" type="button" title="Excel у вигляді документа 1С: розділи, код, знижка, сума прописом">📑 КП як у 1С</button>
+    <button class="btn primary" id="kp" type="button">Завантажити КП (Excel)</button>
   </div>
 </div>
 
+<dialog id="documentEditor" aria-labelledby="documentTitle">
+  <div class="doc-toolbar">
+    <h2 id="documentTitle">Пропозиція для клієнта</h2>
+    <button type="button" class="btn small" id="docPrint">Друк</button>
+    <button type="button" class="btn primary" id="docPDF">Завантажити PDF</button>
+    <button type="button" class="btn small" id="docClose" aria-label="Закрити перегляд">×</button>
+  </div>
+  <div class="doc-body">
+    <div class="doc-side">
+      <div class="doc-tabs">
+        <button type="button" id="itemsTab" aria-controls="docItems">Позиції</button>
+        <button type="button" id="designTab" aria-controls="docFields">Оформлення</button>
+      </div>
+      <div id="docItems"></div>
+      <form id="docFields" hidden>
+      <label>Оформлення<select name="layout"><option value="modern">Сучасне</option><option value="classic">Класичне · 1С</option></select></label>
+      <label>Логотип<select name="logo"><option value="auto">Із шаблону або профілю</option><option value="company">Із профілю компанії</option><option value="none">Без логотипу</option></select></label>
+      <label>Акцентний колір<select name="color"><option value="">Із шаблону</option><option value="5347B5">Індиго</option><option value="116B61">Смарагдовий</option><option value="1459AE">Синій</option><option value="303845">Графіт</option></select></label>
+      <label>Заголовок<input name="title" maxlength="120" placeholder="Комерційна пропозиція"></label>
+      <label>Вступ<textarea name="intro" rows="3" maxlength="2000" placeholder="Що пропонуємо клієнту"></textarea></label>
+      <label>Умови<textarea name="terms" rows="4" maxlength="2000" placeholder="Оплата, поставка, гарантія"></textarea></label>
+      <label>Підпис<input name="manager" maxlength="160" placeholder="Менеджер"></label>
+      <small>Порожні поля успадковують текст шаблону. Зміни зберігаються в цій пропозиції.</small>
+      </form>
+      <div class="doc-save">
+        <small id="docSave" role="status"></small>
+        {% if project %}<button type="button" id="docSaveNow" class="btn small">Зберегти</button>{% endif %}
+      </div>
+    </div>
+    <iframe id="docPage" title="Попередній перегляд пропозиції" sandbox="allow-same-origin allow-modals"></iframe>
+  </div>
+  <div role="status" id="docStatus"></div>
+</dialog>
+<script src="/crm/static/document.js"></script>
+<script src="/crm/static/estimate.js"></script>
+<script id="jobData" type="application/json">{{ project|default(none)|tojson }}</script>
 {% raw %}
 <script>
+const project=JSON.parse(document.getElementById("jobData").textContent);
 const PICK_KEY = "cvit_picked_v2", META_KEY = "cvit_kp_meta";
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt = v => new Intl.NumberFormat("uk-UA",{minimumFractionDigits:2,maximumFractionDigits:2}).format(Number(v)||0);
 const money = v => fmt(v) + " грн";
-function toast(t){ const d=document.createElement("div"); d.className="toast"; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }
+const num = v => (v === null || v === undefined || v === "" || isNaN(Number(v))) ? null : Number(v);
+function toast(message, kind){ window.cvitUI.notify(message, kind); }
+const api = async (url, opt={}) => { const r = await fetch(url, { credentials:"same-origin", ...opt }); let j = {}; try { j = await r.json(); } catch(e){} if (!r.ok && !j.message) j.message = "Помилка " + r.status; j._ok = r.ok; return j; };
+const post = (url, body) => api(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body) });
 
-function load(){ try { return JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch(e){ return {}; } }
-function save(map){ localStorage.setItem(PICK_KEY, JSON.stringify(map)); window.cvitShell && window.cvitShell.updateBadge(); }
-const keyOf = p => [p.sku || "", p.site || "", p.name || ""].join("||");
-function sale(p){
-  if (p.client_price != null && p.client_price !== "" && !isNaN(Number(p.client_price))) return Number(p.client_price);
-  return Math.round((Number(p.price)||0) * (1 + (Number(p.markup)||0)/100) * 100) / 100;
-}
+function load(){ if(project)return structuredCloneSafe(project.items); try { return JSON.parse(localStorage.getItem(PICK_KEY) || "{}"); } catch(e){ return {}; } }
+function structuredCloneSafe(obj){return JSON.parse(JSON.stringify(obj))}
+function save(map){ if(project){project.items=map;changed();return} localStorage.setItem(PICK_KEY, JSON.stringify(map)); window.cvitShell && window.cvitShell.updateBadge(); }
+const keyOf = p => p.onec_ref ? "1c||" + p.onec_ref : [p.sku || "", p.site || "", p.name || ""].join("||");
 
-// --- реквізити КП
-const meta = (() => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch(e){ return {}; } })();
-["customer","number","note"].forEach(k => {
+// --- реквізити КП (+ параметри шаблону)
+const meta = project ? project.meta : (() => { try { return JSON.parse(localStorage.getItem(META_KEY) || "{}"); } catch(e){ return {}; } })();
+const saveMeta = () => project ? changed() : localStorage.setItem(META_KEY, JSON.stringify(meta));
+["customer","object","number","note"].forEach(k => {
   $("#"+k).value = meta[k] || "";
-  $("#"+k).oninput = () => { meta[k] = $("#"+k).value; localStorage.setItem(META_KEY, JSON.stringify(meta)); };
+  $("#"+k).oninput = () => { meta[k] = $("#"+k).value; saveMeta(); };
 });
 
-// --- таблиця
+let saving=false,dirty=false,saveTimer;
+function changed(){
+  dirty=true;
+  $("#projectState").textContent="Незбережені зміни";
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(flush,1100);
+}
+async function flush(){
+  if(saving||!dirty||!project)return;
+  dirty=false;saving=true;
+  $("#projectState").textContent="Зберігаю…";
+  try{
+    const r=await api("/api/projects/"+project.id,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(project)});
+    if(!r._ok)throw Error(typeof r.detail==="string"?r.detail:"Не вдалося зберегти");
+    project.rev=r.rev;
+    $("#projectState").textContent="Збережено · v"+r.rev;
+    if(dirty)setTimeout(flush,0);
+  }catch(e){
+    dirty=true;$("#projectState").textContent=e.message+" · Зміни залишились у цій вкладці.";
+  }finally{saving=false}
+}
+window.addEventListener("beforeunload",e=>{if(dirty||saving){e.preventDefault();e.returnValue=""}});
+$("#saveNow").onclick=flush;
+if(project) $("#docSaveNow").onclick=flush;
+$("#asJob").onclick=async()=>{
+  const name=prompt("Назва нового проєкту",project?project.name+" · копія":meta.object||meta.customer||"");
+  if(!name?.trim())return;
+  try{
+    const r=await post("/api/projects",{name,items:load(),meta,travel:project?.travel||0,expenses:project?.expenses||0});
+    if(!r.id)throw Error("Не вдалося створити проєкт");
+    dirty=false;clearTimeout(saveTimer);location.href="/proposal?project="+r.id;
+  }catch(e){toast(e.message,"error")}
+};
+$("#appendDraft").onclick=()=>{
+  const m=load(), draft=JSON.parse(localStorage.getItem(PICK_KEY)||"{}");
+  let n=0;
+  for(const [k,x] of Object.entries(draft))if(!Object.hasOwn(m,k)){m[k]=x;n++}
+  if(n){save(m);render()}
+  toast("Додано нових позицій: "+n);
+};
+$("#suggest").onclick=async()=>{
+  const m=load(), data=await api("/api/projects");
+  const extra=[];
+  for(const r of data.rules||[]){
+    const qty=Object.values(m).filter(x=>!x.is_work&&!x.ruleId&&String(x.name).toLowerCase().includes(r.keyword))
+      .reduce((sum,x)=>sum+(Number(x.qty)||1),0)*r.factor;
+    const x=JSON.parse(r.item);
+    if(!x.inactive&&qty>0&&!Object.values(m).some(i=>i.ruleId===r.id||i.onec_ref===x.ref_key)){
+      extra.push({ruleId:r.id,onec_ref:x.ref_key,name:x.name,code:x.code,sku:x.sku,unit:x.unit||"шт",
+        qty:Math.round(qty*100)/100,is_work:x.work,section:x.work?"Роботи":"Матеріали",
+        price:0,client_price:x.rate||null});
+    }
+  }
+  if(!extra.length){toast("Нових відповідностей немає. Перевірте правила у Проєкти → Керування.");return}
+  const dialog=$("#recipe");
+  $("#ruleList").innerHTML=extra.map((x,i)=>`<p><label><input type="checkbox" value="${i}" checked> ${esc(x.name)} · ${x.qty} ${esc(x.unit)} · ${x.client_price?money(x.client_price):"потрібна ціна"}</label></p>`).join("");
+  $("#acceptRules").onclick=()=>{
+    const next=load();
+    dialog.querySelectorAll("input:checked").forEach(el=>{const x=extra[+el.value];next["rule-"+x.ruleId]=x});
+    save(next);render();dialog.close();
+  };
+  dialog.showModal();
+};
+
+// ціна клієнту — так само, як на сервері: фіксована → роздріб − знижка → закупка + націнка
+const sale = p => window.estimate.sale(p, meta);
+const lineSum = p => window.estimate.line(p, meta);
+function summarize(map){
+  window.estimate.update(Object.values(map),meta,project||{});
+}
+if(project) for(const key of ["travel","expenses"]){
+  const input=$("#"+key);
+  input.oninput=()=>{
+    if(!input.validity.valid)return;
+    project[key]=Number(input.value);
+    changed();
+    summarize(project.items);
+  };
+  input.onchange=()=>{ input.value=project[key]; };
+}
+// --- розділи
+meta.sections = meta.sections || [];
+function sectionList(map){
+  const list = [...new Set(meta.sections.filter(Boolean))];
+  Object.values(map).forEach(p => { if (p.section && !list.includes(p.section)) list.push(p.section); });
+  return list;
+}
+function renderSecSelect(map){
+  const list = sectionList(map), cur = meta.curSec || "";
+  $("#curSec").innerHTML = `<option value="">— без розділу —</option>` + list.map(s => `<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("");
+  if (!list.includes(cur)) $("#curSec").value = "";
+}
+$("#curSec").onchange = () => { meta.curSec = $("#curSec").value; saveMeta(); };
+$("#newSec").onclick = () => {
+  const name = (prompt("Назва розділу (напр.: Відеоспостереження, СКД, Роботи):") || "").trim();
+  if (!name) return;
+  if (!meta.sections.includes(name)) meta.sections.push(name);
+  meta.curSec = name; saveMeta(); render(); toast(`Розділ «${name}» додано — нові позиції підуть у нього`);
+};
+
 function render(){
   const map = load(), keys = Object.keys(map);
+  renderSecSelect(map);
   $("#tableWrap").classList.toggle("hidden", !keys.length);
   $("#totals").classList.toggle("hidden", !keys.length);
   $("#empty").classList.toggle("hidden", !!keys.length);
-  $("#kp").disabled = $("#x1c").disabled = !keys.length;
-  let buy = 0, sell = 0;
-  $("#rows").innerHTML = keys.map((k, i) => {
-    const p = map[k], q = Number(p.qty) || 1, sp = sale(p);
-    buy += (Number(p.price)||0) * q; sell += sp * q;
+  $("#kp").disabled = $("#x1c").disabled = $("#chk").disabled = $("#kp1c").disabled = $("#print").disabled = !keys.length;
+  summarize(map);
+  const secs = ["", ...sectionList(map)], groups = Object.create(null);
+  keys.forEach(k => (groups[map[k].section || ""] ||= []).push(k));
+  const secOptions = cur => `<option value="">без розділу</option>` + secs.filter(s=>s).map(s => `<option ${s===cur?"selected":""}>${esc(s)}</option>`).join("");
+  let html = "";
+  secs.forEach(sec => {
+    const ks = groups[sec] || [];
+    if (!sec && !ks.length) return;
+    if (sec) {
+      html += `<tr class="sech"><td colspan="9"><input data-secname="${esc(sec)}" value="${esc(sec)}" title="Перейменувати розділ"></td>
+        <td class="num"><b class="money">${fmt(ks.reduce((a,k) => a + lineSum(map[k]), 0))}</b></td><td class="c1col hidden"></td>
+        <td><button class="del" data-delsec="${esc(sec)}" title="Прибрати розділ (позиції лишаться)">×</button></td></tr>`;
+      if (!ks.length) html += `<tr><td></td><td colspan="10" class="s">Порожній розділ — оберіть його в «Додавати в розділ» і додайте позиції</td></tr>`;
+    }
+    for(const work of [false,true]){
+    const block=ks.filter(k=>!!map[k].is_work===work);
+    if(!block.length)continue;
+    html+=`<tr class="est-group ${work?"labor":"goods"}"><td colspan="12"><strong>${work?"Роботи":"Товари"} · ${block.length}</strong> <span>${money(block.reduce((v,k)=>v+lineSum(map[k]),0))}</span></td></tr>`;
+    html += block.map((k, i) => {
+    const p = map[k], q = Number(p.qty) || 1, sp = sale(p), ls = lineSum(p);
+
     const manual = p.manual || p.site === "Вручну";
     const name = manual
       ? `<input class="in w" data-f="name" data-k="${esc(k)}" value="${esc(p.name)}" placeholder="Назва позиції">`
       : `<div class="nm">${esc(p.name)}</div>`;
-    const sub = manual ? `<span class="pill vi">власна позиція</span>`
-      : `<span class="pill cy">${esc(p.site)}</span> ${p.stock ? `<span class="s">${esc(p.stock)}</span>` : ""} ${p.sku ? `<span class="s">· арт. ${esc(p.sku)}</span>` : ""}`;
-    const buyCell = manual
-      ? `<input type="number" class="in" step="0.01" min="0" data-f="price" data-k="${esc(k)}" value="${Number(p.price)||""}" placeholder="0">`
-      : `<span class="money">${fmt(p.price)}</span>`;
-    return `<tr>
+    const tags = [];
+    tags.push(`<label class="s"><input type="checkbox" data-work="${esc(k)}" ${p.is_work ? "checked" : ""}> Робота</label>`);
+    if (manual) tags.push(`<span class="pill vi">власна позиція</span>`);
+    if (p.code) tags.push(`<span class="s">код 1С ${esc(p.code)}</span>`);
+    if (p.sku) tags.push(`<span class="s">арт. ${esc(p.sku)}</span>`);
+    if (p.approx) tags.push(`<span class="pill no" title="Знайдено схожий товар, не точну модель">≈ схожий</span>`);
+    if (p.site && !manual) tags.push(`<span class="pill cy" title="${esc(p.stock || "")}">${esc(p.site)}</span>${p.stock ? ` <span class="s">${esc(p.stock)}</span>` : ""}`);
+    else if (!manual && !p.is_work && !(num(p.price) > 0)) tags.push(`<span class="s" style="color:var(--amber)">закупка не вказана</span>`);
+    const inp = (f, v, cls = "in", ph = "") => `<input type="number" ${["price","client_price","retail"].includes(f)?'min="0"':""} class="${cls}" step="0.01" data-f="${f}" data-k="${esc(k)}" value="${v ?? ""}" placeholder="${ph}">`;
+    return `<tr class="est-item ${num(p.price)>0?"":"needs-cost"}">
       <td class="s">${i+1}</td>
-      <td style="min-width:300px">${name}<div style="margin-top:4px">${sub}</div></td>
-      <td class="num">${buyCell}</td>
-      <td class="num"><input type="number" class="in" style="width:72px" min="0.01" step="1" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
-      <td class="num"><input type="number" class="in" style="width:72px" step="1" data-f="markup" data-k="${esc(k)}" value="${Number(p.markup)||0}"></td>
-      <td class="num"><input type="number" class="in" style="width:112px" step="0.01" min="0" data-f="client_price" data-k="${esc(k)}"
-            value="${p.client_price != null && p.client_price !== "" ? p.client_price : ""}" placeholder="${fmt(sp)}"></td>
-      <td class="num money"><b>${fmt(sp * q)}</b></td>
+      <td style="min-width:280px">${name}<div style="margin-top:4px">${tags.join(" · ")} <select class="secsel" data-f="section" data-k="${esc(k)}" title="Перемістити в розділ">${secOptions(p.section||"")}</select></div></td>
+      <td class="num">${inp("price", num(p.price) || "", "in", "0")}</td>
+      <td class="num">${inp("retail", num(p.retail) || "", "in", "—")}</td>
+      <td class="num">${inp("discount_pct", num(p.discount_pct) === null ? "" : +num(p.discount_pct).toFixed(2), "in sm", num(meta.tpl_discount) ? String(meta.tpl_discount) : "")}</td>
+      <td class="num">${inp("markup", num(p.markup_pct) ?? num(p.markup) ?? "", "in sm", num(meta.tpl_markup) ? String(meta.tpl_markup) : "0")}</td>
+      <td class="num"><input type="number" class="in sm" min="0.01" step="0.01" data-f="qty" data-k="${esc(k)}" value="${q}"></td>
+      <td class="num"><input class="in u" data-f="unit" data-k="${esc(k)}" value="${esc(p.unit || "шт")}"></td>
+      <td class="num">${inp("client_price", num(p.client_price) ?? "", "in", fmt(sp))}</td>
+      <td class="num money"><b>${fmt(ls)}</b></td>
+      <td class="c1col hidden" data-c1="${esc(k)}"></td>
       <td><button class="del" data-del="${esc(k)}" title="Прибрати">×</button></td></tr>`;
-  }).join("");
-  const margin = sell - buy, pct = sell ? margin / sell * 100 : 0, vat = sell * 0.2 / 1.2;
-  $("#totals").innerHTML =
-    `<div class="stat"><div class="k">Закупівля</div><div class="v money">${money(buy)}</div></div>` +
-    `<div class="stat acc"><div class="k">Сума КП</div><div class="v money">${money(sell)}</div></div>` +
-    `<div class="stat ok marg ${margin < 0 ? "neg" : ""}"><div class="k">Маржа</div><div class="v money">${money(margin)} <span style="font-size:13px">(${pct.toFixed(1)}%)</span></div></div>` +
-    `<div class="stat"><div class="k">в т.ч. ПДВ 20%</div><div class="v money">${money(vat)}</div></div>`;
-  document.querySelectorAll("[data-f]").forEach(el => el.onchange = () => {
-    const m = load(), it = m[el.dataset.k]; if (!it) return;
-    const f = el.dataset.f;
-    if (f === "name") it.name = el.value;
-    else if (f === "client_price") it.client_price = el.value === "" ? null : Number(el.value);
-    else if (f === "qty") it.qty = Math.max(0.01, Number(el.value) || 1);
-    else it[f] = Number(el.value) || 0;
+    }).join("");
+    }
+  });
+  $("#rows").innerHTML = html;
+  const work = keys.filter(k => map[k].is_work);
+  const labels=["","Позиція","Собівартість","Роздріб","Знижка %","Націнка %","Кількість","Одиниця","Ціна клієнту","Сума","1С",""];
+  for(const row of document.querySelectorAll("#rows .est-item")){
+    [...row.cells].forEach((cell,index)=>{
+      cell.dataset.label=labels[index];
+      const input=cell.querySelector("input[data-f]");
+      if(input)input.setAttribute("aria-label",labels[index]);
+    });
+  }
+  $("#chk").disabled = work.length === keys.length;
+  document.querySelectorAll("[data-work]").forEach(el => el.onchange = () => {
+    const m = load();
+    m[el.dataset.work].is_work = el.checked;
     save(m); render();
   });
+  document.querySelectorAll("#rows [data-f]").forEach(el => {
+    if(el.type==="number") el.oninput=()=>{
+      const m=load(), it=m[el.dataset.k], field=el.dataset.f;
+      if(!it||el.validity.rangeUnderflow||el.validity.badInput)return;
+      it[field]=el.value===""?null:Number(el.value);
+      if(field==="qty")it.qty=Math.max(0.01,it.qty||1);
+      if(field==="markup")delete it.markup_pct;
+      if(field==="price")delete it.purchase;
+      summarize(m);
+      el.closest("tr").querySelector(".money b").textContent=fmt(lineSum(it));
+    };
+    el.onchange = () => {
+    if(el.validity.rangeUnderflow||el.validity.badInput){
+      toast("Перевірте значення. Залишено попередні дані.");
+      render(); return;
+    }
+    const m = load(), it = m[el.dataset.k]; if (!it) return;
+    const f = el.dataset.f;
+    if (f === "name" || f === "unit" || f === "section") it[f] = el.value;
+    else if (f === "qty") it.qty = Math.max(0.01, Number(el.value) || 1);
+    else if (["client_price","discount_pct","markup","retail"].includes(f)) it[f] = el.value === "" ? null : Number(el.value);
+    else it[f] = Number(el.value) || 0;
+    if(f==="markup")delete it.markup_pct;
+    if(f==="price")delete it.purchase;
+    save(m); render();
+    };
+  });
   document.querySelectorAll("[data-del]").forEach(el => el.onclick = () => { const m = load(); delete m[el.dataset.del]; save(m); render(); });
+  document.querySelectorAll("[data-secname]").forEach(el => el.onchange = () => {
+    const old = el.dataset.secname, nw = el.value.trim(); if (!nw || nw === old) { el.value = old; return; }
+    const m = load(); Object.values(m).forEach(p => { if ((p.section||"") === old) p.section = nw; });
+    meta.sections = meta.sections.map(s => s === old ? nw : s); if (!meta.sections.includes(nw)) meta.sections.push(nw);
+    if (meta.curSec === old) meta.curSec = nw;
+    saveMeta(); save(m); render();
+  });
+  document.querySelectorAll("[data-delsec]").forEach(el => el.onclick = () => {
+    const sec = el.dataset.delsec, m = load();
+    Object.values(m).forEach(p => { if ((p.section||"") === sec) p.section = ""; });
+    meta.sections = meta.sections.filter(s => s !== sec); if (meta.curSec === sec) meta.curSec = "";
+    saveMeta(); save(m); render();
+  });
+  c1Annotate();
 }
 
-// --- додати з прайсів
+// --- 1С: стан, зіставлення, покупець
+let C1 = { on:false };
+async function c1Status(){
+  try { C1 = await api("/api/1c/status"); C1.on = !!C1.enabled; } catch(e){ C1 = { on:false }; }
+  $("#c1bar").classList.toggle("hidden", !C1.file_import && !C1.on);
+  $("#c1sync").classList.toggle("hidden", !C1.configured);
+  if (!C1.on) { $("#c1dot").className = "dot"; $("#c1txt").textContent = "1С: номенклатура ще не завантажена — вивантажте з BAS у Excel і завантажте сюди"; return; }
+  const L = C1.last || {};
+  $("#c1dot").className = "dot " + (L.ok === false ? "err" : (L.at ? "ok" : ""));
+  $("#c1txt").textContent = (C1.mock ? "1С (тестові дані): " : "1С: ") + `${C1.items} товарів · ${C1.partners} контрагентів` + (L.at ? ` · оновлено ${L.at}` : "")
+    + (L.ok === false && L.error ? ` · помилка: ${L.error}` : "");
+}
+let c1kind = "items";
+$("#c1fi").onclick = () => { c1kind = "items"; $("#c1file").value = ""; $("#c1file").click(); };
+$("#c1fp").onclick = () => { c1kind = "partners"; $("#c1file").value = ""; $("#c1file").click(); };
+$("#c1file").onchange = async () => {
+  const f = $("#c1file").files[0]; if (!f) return;
+  const fd = new FormData(); fd.append("file", f); toast("Завантажую " + f.name + "…");
+  const j = await api("/api/1c/import/" + c1kind, { method:"POST", body: fd }); toast(j.message || (j.ok ? "Готово" : "Помилка"));
+  await c1Status(); normalizeCustomer(); custInfo(); render();
+};
+$("#c1sync").onclick = async () => {
+  $("#c1sync").disabled = true; toast("Оновлюю довідники з 1С…");
+  const j = await api("/api/1c/sync", { method:"POST" }); toast(j.message || "Готово");
+  $("#c1sync").disabled = false; await c1Status(); render();
+};
+let c1Tmr;
+function c1Annotate(){
+  document.querySelectorAll(".c1col").forEach(el => el.classList.toggle("hidden", !C1.on));
+  if (!C1.on) return;
+  clearTimeout(c1Tmr); c1Tmr = setTimeout(async () => {
+    const map = load(), keys = Object.keys(map); if (!keys.length) return;
+    const j = await post("/api/1c/match", { items: keys.map(k => ({ sku: map[k].sku, name: map[k].name, site: map[k].site, onec_ref: map[k].onec_ref })) });
+    const res = j.results || [];
+    keys.forEach((k, i) => {
+      const td = document.querySelector(`[data-c1="${CSS.escape(k)}"]`), m = res[i]; if (!td || !m) return;
+      if (m.onec) td.innerHTML = `<button class="p1c ok" data-lk="${esc(k)}" title="${esc(m.onec.name)}${m.onec.code ? " · код " + esc(m.onec.code) : ""}">✓ ${esc(m.onec.code || "є")}</button>`;
+      else if (m.status === "ambiguous") td.innerHTML = `<button class="p1c amb" data-lk="${esc(k)}">кілька — вибрати</button>`;
+      else td.innerHTML = `<button class="p1c nw" data-lk="${esc(k)}">новий</button>`;
+    });
+    document.querySelectorAll("[data-lk]").forEach(b => b.onclick = () => c1LinkDialog(b.dataset.lk));
+  }, 300);
+}
+function c1LinkDialog(k){
+  const p = load()[k]; if (!p) return;
+  if (p.onec_ref) { toast("Позицію додано з номенклатури 1С"); return; }
+  const w = document.createElement("div"); w.className = "modal";
+  w.innerHTML = `<div class="card"><h3 style="margin-top:0">Прив'язати до товару 1С</h3>
+    <div class="s" style="margin-bottom:10px">${esc(p.name)}${p.site ? " · " + esc(p.site) : ""}${p.sku ? " · арт. " + esc(p.sku) : ""}</div>
+    <input id="lq" placeholder="Назва, артикул або код у 1С" autocomplete="off" value="${esc(p.sku || p.name)}">
+    <div id="lres" style="margin-top:10px"></div>
+    <div style="text-align:right;margin-top:12px"><button class="btn small" id="lx" type="button">Закрити</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => w.remove(); w.querySelector("#lx").onclick = close; w.onclick = e => { if (e.target === w) close(); };
+  let t; const run = async () => {
+    const q = w.querySelector("#lq").value.trim(); if (q.length < 2) return;
+    const list = (await api("/api/1c/items?q=" + encodeURIComponent(q))).results || [];
+    w.querySelector("#lres").innerHTML = list.length ? list.map((x, i) => `<div class="dd" style="position:static;box-shadow:none;margin-bottom:6px"><div class="it" data-i="${i}">
+      <div class="t"><div class="nm">${esc(x.name)}</div><div class="s">${x.code ? "код " + esc(x.code) : ""}${x.sku ? " · арт. " + esc(x.sku) : ""}</div></div><div class="plus">✓</div></div></div>`).join("")
+      : `<div class="s">Нічого не знайдено в 1С</div>`;
+    w.querySelectorAll("[data-i]").forEach(el => el.onclick = async () => {
+      const x = list[+el.dataset.i], m = load(), it = m[k]; if (!it) return;
+      if (it.sku && it.site) await post("/api/1c/link", { site: it.site, sku: it.sku, ref_key: x.ref_key });
+      Object.assign(it, { onec_ref: x.ref_key, code: x.code || "", name: x.name, sku: x.sku || it.sku });
+      save(m); toast("Прив'язано: " + x.name.slice(0, 40)); close(); render();
+    });
+  };
+  w.querySelector("#lq").oninput = () => { clearTimeout(t); t = setTimeout(run, 250); }; run(); w.querySelector("#lq").focus();
+}
+// у полі — лише назва компанії; повна назва з реквізитами зберігається окремо (кнопка «Повна інформація»)
+function normalizeCustomer(){
+  const full = meta.customer || "", short = cvitCompany.shortName(full);
+  if (short && short !== full) {
+    meta.customer_full = meta.customer_full || full;
+    const ids = cvitCompany.ids(full);
+    if (!meta.customer_edrpou) meta.customer_edrpou = ids.edrpou || ids.ipn || "";
+    meta.customer = short; saveMeta(); $("#customer").value = short;
+  }
+  $("#custFull").classList.toggle("hidden", !meta.customer);
+}
+$("#customer").addEventListener("blur", () => setTimeout(() => { normalizeCustomer(); custInfo(); }, 200));
+$("#custFull").onclick = async () => {
+  let p = null;
+  if (meta.customer_ref && C1.on) { try { p = await api("/api/1c/partner?ref=" + encodeURIComponent(meta.customer_ref)); } catch (e) {} }
+  const det0 = (p && p.details) || {};
+  const fullKey = Object.keys(det0).find(k => /повн|полн|full/i.test(k));
+  const rawFull = (fullKey && det0[fullKey]) || meta.customer_full || (p && p.name) || meta.customer || "";
+  // назва окремо, реквізити (ІПН, ЄДРПОУ, адреса…) окремо
+  const cut = rawFull.search(/,\s*(?=(?:ІПН|ИНН|ЄДРПОУ|ЕДРПОУ|код\b|р\/р|IBAN|адреса|вул\.?|м\.\s|тел|\d{5}\b))/i);
+  const full = cut > 0 ? rawFull.slice(0, cut).trim() : rawFull;
+  const requisites = cut > 0 ? rawFull.slice(cut + 1).trim() : "";
+  const ids = cvitCompany.ids(rawFull + " " + (meta.customer_full || ""));
+  const edrpou = (p && p.edrpou) || ids.edrpou || (/^\d{8}$/.test(meta.customer_edrpou || "") ? meta.customer_edrpou : "");
+  const ipn = (p && p.ipn) || ids.ipn || (/^\d{10,12}$/.test(meta.customer_edrpou || "") ? meta.customer_edrpou : "");
+  const rows = [["У пропозиції", meta.customer], ["Повна назва", full], ["Код у 1С", (p && p.code) || meta.customer_code],
+                ["ЄДРПОУ", edrpou], ["ІПН", ipn]];
+  if (p && p.name && p.name !== full) rows.push(["Назва в 1С", p.name]);
+  // реквізити без ЄДРПОУ/ІПН, які вже показано окремими рядками
+  const reqRest = requisites.replace(/(?:ІПН|ИНН|ЄДРПОУ|ЕДРПОУ|РНОКПП|код за ЄДРПОУ)\s*:?\s*\d{8,12}/gi, "").replace(/^[\s,;]+|[\s,;]+$/g, "").replace(/,\s*,/g, ",");
+  if (reqRest) rows.push(["Реквізити", reqRest]);
+  const det = Object.fromEntries(Object.entries(det0).filter(([k]) => k !== fullKey));
+  const skip = /^(найменування|наименование|назва|description|код|code|єдрпоу|едрпоу|іпн|инн)$/i;
+  const detRows = Object.entries(det).filter(([k, v]) => !skip.test(k.trim()) && String(v).trim() && String(v) !== full);
+  const links = edrpou ? `<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+      <a class="btn small" href="https://opendatabot.ua/c/${edrpou}" target="_blank" rel="noopener">Opendatabot</a>
+      <a class="btn small" href="https://youcontrol.com.ua/catalog/company_details/${edrpou}/" target="_blank" rel="noopener">YouControl</a>
+      <span class="s" style="align-self:center">перевірити компанію в реєстрах за ЄДРПОУ</span></div>` : "";
+  const w = document.createElement("div"); w.className = "modal";
+  w.innerHTML = `<div class="card" style="width:min(620px,94vw)"><h3 style="margin-top:0">ℹ️ ${esc(meta.customer || "Замовник")}</h3>
+    <table style="width:100%"><tbody>${rows.filter(r => r[1]).map(([k, v]) => `<tr><td class="s" style="width:150px;vertical-align:top">${esc(k)}</td><td><b>${esc(v)}</b></td></tr>`).join("")}</tbody></table>
+    ${detRows.length ? `<div class="s" style="margin:14px 0 6px;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Дані з 1С</div>
+      <table style="width:100%"><tbody>${detRows.map(([k, v]) => `<tr><td class="s" style="width:150px;vertical-align:top">${esc(k)}</td><td style="white-space:pre-wrap">${esc(v)}</td></tr>`).join("")}</tbody></table>`
+      : (meta.customer_ref ? "" : `<div class="s" style="margin-top:10px">${C1.on ? "Контрагента не вибрано з довідника 1С — почніть вводити назву й оберіть зі списку, щоб бачити всі його дані." : "Довідник контрагентів 1С не завантажено."}</div>`)}
+    ${links}
+    <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" id="cfClose" type="button">Закрити</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => w.remove();
+  w.onclick = e => { if (e.target === w) close(); };
+  w.querySelector("#cfClose").onclick = close;
+};
+
+function custInfo(){
+  if (!C1.on) { $("#custInfo").textContent = ""; return; }
+  $("#custInfo").innerHTML = meta.customer_ref
+    ? `<span class="p1c ok">✓ з 1С${meta.customer_code ? " · код " + esc(meta.customer_code) : ""}${meta.customer_edrpou ? " · ЄДРПОУ " + esc(meta.customer_edrpou) : ""}</span>`
+    : (meta.customer ? `<span class="p1c nw">новий — немає в 1С</span>` : "");
+}
+let cTmr;
+$("#customer").addEventListener("input", () => {
+  meta.customer_ref = meta.customer_code = meta.customer_edrpou = meta.customer_full = ""; saveMeta(); custInfo();
+  $("#custFull").classList.toggle("hidden", !$("#customer").value.trim());
+  if (!C1.on) return; clearTimeout(cTmr); cTmr = setTimeout(async () => {
+    const q = $("#customer").value.trim(); if (q.length < 2) { $("#cdd").classList.add("hidden"); return; }
+    const list = (await api("/api/1c/partners?q=" + encodeURIComponent(q))).results || [];
+    $("#cdd").innerHTML = list.length ? list.map((x, i) => `<div class="it" data-ci="${i}"><div class="t"><div class="nm">${esc(x.name)}</div>
+      <div class="s">${x.code ? "код " + esc(x.code) : ""}${x.edrpou ? " · ЄДРПОУ " + esc(x.edrpou) : ""}${x.ipn ? " · ІПН " + esc(x.ipn) : ""}</div></div></div>`).join("")
+      : `<div class="none">У 1С не знайдено — буде новий контрагент</div>`;
+    $("#cdd").classList.remove("hidden");
+    document.querySelectorAll("[data-ci]").forEach(el => el.onclick = () => {
+      const x = list[+el.dataset.ci];
+      Object.assign(meta, { customer: cvitCompany.shortName(x.name), customer_full: x.name, customer_ref: x.ref_key,
+                            customer_code: x.code, customer_edrpou: x.edrpou || x.ipn || "" });
+      saveMeta(); $("#customer").value = meta.customer; $("#cdd").classList.add("hidden"); custInfo();
+    });
+  }, 250);
+});
+document.addEventListener("click", e => { if (!e.target.closest(".cust")) $("#cdd").classList.add("hidden"); });
+
+// --- додати товар: спершу номенклатура 1С, далі (якщо там нема) прайси постачальників
 let tmr, found = [], kIdx = -1;
 $("#q").oninput = () => { clearTimeout(tmr); tmr = setTimeout(search, 250); };
 $("#q").onfocus = () => { if (found.length) $("#dd").classList.remove("hidden"); };
@@ -171,14 +657,17 @@ document.addEventListener("click", e => { if (!e.target.closest(".q")) $("#dd").
 async function search(){
   const q = $("#q").value.trim(); kIdx = -1;
   if (q.length < 2) { $("#dd").classList.add("hidden"); found = []; return; }
-  try {
-    const r = await fetch("/api/search?limit=10&q=" + encodeURIComponent(q), { credentials:"same-origin" });
-    found = (await r.json()).results || [];
-  } catch (e) { found = []; }
-  $("#dd").innerHTML = found.length ? found.map((p, i) => `<div class="it" data-i="${i}">
-      <div class="t"><div class="nm">${esc(p.name)}</div><div class="s">${esc(p.site)}${p.stock ? " · " + esc(p.stock) : ""}${p.sku ? " · арт. " + esc(p.sku) : ""}</div></div>
-      <div class="pr">${money(p.price)}</div><div class="plus">＋</div></div>`).join("")
-    : `<div class="none">Нічого не знайдено. Можна додати <b>власну позицію</b>.</div>`;
+  let ones = [], sup = [];
+  if (C1.on) ones = ((await api("/api/1c/items?q=" + encodeURIComponent(q))).results || []).map(x => ({ ...x, _src: "1c" }));
+  if (!ones.length) sup = ((await api("/api/search?limit=8&q=" + encodeURIComponent(q))).results || []).map(x => ({ ...x, _src: "sup" }));
+  found = [...ones, ...sup];
+  const row = (p, i) => p._src === "1c"
+    ? `<div class="it" data-i="${i}"><div class="t"><div class="nm">${esc(p.name)}</div><div class="s">${p.code ? "код 1С " + esc(p.code) : "номенклатура 1С"}${p.sku ? " · арт. " + esc(p.sku) : ""}</div></div><div class="plus">＋</div></div>`
+    : `<div class="it" data-i="${i}"><div class="t"><div class="nm">${esc(p.name)}</div><div class="s">${esc(p.site)}${p.stock ? " · " + esc(p.stock) : ""}${p.sku ? " · арт. " + esc(p.sku) : ""}</div></div><div class="pr">${money(p.price)}</div><div class="plus">＋</div></div>`;
+  let html = "";
+  if (ones.length) html += `<div class="grp">Номенклатура 1С</div>` + ones.map((p, i) => row(p, i)).join("");
+  if (sup.length) html += `<div class="grp">${C1.on ? "У номенклатурі 1С не знайдено · прайси постачальників" : "Прайси постачальників"}</div>` + sup.map((p, i) => row(p, i + ones.length)).join("");
+  $("#dd").innerHTML = html || `<div class="none">Нічого не знайдено. Можна додати <b>власну позицію</b>.</div>`;
   $("#dd").classList.remove("hidden");
   document.querySelectorAll("#dd .it").forEach(el => el.onclick = () => addFound(+el.dataset.i));
 }
@@ -190,47 +679,299 @@ $("#q").onkeydown = e => {
   } else if (e.key === "Enter" && kIdx >= 0) { e.preventDefault(); addFound(kIdx); }
   else if (e.key === "Escape") $("#dd").classList.add("hidden");
 };
+// Робота з довідника 1С. Тариф — фіксована ціна за одиницю для клієнта.
+const labor = $("#labor");
+let laborChoice = null, laborTimer, laborVersion = 0;
+function resetLabor(){
+  clearTimeout(laborTimer);
+  laborVersion++;
+  laborChoice = null;
+  $("#laborList").replaceChildren();
+  $("#laborFields").disabled = $("#laborAdd").disabled = true;
+  $("#laborName").textContent = "";
+  $("#laborSum").textContent = "—";
+  $("#laborRate").value = $("#laborCost").value = $("#laborUnit").value = "";
+  $("#laborQty").value = "1";
+  $("#laborHint").textContent = "Введіть щонайменше два символи та виберіть роботу з номенклатури 1С.";
+}
+$("#addLabor").onclick = () => {
+  $("#laborQuery").value = "";
+  resetLabor();
+  labor.showModal();
+};
+$("#laborClose").onclick = () => labor.close();
+labor.onclose = resetLabor;
+function updateLabor(){
+  const qty = Number($("#laborQty").value), rate = Number($("#laborRate").value);
+  $("#laborSum").textContent = qty > 0 && rate > 0 ? money(lineSum({qty, client_price: rate})) : "—";
+}
+$("#laborFields").oninput = updateLabor;
+$("#laborQuery").oninput = () => {
+  resetLabor();
+  const q = $("#laborQuery").value.trim(), version = laborVersion;
+  if (q.length < 2) return;
+  $("#laborHint").textContent = "Шукаю в 1С…";
+  laborTimer = setTimeout(async () => {
+    try {
+      const data = await api("/api/1c/items?q=" + encodeURIComponent(q));
+      if (version !== laborVersion) return;
+      if (!data._ok) throw Error();
+      const list = data.results || [];
+      $("#laborHint").textContent = list.length ? "Виберіть роботу зі списку." : "Збігів немає. Перевірте назву, код або завантаження номенклатури 1С.";
+      for (const x of list) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = [x.name, x.code && "№ " + x.code, x.rate > 0 && money(x.rate)].filter(Boolean).join(" · ");
+        button.onclick = () => {
+          laborChoice = x;
+          $("#laborList").replaceChildren();
+          $("#laborFields").disabled = $("#laborAdd").disabled = false;
+          $("#laborName").textContent = button.textContent;
+          $("#laborUnit").value = x.unit || "шт";
+          $("#laborRate").value = x.rate > 0 ? Math.round(x.rate*100)/100 : "";
+          $("#laborHint").textContent = x.rate > 0 ? "Перевірте тариф із 1С та одиницю виміру." : "Тарифу в довіднику немає. Вкажіть ціну за одиницю для клієнта.";
+          updateLabor();
+          $("#laborQty").focus();
+        };
+        $("#laborList").append(button);
+      }
+    } catch {
+      if (version === laborVersion) $("#laborHint").textContent = "Не вдалося прочитати довідник 1С. Повторіть пошук.";
+    }
+  }, 250);
+};
+$("#laborForm").onsubmit = e => {
+  e.preventDefault();
+  const x = laborChoice, unit = $("#laborUnit").value.trim();
+  if (!x || !unit) { $("#laborUnit").focus(); return; }
+  const m = load();
+  const id = "labor||" + x.ref_key + "||" + Date.now();
+  m[id] = {is_work:true, section:"Роботи", onec_ref:x.ref_key, name:x.name, code:x.code || "",
+    sku:x.sku || "", site:"", unit, qty:Number($("#laborQty").value), price:Number($("#laborCost").value),
+    client_price:Number($("#laborRate").value), retail:null, discount_pct:null, markup:null};
+  save(m);
+  labor.close();
+  render();
+  toast("Роботу додано до пропозиції", "success");
+};
+
 function addFound(i){
   const p = found[i]; if (!p) return;
-  const m = load(), k = keyOf(p);
-  if (m[k]) m[k].qty = (Number(m[k].qty) || 1) + 1;
-  else m[k] = { sku:p.sku||"", name:p.name||"", site:p.site||"", price:p.price||0, stock:p.stock||"", url:p.url||"", chars:"", category:"", qty:1,
-                markup: Number($("#gmarkup").value) || 0, client_price:null };
-  save(m); render(); toast("Додано: " + (p.name || "").slice(0, 50));
+  const it = p._src === "1c"
+    ? { onec_ref: p.ref_key, code: p.code || "", sku: p.sku || "", name: p.name, site: "", price: 0, retail: null, discount_pct: null, markup: null, qty: 1, unit: "шт", client_price: null }
+    : { sku:p.sku||"", name:p.name||"", site:p.site||"", price:p.price||0, stock:p.stock||"", url:p.url||"", qty:1, markup:null, client_price:null, unit:"шт" };
+  it.section = $("#curSec").value || "";
+  const m = load(), k = keyOf(it);
+  if (m[k]) m[k].qty = (Number(m[k].qty) || 1) + 1; else m[k] = it;
+  save(m); render(); toast("Додано: " + (p.name || "").slice(0, 50) + (it.section ? ` → ${it.section}` : ""));
 }
 $("#addManual").onclick = () => {
   const m = load(), id = Date.now().toString(36);
-  const it = { sku:"", name:"", site:"Вручну", price:0, stock:"", url:"", chars:"", category:"", qty:1, markup:0, client_price:null, manual:true, mid:id };
-  m["||Вручну||" + id] = it; save(m); render();
+  m["||Вручну||" + id] = { sku:"", name:"", site:"Вручну", price:0, qty:1, markup:null, client_price:null, manual:true, mid:id, unit:"шт", section: $("#curSec").value || "" };
+  save(m); render();
   const inp = document.querySelector(`[data-k="||Вручну||${id}"][data-f="name"]`); inp && inp.focus();
 };
 $("#applyMarkup").onclick = () => {
   const m = load(), v = Number($("#gmarkup").value) || 0;
-  Object.values(m).forEach(it => { it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх`);
+  Object.values(m).forEach(it => { if (it.is_work || num(it.retail)>0) return; delete it.markup_pct; it.markup = v; it.client_price = null; }); save(m); render(); toast(`Націнка ${v}% застосована до всіх (крім робіт та позицій з роздрібною ціною)`);
 };
-$("#clear").onclick = () => { if (!confirm("Прибрати всі позиції з пропозиції?")) return; save({}); render(); };
+$("#clear").onclick = () => {
+  if (!confirm("Прибрати всі позиції з пропозиції?")) return;
+  save({}); delete meta.template_id; delete meta.tpl_markup; delete meta.tpl_discount; meta.sections = []; meta.curSec = ""; saveMeta(); $("#tpl").value = ""; tplInfo(); render();
+};
+
+// --- шаблони замовників
+let TPL = { results: [], can_edit: false };
+async function tplLoad(){
+  TPL = await api("/api/kp-templates");
+  $("#tpl").innerHTML = `<option value="">— без шаблону —</option>` + (TPL.results || []).map(t =>
+    `<option value="${t.id}">${esc(t.customer_name && !t.name.includes(t.customer_name) ? t.customer_name + " — " : "")}${esc(t.name)} (${t.n_items} поз.)</option>`).join("");
+  $("#tpl").value = meta.template_id || "";
+  $("#tplSave").classList.toggle("hidden", !TPL.can_edit);
+  $("#tplManage").classList.toggle("hidden", !TPL.can_edit);
+  tplInfo();
+}
+function tplInfo(){
+  const t = (TPL.results || []).find(x => String(x.id) === String(meta.template_id));
+  $("#tplInfo").textContent = t ? `Застосовано: ${t.name}${num(meta.tpl_discount) ? " · знижка " + meta.tpl_discount + "%" : ""}${num(meta.tpl_markup) ? " · націнка " + meta.tpl_markup + "%" : ""}` : "";
+}
+$("#tplApply").onclick = async () => {
+  const id = $("#tpl").value;
+  if (!id) { delete meta.template_id; delete meta.tpl_markup; delete meta.tpl_discount; saveMeta(); tplInfo(); render(); toast("Шаблон знято"); return; }
+  const t = await api("/api/kp-templates/" + id); if (!t.id) { toast(t.message || "Шаблон не знайдено"); return; }
+  const cur = load();
+  let mode = "replace";
+  if (Object.keys(cur).length) mode = confirm(`Замінити поточні позиції (${Object.keys(cur).length}) позиціями шаблону?\nОК — замінити, Скасувати — додати до наявних`) ? "replace" : "add";
+  const m = mode === "replace" ? {} : cur;
+  (t.items || []).forEach(x => {
+    const it = { onec_ref: x.onec_ref || "", code: x.code || "", sku: x.sku || "", name: x.name, unit: x.unit || "шт", site: "",
+      qty: x.qty || 1, price: x.purchase || 0, retail: x.retail || null, discount_pct: x.discount_pct, markup: x.markup_pct, client_price: x.client_price };
+    const k = it.onec_ref ? keyOf(it) : "tpl||" + t.id + "||" + x.id;
+    if (m[k]) m[k].qty = (Number(m[k].qty) || 1) + Number(it.qty || 1); else m[k] = it;
+  });
+  Object.assign(meta, { template_id: t.id, tpl_markup: t.markup_pct || 0, tpl_discount: t.discount_pct || 0 });
+  if (t.customer_name) Object.assign(meta, { customer: cvitCompany.shortName(t.customer_name), customer_full: t.customer_name,
+                                             customer_ref: t.customer_ref || "", customer_code: "", customer_edrpou: "" });
+  saveMeta(); $("#customer").value = meta.customer || ""; custInfo(); save(m); tplInfo(); render();
+  toast(`Шаблон «${t.name}»: ${t.items.length} позицій`);
+};
+$("#tplSave").onclick = async () => {
+  const m = load(), keys = Object.keys(m); if (!keys.length) { toast("Додайте позиції"); return; }
+  const curT = (TPL.results || []).find(x => String(x.id) === String(meta.template_id));
+  let overwrite = false;
+  if (curT) overwrite = confirm(`Оновити шаблон «${curT.name}» поточними позиціями?\nОК — оновити, Скасувати — створити новий`);
+  let base = {};
+  if (overwrite) base = await api("/api/kp-templates/" + curT.id);
+  else {
+    const name = prompt("Назва нового шаблону:", meta.customer ? "Стандарт " + meta.customer : ""); if (!name) return;
+    base = { name, customer_name: meta.customer || "", customer_ref: meta.customer_ref || "", markup_pct: num(meta.tpl_markup) || 0, discount_pct: num(meta.tpl_discount) || 0 };
+  }
+  base.items = keys.map(k => { const p = m[k]; return { onec_ref: p.onec_ref || "", code: p.code || "", sku: p.sku || "", name: p.name, unit: p.unit || "шт",
+    qty: p.qty || 1, purchase: num(p.price) || 0, retail: num(p.retail) || 0, discount_pct: num(p.discount_pct), markup_pct: num(p.markup), client_price: num(p.client_price) }; });
+  const j = await post("/api/kp-templates", base);
+  if (!j.ok) { toast(j.message || "Не вдалося зберегти", "error"); return; }
+  meta.template_id = j.id; saveMeta(); await tplLoad(); toast(`Шаблон збережено (${j.items} поз.)`);
+};
+
+// --- перевірка у постачальників
+$("#chk").onclick = async () => {
+  const m = load(), keys = Object.keys(m).filter(k => !m[k].is_work); if (!keys.length) return;
+  $("#chk").disabled = true; toast("Шукаю у постачальників…");
+  const j = await post("/api/supplier-check", { items: keys.map(k => ({ sku: m[k].sku, name: m[k].name })) });
+  $("#chk").disabled = false;
+  const res = j.results || [];
+  const w = document.createElement("div"); w.className = "modal";
+  const stCls = s => /немає|нема|відсут|закінч|під замовл/i.test(s || "") ? "out" : (/наявн|склад|є|достат/i.test(s || "") ? "in" : "");
+  const foundN = res.filter(r => r.length).length;
+  w.innerHTML = `<div class="card wide"><h3 style="margin-top:0">Ціни й наявність у постачальників</h3>
+    <div class="s" style="margin-bottom:12px">Знайдено пропозиції для ${foundN} з ${keys.length} позицій. Виберіть, у кого брати — закупка підставиться в КП.</div>
+    ${keys.map((k, i) => { const p = m[k], offs = res[i] || [];
+      return `<div class="chk-item"><h4>${i+1}. ${esc(p.name)} ${p.sku ? `<span class="s">· арт. ${esc(p.sku)}</span>` : ""}
+          ${num(p.price) > 0 ? `<span class="s"> · зараз закупка ${fmt(p.price)}${p.site ? " (" + esc(p.site) + ")" : ""}</span>` : ""}</h4>
+        ${offs.length ? offs.map((o, j2) => `<label class="off"><input type="radio" name="o${i}" value="${j2}">
+          <div><div>${esc(o.name)}<span class="how">${esc(o.how)}</span></div><div class="s">${esc(o.site)}${o.sku ? " · арт. " + esc(o.sku) : ""}${o.url ? ` · <a href="${esc(o.url)}" target="_blank">↗</a>` : ""}</div></div>
+          <div class="st ${stCls(o.stock)}">${esc(o.stock || "—")}</div><div class="money"><b>${o.price > 0 ? fmt(o.price) : "—"}</b></div></label>`).join("")
+          + `<label class="off"><input type="radio" name="o${i}" value="" checked><div class="s">не змінювати</div><div></div><div></div></label>`
+          : `<div class="s" style="color:var(--amber)">У прайсах постачальників не знайдено</div>`}</div>`; }).join("")}
+    <div style="display:flex;gap:10px;justify-content:flex-end;margin-top:12px;flex-wrap:wrap">
+      <button class="btn small" id="cBest" type="button">Вибрати найдешевші в наявності</button>
+      <button class="btn small" id="cx" type="button">Закрити</button>
+      <button class="btn primary small" id="cok" type="button">Застосувати вибрані</button></div></div>`;
+  document.body.appendChild(w);
+  const close = () => w.remove(); w.querySelector("#cx").onclick = close; w.onclick = e => { if (e.target === w) close(); };
+  w.querySelector("#cBest").onclick = () => keys.forEach((k, i) => {
+    const offs = res[i] || []; let best = -1, bp = Infinity;
+    offs.forEach((o, j2) => { if (o.price > 0 && stCls(o.stock) !== "out" && o.how !== "схожа назва" && o.price < bp) { bp = o.price; best = j2; } });
+    if (best >= 0) w.querySelector(`input[name="o${i}"][value="${best}"]`).checked = true;
+  });
+  w.querySelector("#cok").onclick = () => {
+    const mm = load(); let n = 0;
+    keys.forEach((k, i) => {
+      const v = (w.querySelector(`input[name="o${i}"]:checked`) || {}).value; if (v === undefined || v === "") return;
+      const o = (res[i] || [])[+v], it = mm[k]; if (!o || !it) return;
+      Object.assign(it, { price: o.price, site: o.site, stock: o.stock, url: o.url, supplier_sku: o.sku });
+      if (!it.sku) it.sku = o.sku; n++;
+    });
+    save(mm); close(); render(); toast(n ? `Закупку оновлено для ${n} позицій` : "Нічого не змінено");
+  };
+};
 
 // --- вивантаження
 function items(){
-  return Object.values(load()).map(p => ({ ...p, name: p.name || "Позиція без назви" }));
+  return Object.values(load()).map(p => ({ ...p, name: p.name || "Позиція без назви", purchase: p.price,
+    markup: num(p.markup) === null ? (num(meta.tpl_markup) || 0) : p.markup,
+    discount_pct: num(p.discount_pct) === null ? (num(meta.tpl_discount) || 0) : p.discount_pct }));
 }
-async function download(url, body, fallbackName){
-  const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify(body), credentials:"same-origin" });
-  if (!r.ok) { let m = "Помилка формування файлу"; try { m = (await r.json()).message || m; } catch(e){} toast(m); return; }
-  const cd = r.headers.get("Content-Disposition") || "", nm = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
-  const blob = await r.blob(), a = document.createElement("a");
-  a.href = URL.createObjectURL(blob); a.download = nm; document.body.appendChild(a); a.click(); a.remove();
+async function download(button, url, body, fallbackName){
+  if (button.dataset.exporting) return;
+  const limit = url === "/api/export-kp" ? 1000 : 500;
+  if (body.items.length > limit && !confirm(
+    `У пропозиції ${body.items.length} позицій. Цей формат збереже лише перші ${limit}. Продовжити?`
+  )) return;
+  const finish = window.cvitUI.busy();
+  button.dataset.exporting = "true";
+  button.setAttribute("aria-busy","true");
+  button.disabled = true;
+  try {
+    const r = await fetch(url, { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body), credentials:"same-origin" });
+    if (!r.ok) {
+      const error = await r.json().catch(()=>({}));
+      throw Error(error.message || "Не вдалося сформувати файл");
+    }
+    const blob = await r.blob();
+    if (!blob.size || blob.type !== "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") throw Error("Сервер не повернув файл Excel");
+    const cd = r.headers.get("Content-Disposition") || "";
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(blob);
+    link.download = (cd.match(/filename="([^"]+)"/) || [])[1] || fallbackName;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(()=>URL.revokeObjectURL(link.href), 60000);
+    toast("Файл Excel сформовано", "success");
+  } catch (e) {
+    toast(e instanceof TypeError ? "Перевірте з’єднання із сервером" : e.message, "error");
+  } finally {
+    finish();
+    delete button.dataset.exporting;
+    button.removeAttribute("aria-busy");
+    button.disabled = !Object.keys(load()).length;
+  }
 }
 $("#kp").onclick = async () => {
   const it = items(); if (!it.length) return;
   if (it.some(p => !(sale(p) > 0)) && !confirm("У деяких позиціях ціна 0. Все одно сформувати КП?")) return;
-  await download("/api/export-selected", { items: it, customer: meta.customer || "", note: meta.note || "", number: meta.number || "" }, "KP_CVIT.xlsx");
-  toast("КП завантажено");
+  await download($("#kp"), "/api/export-selected", { items: it, customer_ref: meta.customer_ref || "", customer: meta.customer || "", note: meta.note || "", number: meta.number || "", template_id: meta.template_id || null }, "KP_CVIT.xlsx");
 };
-$("#x1c").onclick = () => download("/api/export-1c", { items: items() }, "1C_import.xlsx");
+$("#x1c").onclick = () => download($("#x1c"), "/api/export-1c", { items: items(), customer: meta.customer || "", customer_ref: meta.customer_ref || "", number: meta.number || "", template_id: meta.template_id || null }, "1C_import.xlsx");
 
-window.addEventListener("storage", e => { if (e.key === PICK_KEY) render(); });
+function kpPayload(fmt){
+  const map = load();
+  return { fmt, customer_ref:meta.customer_ref || "", design:meta.design, items: items(), sections: sectionList(map), template_id: meta.template_id || null,
+           customer: meta.customer || "", object: meta.object || "", number: meta.number || "", note: meta.note || "" };
+}
+function zeroOk(){ return !Object.values(load()).some(p => !(sale(p) > 0)) || confirm("У деяких позиціях ціна 0. Все одно сформувати КП?"); }
+$("#kp1c").onclick = async () => { if (!zeroOk()) return; await download($("#kp1c"), "/api/export-kp", kpPayload("xlsx"), "KP.xlsx"); };
+$("#print").onclick = () => {
+  if (Object.keys(load()).length > 1000) {
+    toast("У документі може бути до 1000 позицій. Розділіть пропозицію.");
+    return;
+  }
+  const state = $("#projectState");
+  const showState = () => {
+    $("#docSave").textContent = state ? state.textContent : "Зміни зберігаються у чернетці цього браузера";
+  };
+  const observer = new MutationObserver(showState);
+  if(state) observer.observe(state,{childList:true});
+  showState();
+  window.previewQuote(kpPayload("html"), design=>{meta.design=design;saveMeta()}, refresh=>{
+    const unmount = window.mountQuote(load(), meta, (key,field,value)=>{
+      const map = load();
+      if (!map[key]) { $("#documentEditor").close(); return; }
+      if (field==="markup") delete map[key].markup_pct;
+      map[key][field] = value;
+      save(map);
+      summarize(map);
+      refresh(items());
+    });
+    return () => { observer.disconnect(); unmount(); render(); };
+  }, zeroOk);
+};
+
+window.addEventListener("storage", e => { if (!project && e.key === PICK_KEY) {
+  if ($("#documentEditor").open) {
+    $("#documentEditor").close();
+    toast("Позиції змінено в іншій вкладці. Відкрийте перегляд знову.");
+  }
+  render();
+} });
+normalizeCustomer();
 render();
+Promise.all([c1Status(), tplLoad()]).then(() => {
+  normalizeCustomer(); custInfo(); render();
+  const want = new URLSearchParams(location.search).get("tpl");  // «Відкрити в пропозиції» зі сторінки шаблонів
+  if (!project && want && [...$("#tpl").options].some(o => o.value === want)) { $("#tpl").value = want; history.replaceState(null, "", "/proposal"); $("#tplApply").click(); }
+});
 </script>
 {% endraw %}
 </body>

@@ -1,0 +1,262 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Компанія та доступ</title>
+    <link rel="stylesheet" href="/crm/static/shell.css" />
+    <script src="/crm/static/theme.js"></script>
+    <link rel="stylesheet" href="/crm/static/theme.css" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--canvas);
+        color: var(--ink);
+        font: 15px/1.5 system-ui;
+        min-height: 100vh;
+      }
+      main {
+        max-width: 950px;
+        margin: auto;
+        padding: 48px 5% 130px;
+      }
+      h1 {
+        font-size: clamp(25px, 4vw, 36px);
+        letter-spacing: -0.04em;
+        margin: 4px 0 24px;
+      }
+      h2 {
+        font-size: 20px;
+        margin: 0 0 16px;
+        letter-spacing: -0.02em;
+      }
+      main small,
+      main p {
+        color: var(--secondary);
+        font-size: 14px;
+        margin: 4px 0 14px;
+      }
+      main button,
+      main input,
+      main select {
+        font: inherit;
+        color: inherit;
+        border: 1px solid var(--edge);
+        border-radius: var(--cv-control);
+        padding: 11px 14px;
+        background: var(--surface);
+        width: 100%;
+        min-width: 0;
+      }
+      main button {
+        width: auto;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      main button:hover {
+        border-color: var(--cv-accent);
+      }
+      #tabs {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-bottom: 20px;
+      }
+      #tabs button {
+        background: transparent;
+        border: 0;
+        color: var(--secondary);
+        padding: 10px 13px;
+      }
+      #tabs .on {
+        background: var(--surface);
+        color: var(--cv-accent);
+        box-shadow: 0 3px 12px #364e9220;
+      }
+      #panel {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+        padding: clamp(16px, 4vw, 32px);
+        border-radius: var(--cv-radius);
+        box-shadow: var(--cv-shadow);
+      }
+      main form,
+      .grid {
+        display: grid;
+        gap: 18px;
+      }
+      .grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      main label {
+        display: grid;
+        gap: 6px;
+        font-weight: 500;
+        min-width: 0;
+      }
+      main input,
+      main select {
+        font-size: 16px;
+        font-weight: 400;
+      }
+      main .line {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid var(--edge);
+        padding: 14px 0;
+      }
+      .line > div {
+        flex: 1;
+        min-width: 150px;
+        overflow-wrap: anywhere;
+      }
+      .line small {
+        display: block;
+        margin: 3px 0;
+      }
+      main .save {
+        color: white;
+        background: var(--cv-action);
+        border: none;
+        justify-self: start;
+        padding: 12px 24px;
+      }
+      #directory {margin-bottom:24px}
+      #directory + form {scroll-margin-top:18px}
+      #directory .staff-row {
+        display:grid; grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 136px 12px;
+        gap:12px; align-items:center; width:100%; text-align:left;
+        padding:12px; font-weight:400; overflow-wrap:anywhere;
+        border:1px solid transparent; border-bottom-color:var(--edge); border-radius:0;
+      }
+      #directory .staff-labels {background:var(--well); color:var(--secondary); font-size:13px; font-weight:600}
+      #directory button.staff-row:hover, #directory [aria-pressed=true] {
+        border-color:var(--cv-accent); border-radius:12px; background:var(--well);
+      }
+      .staff-row small {display:block; margin:2px 0 0; font-size:13px}
+      .staff-row [aria-hidden] {color:var(--cv-accent); font-size:22px}
+      .staff-state {justify-self:start; padding:4px 9px; border-radius:20px; font-size:13px; font-weight:600; background:#f1eef3; color:#5b5261}
+      .staff-state.enabled {background:#dcf6eb; color:#116249}
+      @media (max-width:760px) {
+        #directory .staff-labels {display:none}
+        #directory .staff-row {grid-template-columns:minmax(0,1fr) 12px; gap:5px; padding:12px 6px}
+        .staff-row > span {grid-column:1}
+        .staff-row [aria-hidden] {grid-column:2; grid-row:1 / 4}
+      }
+      .staff-head {display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-bottom:16px}
+      .staff-head h2 {margin:0}
+      .staff-actions {display:flex; flex-wrap:wrap; gap:12px}
+      .account-tools {display:grid; gap:10px; padding:14px; border-radius:14px; background:var(--well); overflow-wrap:anywhere}
+      .account-tools .staff-actions {gap:8px}
+      .account-tools button {font-size:14px; padding:9px 12px}
+      #accountDialog {width:min(460px, 92vw); padding:22px; color:var(--ink); background:var(--surface); border:1px solid var(--edge); border-radius:18px; overflow-wrap:anywhere}
+      #accountDialog::backdrop {background:rgba(16,22,48,.48)}
+      #accountDialog h2, #accountDialog p {margin:0}
+      #accountDialog [role=alert]:empty {display:none}
+      #accountDialog [role=alert], .account-tools .danger {color:var(--cv-danger, #bf4050)}
+      #accountDialog .danger {background:#b22339}
+      .permissions {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+        gap: 16px;
+      }
+      .permissions fieldset {
+        margin: 0;
+        min-width: 0;
+        border: 1px solid var(--edge, #ddd);
+        border-radius: 14px;
+        padding: 8px 14px 12px;
+      }
+      .permissions legend { font-weight: 700; padding: 0 6px; }
+      .permissions .tick:has(:disabled) { opacity: .62; }
+      .permissions .tick input { flex-shrink: 0; }
+      main .tick {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .tick input {
+        width: 20px;
+        height: 20px;
+        accent-color: var(--cv-accent);
+      }
+      #mark {
+        width: 64px;
+        height: 64px;
+        border-radius: 16px;
+        object-fit: contain;
+        background: var(--well);
+      }
+      #status:not(:empty) {
+        position: fixed;
+        bottom: 95px;
+        right: 5vw;
+        max-width: 90vw;
+        background: #23334d;
+        color: white;
+        padding: 14px 20px;
+        border-radius: 16px;
+        z-index: 500;
+      }
+      #panel form + form {
+        margin-top: 30px;
+      }
+      main .muted {
+        background: var(--well);
+        padding: 14px;
+        border-radius: var(--cv-control);
+        margin: 0;
+      }
+      @media (max-width: 660px) {
+        .grid {
+          grid-template-columns: 1fr;
+        }
+        main {
+          padding-top: 26px;
+        }
+        #tabs button {
+          font-size: 14px;
+          padding: 9px;
+        }
+        #panel {
+          border-radius: 17px;
+        }
+      }
+      .health {overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+      .health-title,.health-row {display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap}
+      .health h2 {margin:0}
+      .health h3,.health summary {font-size:16px; margin:24px 0 6px; font-weight:650}
+      .health summary {cursor:pointer; color:var(--cv-accent)}
+      .health-row {padding:10px 0; border-bottom:1px solid var(--edge)}
+      .health small {display:block; margin:0; font-size:13px}
+      .health-stats {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr)); gap:10px; margin:18px 0 10px}
+      .health-stat {background:var(--well); padding:16px; border-radius:16px}
+      .health-stat strong {display:block; font-size:26px; letter-spacing:-.04em}
+      .health-stat div {height:6px; background:var(--edge); border-radius:8px; margin:8px 0}
+      .health-stat i {display:block; height:100%; border-radius:8px; background:var(--cv-accent)}
+      .health-stat:nth-child(2) i {background:#9871d9}
+      .health-stat:nth-child(3) i {background:#149687}
+      .health-pill {background:var(--well); border-radius:14px; padding:4px 10px; font-size:13px; font-weight:600}
+      .hs-ok,.hs-sent {background:#dcf6eb;color:#116249}
+      .hs-error,.hs-late,.hs-failed,.hs-invalid,.hs-locked,.hs-login_failed,.health-notes {background:#ffede3;color:#973b16}
+      .health-notes {border-radius:14px; padding:12px 12px 12px 32px}
+    </style>
+    <script defer src="/crm/static/shell.js"></script>
+    <script defer src="/crm/static/manage.js?v=826"></script>
+  </head>
+  <body>
+    <main>
+      <small>Адміністрування</small>
+      <h1>Компанія та доступ</h1>
+      <div id="tabs"></div>
+      <section id="panel">Завантаження…</section>
+      <div id="status" role="status"></div>
+    </main>
+  </body>
+</html>

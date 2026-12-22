@@ -210,7 +210,27 @@ td .who{display:flex;align-items:center;gap:10px}
 }
 </style>
 <link rel="stylesheet" href="/crm/static/shell.css">
-<script src="/crm/static/shell.js" defer></script>
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
+<script src="/crm/static/shell.js?v=service-reports-3" defer></script>
+<style>
+:root{--card:#152237;--card-h:#1a2c45;--muted:#a7b8cf;--dim:#91a6bf;--grad-btn:#215fcf;--radius:10px}
+body{background:#0b1321}
+.btn.primary,.btn.primary:hover{box-shadow:none}
+.btn.primary:hover{background:#194fae}
+.toolbar{gap:12px;padding-bottom:16px}
+.toolbar .search{flex:1 1 260px;max-width:440px;min-width:0}
+.toolbar .search input{min-width:0;width:100%}
+.toolbar select,.toolbar .btn,.toolbar .search{min-height:40px;border-radius:9px}
+.col{background:#101b2c;border-radius:12px}
+.card{border-radius:9px;box-shadow:none}
+#app :focus-visible{outline:2px solid #93c5fd;outline-offset:3px}
+@media(max-width:640px){
+  .toolbar{padding:14px;gap:10px}
+  .toolbar .search,.toolbar #fAssignee,.toolbar #passAllBtn{flex:1 1 100%;max-width:100%;justify-content:center}
+}
+</style>
+<link rel="stylesheet" href="/crm/static/dashboard.css">
 </head>
 <body>
 
@@ -221,17 +241,18 @@ td .who{display:flex;align-items:center;gap:10px}
     <div class="sub">Задачі команди ЦВіТ</div>
     <label>Логін</label><input name="login" autocomplete="username" required autofocus>
     <label>Пароль</label><input name="password" type="password" autocomplete="current-password" required>
-    <div class="err" id="loginErr"></div>
+    <div class="err" id="loginErr" role="alert"></div>
     <button class="btn primary">Увійти</button>
+    <button type="button" class="btn ghost small" id="loginTheme" style="margin:12px auto 0;display:flex">☀️ Світла тема</button>
   </form>
 </div>
 
 <!-- ДОДАТОК -->
 <div id="app" class="hidden">
   <header>
-    <div class="ptitle">📋 Задачі</div>
+    <div class="ptitle">Задачі</div>
     <nav>
-      <button data-view="board" class="active">Задачі</button>
+      <button data-view="board" class="active">Дошка</button>
       <button data-view="team" id="navTeam" class="hidden">Команда</button>
     </nav>
     <span class="sp"></span>
@@ -240,14 +261,33 @@ td .who{display:flex;align-items:center;gap:10px}
     <button class="hidden" id="pwBtn" type="button"></button>
   </header>
 
-  <section id="view-board">
+  <section id="overview" class="hidden">
+    <div class="overview-top">
+      <div><div id="dayLabel"></div><h1>Мої <span>задачі</span></h1>
+      <a href="/crm/?view=board">Відкрити дошку →</a></div>
+      <div class="sheets" aria-hidden="true"><i></i><i></i><i></i></div>
+    </div>
+    <div id="metrics"></div>
+    <div class="overview-grid">
+      <section class="box"><h2>Найближчі терміни</h2><div id="upcoming"></div></section>
+      <section class="box"><h2>Швидкі дії</h2>
+        <a href="/projects?chat">Командний чат <span>→</span></a>
+        <a href="/projects">Проєкти та сповіщення <span>→</span></a>
+        <a href="/search">Знайти товар <span>→</span></a>
+        <a href="/excel">Імпортувати Excel або PDF <span>→</span></a>
+        <a href="/proposal">Відкрити пропозицію <span id="draft-size"></span></a>
+      </section>
+    </div>
+  </section>
+  <section id="view-board" class="hidden">
     <div class="toolbar">
       <div class="search">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-        <input id="fSearch" placeholder="Пошук задачі або #номер">
+        <input id="fSearch" type="search" aria-label="Пошук задач" placeholder="Назва задачі або #номер">
       </div>
-      <select id="fAssignee"></select>
-      <button class="btn" id="passAllBtn" title="Передати свої задачі іншій людині">🔁 Передати мої задачі</button>
+      <select id="fAssignee" aria-label="Фільтр за виконавцем"></select>
+      <button class="btn" type="button" id="boardCalendar" disabled>Календар</button>
+      <button class="btn" id="passAllBtn" title="Передати свої задачі іншій людині">Передати мої задачі</button>
       <div class="stats" id="counts"></div>
     </div>
     <div class="board" id="board"></div>
@@ -270,12 +310,12 @@ td .who{display:flex;align-items:center;gap:10px}
         <div><label>Логін для входу</label><input name="login" required placeholder="ivan"></div>
         <div><label>Пароль (мін. 6 символів)</label><input name="password" required minlength="6"></div>
         <div><label>Telegram @username</label><input name="tg_username" placeholder="@ivan"></div>
-        <div><label>Роль</label><select name="role"><option value="member">Співробітник</option><option value="admin">Адміністратор</option></select></div>
+        <div><label>Базові права</label><select name="role"><option value="member">Менеджер</option><option value="installer">Монтажник</option><option value="admin">Адміністратор</option></select></div>
         <div style="display:flex;align-items:flex-end"><button class="btn primary">＋ Додати</button></div>
       </form>
     </div>
     <div class="tablewrap"><table>
-      <thead><tr><th>Співробітник</th><th>Логін</th><th>Роль</th><th>Telegram</th><th>Бот</th><th>Відкриті</th><th></th></tr></thead>
+      <thead><tr><th>Співробітник</th><th>Логін</th><th>Посада та базові права</th><th>Telegram</th><th>Бот</th><th>Відкриті</th><th></th></tr></thead>
       <tbody id="usersTbody"></tbody>
     </table></div>
     <div class="box" style="margin-top:16px">
@@ -287,6 +327,7 @@ td .who{display:flex;align-items:center;gap:10px}
 
 <div id="modalRoot"></div>
 
+<script src="/crm/static/dashboard.js"></script>
 <script>
 const S = { me:null, users:[], tasks:[], filter: localStorage.getItem('crm_filter') || 'me' };
 const STATUS = [['new','Нові'],['in_progress','В роботі'],['done','Виконано']];
@@ -310,7 +351,7 @@ async function api(path, opts={}) {
   }
   return data;
 }
-function toast(t){ const d=document.createElement('div'); d.className='toast'; d.textContent=t; document.body.appendChild(d); setTimeout(()=>d.remove(),2600); }
+function toast(message, kind){ window.cvitUI.notify(message, kind); }
 function fmtDate(d){ if(!d) return ''; const [y,m,dd]=d.slice(0,10).split('-'); return `${dd}.${m}`+(String(new Date().getFullYear())!==y?`.${y}`:''); }
 function fmtDT(d){ if(!d) return ''; return fmtDate(d)+' '+d.slice(11,16); }
 const AV_GRADS=['linear-gradient(135deg,#38bdf8,#3b82f6)','linear-gradient(135deg,#6366f1,#a855f7)','linear-gradient(135deg,#22d3ee,#0ea5e9)',
@@ -359,12 +400,12 @@ async function uploadAvatar(uid){
     const r = await fetch(`api/users/${uid}/avatar`, {method:'POST', body:fd, credentials:'same-origin'});
     const data = await r.json().catch(()=>({}));
     if (!r.ok) throw new Error(data.detail || 'Не вдалося завантажити фото');
-    setAvatar(uid, data.avatar_url); toast('Фото оновлено'); return true;
-  } catch(err){ toast(err.message); return false; }
+    setAvatar(uid, data.avatar_url); toast('Фото оновлено', "success"); return true;
+  } catch(err){ toast(err.message,"error"); return false; }
 }
 async function removeAvatar(uid){
-  try { await api(`/users/${uid}/avatar`, {method:'DELETE'}); setAvatar(uid, null); toast('Фото видалено'); return true; }
-  catch(err){ toast(err.message); return false; }
+  try { await api(`/users/${uid}/avatar`, {method:'DELETE'}); setAvatar(uid, null); toast('Фото видалено', "success"); return true; }
+  catch(err){ toast(err.message,"error"); return false; }
 }
 function setAvatar(uid, url){
   if (S.me.id === uid) { S.me.avatar_url = url; $('#meAv').innerHTML = avatar(S.me.name, S.me.id, 'lg'); }
@@ -380,7 +421,7 @@ function openProfile(user){
       <div class="profile">
         <span class="av-edit" id="pfAv" title="Змінити фото">${avatar(user.name, user.id, 'xl')}</span>
         <div class="nm">${esc(user.name)}</div>
-        <div class="rl">${user.role==='admin'?'Адміністратор':'Співробітник'}${user.login?` · ${esc(user.login)}`:''}</div>
+        <div class="rl">${user.role==='admin'?'Адміністратор':esc(user.profile_name || 'Співробітник')}${user.login?` · ${esc(user.login)}`:''}</div>
         <div class="acts">
           <button class="btn primary" id="pfUp">📷 ${url?'Змінити фото':'Завантажити фото'}</button>
           ${url?'<button class="btn danger" id="pfDel">Видалити фото</button>':''}
@@ -400,8 +441,13 @@ function openProfile(user){
 document.querySelector('.userchip').onclick = () => openProfile(S.me);
 window.cvitOpenProfile = () => openProfile(S.me);
 
+// ---------- тема на сторінці входу ----------
+(function(){ const b = document.getElementById('loginTheme'); if (!b || !window.cvitTheme) return;
+  const lbl = () => b.textContent = window.cvitTheme.get() === 'light' ? '🌙 Темна тема' : '☀️ Світла тема';
+  lbl(); b.onclick = () => { window.cvitTheme.toggle(); lbl(); }; })();
+
 // ---------- вхід ----------
-function showLogin(){ $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); window.cvitShell && window.cvitShell.hide(); }
+function showLogin(){ window.resetDashboard?.(); $('#app').classList.add('hidden'); $('#login').classList.remove('hidden'); window.cvitShell && window.cvitShell.hide(); }
 $('#loginForm').onsubmit = async e => {
   e.preventDefault(); $('#loginErr').textContent='';
   const f = new FormData(e.target);
@@ -417,26 +463,42 @@ $('#loginForm').onsubmit = async e => {
 
 async function start(){
   try { S.me = await api('/me'); } catch { return; }
+  S.users = [];
+  $('#newTaskBtn').classList.toggle('hidden', S.me.rights?.task_create === false);
+  $('#passAllBtn').classList.toggle('hidden', S.me.rights?.task_assign === false);
+  $('#newTaskBtn').disabled = true;
   $('#login').classList.add('hidden'); $('#app').classList.remove('hidden');
   $('#who').textContent = S.me.name;
-  $('#whoRole').textContent = S.me.role==='admin' ? 'Адміністратор' : 'Співробітник';
+  $('#whoRole').textContent = S.me.role==='admin' ? 'Адміністратор' : S.me.profile_name || 'Співробітник';
   $('#meAv').innerHTML = avatar(S.me.name, S.me.id, 'lg');
   $('#navTeam').classList.toggle('hidden', S.me.role !== 'admin');
   document.querySelector('header nav').classList.toggle('hidden', S.me.role !== 'admin');
   $('#botName').textContent = S.me.bot_username ? '@'+S.me.bot_username : '';
   window.cvitShell && window.cvitShell.refresh();
-  await loadUsers();
-  await refresh();
-  openFromHash();
+  showView(onBoard ? 'board' : 'home');
+  if (!window.updateDashboard && S.me.role==='installer') document.querySelectorAll('#overview a:not([href^="/crm"]):not([href^="/projects"])').forEach(a=>a.style.display="none");
+  const finish = window.cvitUI.busy();
+  try {
+    try { await loadUsers(); } finally { $('#newTaskBtn').disabled = false; }
+    await refresh();
+    openFromHash();
+  } catch (err) {
+    toast(err.message || 'Не вдалося завантажити дані', 'error');
+  } finally { finish(); }
 }
 
 // ---------- навігація ----------
-document.querySelectorAll('header nav button').forEach(b => b.onclick = () => showView(b.dataset.view));
+const onBoard = new URLSearchParams(location.search).get("view") === "board";
+document.querySelectorAll('header nav button').forEach(b => b.onclick = () => {
+  if (!onBoard && b.dataset.view === 'board') location.href = '/crm/?view=board';
+  else showView(b.dataset.view);
+});
 function showView(v){
   document.querySelectorAll('header nav button').forEach(b => b.classList.toggle('active', b.dataset.view===v));
+  $('#overview').classList.toggle('hidden', v!=='home');
   $('#view-board').classList.toggle('hidden', v!=='board');
   $('#view-team').classList.toggle('hidden', v!=='team');
-  $('.ptitle').textContent = v==='team' ? '👥 Команда' : '📋 Задачі';
+  $('.ptitle').textContent = v==='home' ? 'Огляд' : v==='team' ? 'Команда' : 'Задачі';
   if (v==='team') renderTeam();
 }
 
@@ -455,9 +517,56 @@ async function loadUsers(){
 $('#fAssignee').onchange = e => { S.filter = e.target.value; localStorage.setItem('crm_filter', S.filter); refresh(); };
 let searchT; $('#fSearch').oninput = () => { clearTimeout(searchT); searchT = setTimeout(refresh, 250); };
 
+function renderOverview(tasks, offline=false){
+  if (window.updateDashboard) {
+    window.updateDashboard({me:S.me,tasks,today:todayISO(),open:openTask,retry:refresh}, offline);
+    return;
+  }
+  if (offline) {
+    $('#upcoming').textContent = 'Не вдалося оновити задачі. Повторимо автоматично.';
+    return;
+  }
+  const today = todayISO();
+  const open = tasks.filter(t => t.status !== 'done');
+  const dated = open.filter(t => t.due_date).sort((a,b) => a.due_date.localeCompare(b.due_date));
+  $('#dayLabel').textContent = new Date().toLocaleDateString('uk-UA',{weekday:'long',day:'numeric',month:'long'});
+  const symbols=['M4 5h16v15H4z M8 3v4 M16 3v4 M8 11h8 M8 15h5','M12 3a9 9 0 1 0 9 9 M12 3v9h9a9 9 0 0 0-9-9','M4 5h16v15H4z M8 3v4 M16 3v4 M4 10h16 M9 15l2 2 4-4','M12 3a9 9 0 1 0 .01 0 M12 8v5 M12 16v.3'];
+  const metrics = [
+    ['Відкриті',open.length], ['У роботі',open.filter(t => t.status === 'in_progress').length],
+    ['На сьогодні',dated.filter(t => t.due_date === today).length],
+    ['Прострочені',dated.filter(t => t.due_date < today).length]
+  ];
+  $('#metrics').innerHTML = metrics.map(([name,n],i) =>
+    `<div class="box"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="${symbols[i]}"/></svg><span>${name}</span><strong class="${i===3 && n ? 'late' : ''}">${n}</strong></div>`).join('');
+  const upcoming = $('#upcoming');
+  upcoming.innerHTML = dated.slice(0,6).map(t =>
+    `<button class="due-task" data-task="${Number(t.id)}"><span>${esc(t.title)}</span><time class="${t.due_date<today?'late':''}">${t.due_date===today?'Сьогодні':esc(fmtDate(t.due_date))}</time></button>`).join('')
+    || '<p>Немає відкритих задач із терміном.</p>';
+  upcoming.querySelectorAll('button').forEach(b => b.onclick = () => openTask(Number(b.dataset.task)));
+  try {
+    const items = JSON.parse(localStorage.getItem('cvit_picked_v2') || '{}');
+    $('#draft-size').textContent = Object.keys(items).length + ' поз. →';
+  } catch { $('#draft-size').textContent = '→'; }
+}
+window.addEventListener("cvit-tasks-changed", () => {
+  if(S.me)refresh().catch(err=>toast(err.message,"error"));
+});
+let taskRequest=0;
 async function refresh(){
+  const seq=++taskRequest;
+  if (!onBoard) {
+    const owner = S.me;
+    try {
+      const tasks = await api('/tasks?assignee=me');
+      if (seq===taskRequest && owner === S.me && !$('#app').classList.contains('hidden')) renderOverview(tasks);
+    } catch {
+      if (seq===taskRequest && owner === S.me && !$('#app').classList.contains('hidden')) renderOverview([], true);
+    }
+    return;
+  }
   const qs = new URLSearchParams({assignee:S.filter, q:$('#fSearch').value});
   const [tasks, counts] = await Promise.all([api('/tasks?'+qs), api('/tasks/counts')]);
+  if(seq!==taskRequest)return;
   S.tasks = tasks; renderBoard(); renderCounts(counts);
 }
 function renderCounts(c){
@@ -466,21 +575,22 @@ function renderCounts(c){
     (c.overdue ? `<div class="stat warn"><span class="dot" style="background:var(--red)"></span>Прострочено <b>${c.overdue}</b></div>` : '')+
     (c.unassigned ? `<div class="stat click" onclick="setFilter('none')"><span class="dot" style="background:var(--amber)"></span>Без виконавця <b>${c.unassigned}</b></div>` : '');
 }
+$("#boardCalendar").onclick=()=>document.querySelector('.cvit-sb [data-cvwork="calendar"]')?.click();
 function setFilter(v){ S.filter=v; $('#fAssignee').value=v; localStorage.setItem('crm_filter',v); refresh(); }
 
 function cardHTML(t){
-  const today = todayISO();
-  let due = '';
-  if (t.due_date) {
-    const cls = t.status!=='done' && t.due_date < today ? 'over' : (t.status!=='done' && t.due_date === today ? 'soon' : '');
-    due = `<span class="tag ${cls}">⏰ ${fmtDate(t.due_date)}</span>`;
-  }
-  const pend = !t.assignee_name ? `<span class="tag pending">${esc(t.pending_label || 'без виконавця')}</span>` : '';
-  return `<div class="card p-${t.priority} ${t.status==='done'?'done':''}" draggable="true" data-id="${t.id}">
-    <div class="t">${esc(t.title)}</div>
-    <div class="meta"><span class="id">#${t.id}</span>${t.priority==='high'?'<span class="tag hot">🔥 терміново</span>':''}${due}${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}${pend}
-      ${avatar(t.assignee_name, t.assignee_id)}</div>
-  </div>`;
+  const today=todayISO(), active=t.status!=="done";
+  const late=active && t.due_date && t.due_date<today, now=active && t.due_date===today;
+  const due=now?"Сьогодні":t.due_date?fmtDate(t.due_date):"Без дати";
+  const priority={high:"Високий",normal:"Звичайний",low:"Низький"}[t.priority];
+  return `<article class="card p-${t.priority} ${active?"":"done"}" draggable="true" data-id="${t.id}">
+    <div class="task-top"><span>№${t.id}</span><span class="task-priority">${priority}</span>
+      ${t.source==="telegram"?'<span class="tag tg">Telegram</span>':""}${window.cvitTasks?.trash(t) || ""}</div>
+    <button type="button" class="t task-open">${esc(t.title)}</button>
+    ${t.description?`<div class="task-note">${esc(t.description)}</div>`:""}
+    <div class="task-bottom"><span class="task-person">${avatar(t.assignee_name,t.assignee_id)}<span>${esc(t.assignee_name||t.pending_label||"Без виконавця")}</span></span>
+    <span class="task-date ${late?"over":now?"soon":""}">${late?"Прострочено · ":""}${esc(due)}</span></div>
+  </article>`;
 }
 function renderBoard(){
   $('#board').innerHTML = STATUS.map(([k,label]) => {
@@ -489,8 +599,13 @@ function renderBoard(){
     return `<div class="col" data-status="${k}"><h3><span class="dot"></span>${label}<span class="cnt">${list.length}</span></h3>
       ${list.map(cardHTML).join('') || `<div class="empty">${empty}</div>`}</div>`;
   }).join('');
-  document.querySelectorAll('.card').forEach(c => {
-    c.onclick = () => openTask(+c.dataset.id);
+  document.querySelectorAll('#board .card').forEach(c => {
+    c.onclick = e => {
+      const task=S.tasks.find(t=>t.id===Number(c.dataset.id));
+      if(!task)return;
+      if(e.target.closest("[data-trash]"))return window.cvitTasks.remove(task);
+      openTask(task.id);
+    };
     c.ondragstart = e => { e.dataTransfer.setData('text/plain', c.dataset.id); c.classList.add('dragging'); };
     c.ondragend = () => c.classList.remove('dragging');
   });
@@ -503,19 +618,21 @@ function renderBoard(){
       const t = S.tasks.find(x=>x.id===id);
       if (!t || t.status === col.dataset.status) return;
       try { await api('/tasks/'+id,{method:'PATCH',body:{status:col.dataset.status}}); refresh(); }
-      catch(err){ toast(err.message); }
+      catch(err){ toast(err.message,"error"); }
     };
   });
 }
 
 // ---------- модальне вікно задачі ----------
-function closeModal(){ $('#modalRoot').innerHTML=''; if (location.hash.startsWith('#task-')) history.replaceState(null,'',location.pathname); }
+function closeModal(){ $('#modalRoot').innerHTML=''; if (location.hash.startsWith('#task-')) history.replaceState(null,'',location.pathname+location.search); }
 function userOptions(sel, exclude, mustChoose){
   return (mustChoose ? `<option value="" disabled ${sel==null?'selected':''}>Оберіть виконавця…</option>`
           : (S.me.role==='admin' ? `<option value="">— без виконавця —</option>` : '')) +
     S.users.filter(u=>(u.active || u.id===sel) && u.id!==exclude).map(u=>`<option value="${u.id}" ${u.id===sel?'selected':''}>${esc(u.name)}</option>`).join('');
 }
 function assigneeField(t){
+  if (S.me.rights?.task_assign === false)
+    return `<input disabled value="${esc(t.id ? t.assignee_name || 'Без виконавця' : S.me.name)}">`;
   if (!t.id) return `<select name="assignee_id" required>${userOptions(t.assignee_id ?? null, null, true)}</select>`;
   if (S.me.role==='admin') return `<select name="assignee_id">${userOptions(t.assignee_id ?? null)}</select>`;
   return `<div style="display:flex;gap:6px;align-items:center"><input value="${esc(t.assignee_name||'—')}" disabled>
@@ -540,18 +657,24 @@ function readForm(form){
     status:f.get('status'), priority:f.get('priority'), due_date: f.get('due_date') || null };
 }
 
-$('#newTaskBtn').onclick = () => {
+$('#newTaskBtn').onclick = async () => {
+  if (!S.users.length) {
+    $('#newTaskBtn').disabled = true;
+    try { await loadUsers(); }
+    catch (err) { toast(err.message || 'Не вдалося завантажити команду', 'error'); return; }
+    finally { $('#newTaskBtn').disabled = false; }
+  }
   // адміністратор обирає виконавця сам (крім фільтра по конкретній людині); співробітник — собі
   const preset = /^\d+$/.test(S.filter) ? +S.filter : (S.me.role==='admin' ? null : S.me.id);
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="taskForm">
-    <h2>✨ Нова задача</h2>${taskForm({assignee_id:preset,status:'new'})}
+    <h2>Нова задача</h2>${taskForm({assignee_id:preset,status:'new'})}
     <div class="row"><button type="button" class="btn" id="cancel">Скасувати</button><button class="btn primary">Створити задачу</button></div>
   </form></div>`;
   bindOverlay();
   $('#taskForm').onsubmit = async e => {
     e.preventDefault();
-    try { const t = await api('/tasks',{method:'POST',body:readForm(e.target)}); closeModal(); toast(`Задачу #${t.id} створено`); refresh(); }
-    catch(err){ toast(err.message); }
+    try { const t = await api('/tasks',{method:'POST',body:readForm(e.target)}); closeModal(); toast(`Задачу #${t.id} створено`, "success"); refresh(); }
+    catch(err){ toast(err.message,"error"); }
   };
 };
 
@@ -566,7 +689,7 @@ function bindOverlay(){
 
 async function openTask(id){
   let t;
-  try { t = await api('/tasks/'+id); } catch(err){ toast(err.message); return; }
+  try { t = await api('/tasks/'+id); } catch(err){ toast(err.message,"error"); return; }
   history.replaceState(null,'','#task-'+id);
   const src = t.source==='telegram'
     ? `Із Telegram${t.tg_chat_title?` · «${esc(t.tg_chat_title)}»`:''} · автор: ${esc(t.author_name||'?')}`+
@@ -575,7 +698,7 @@ async function openTask(id){
   const pending = !t.assignee_id && t.pending_label
     ? `<div class="notice">⚠️ У Telegram відмічено <b>${esc(t.pending_label)}</b>, але цей акаунт ще не прив'язаний до CRM. Прив'яжіть його на вкладці «Команда» або оберіть виконавця тут.</div>` : '';
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="taskForm">
-    <h2><span class="num">#${t.id}</span>${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}</h2>
+    <h2>Задача <span class="num">№${t.id}</span>${t.source==='telegram'?'<span class="tag tg">✈ Telegram</span>':''}</h2>
     <div class="src">${src} · ${fmtDT(t.created_at)}</div>${pending}
     ${taskForm(t)}
     <div class="row">
@@ -600,17 +723,16 @@ async function openTask(id){
     e.preventDefault();
     try { const r = await api('/tasks/'+id,{method:'PATCH',body:readForm(e.target)}); closeModal();
           toast(r.accessible===false ? `Задачу передано: ${r.assignee_name}` : 'Збережено'); refresh(); }
-    catch(err){ toast(err.message); }
+    catch(err){ toast(err.message,"error"); }
   };
   $('#cmBtn').onclick = async () => {
     const text = $('#cmText').value.trim(); if (!text) return;
     try { await api(`/tasks/${id}/comments`,{method:'POST',body:{text}}); openTask(id); }
-    catch(err){ toast(err.message); }
+    catch(err){ toast(err.message,"error"); }
   };
   if ($('#passBtn')) $('#passBtn').onclick = () => openTransfer([t], t.assignee_id);
   if ($('#delBtn')) $('#delBtn').onclick = async () => {
-    if (!confirm(`Видалити задачу #${id} назавжди?`)) return;
-    await api('/tasks/'+id,{method:'DELETE'}); closeModal(); refresh();
+    if (await window.cvitTasks.remove(t)) closeModal();
   };
 }
 // ---------- передача задач ----------
@@ -622,7 +744,7 @@ function openTransfer(tasks, currentAssignee, isBulk){
        <div class="checklist">
        ${tasks.map(t=>`<label>
          <input type="checkbox" name="tid" value="${t.id}" checked>
-         <span>#${t.id} ${esc(t.title)}${t.due_date?` <span class="tag">⏰ ${fmtDate(t.due_date)}</span>`:''}</span></label>`).join('')}
+         <span>#${t.id} ${esc(t.title)}${t.due_date?` <span class="tag">${fmtDate(t.due_date)}</span>`:''}</span></label>`).join('')}
        </div>`
     : `<div class="hint">#${tasks[0].id} ${esc(tasks[0].title)}</div>`;
   $('#modalRoot').innerHTML = `<div class="overlay"><form class="modal" id="passForm" style="width:min(520px,100%)">
@@ -644,7 +766,7 @@ function openTransfer(tasks, currentAssignee, isBulk){
       closeModal();
       toast(r.transferred.length ? `Передано ${r.to}: ${r.transferred.length} шт.` : 'Нічого не передано');
       refresh();
-    } catch(err){ toast(err.message); }
+    } catch(err){ toast(err.message,"error"); }
   };
 }
 $('#passAllBtn').onclick = async () => {
@@ -653,10 +775,10 @@ $('#passAllBtn').onclick = async () => {
   openTransfer(mine, S.me.id, true);
 };
 
-function openFromHash(){ if (location.hash === '#profile') { history.replaceState(null,'',location.pathname); openProfile(S.me); return; }
+function openFromHash(){ if (location.hash === '#profile') { history.replaceState(null,'',location.pathname+location.search); openProfile(S.me); return; }
   const m = location.hash.match(/^#task-(\d+)$/); if (m) openTask(+m[1]); }
 window.addEventListener('hashchange', openFromHash);
-document.addEventListener('keydown', e => { if (e.key==='Escape') closeModal(); });
+document.addEventListener('keydown', e => { if (e.key==='Escape' && !document.querySelector('dialog[open]')) closeModal(); });
 
 // ---------- зміна пароля ----------
 $('#pwBtn').onclick = () => {
@@ -669,8 +791,8 @@ $('#pwBtn').onclick = () => {
   bindOverlay();
   $('#pwForm').onsubmit = async e => {
     e.preventDefault(); const f = new FormData(e.target);
-    try { await api('/me/password',{method:'POST',body:{old_password:f.get('old'),new_password:f.get('new')}}); closeModal(); toast('Пароль змінено'); }
-    catch(err){ toast(err.message); }
+    try { await api('/me/password',{method:'POST',body:{old_password:f.get('old'),new_password:f.get('new')}}); closeModal(); toast('Пароль змінено', "success"); }
+    catch(err){ toast(err.message,"error"); }
   };
 };
 
@@ -689,7 +811,8 @@ async function renderTeam(){
         : (freeTg.length ? `<select data-link="${u.id}" style="max-width:190px"><option value="">прив'язати акаунт…</option>${freeTg.map(g=>`<option value="${g.id}">${esc(tgName(g))}</option>`).join('')}</select>` : '<span class="no">не прив\'язано</span>'))}</div>`;
     return `<tr class="${u.active?'':'off'}">
       <td><div class="who"><span class="av-edit" data-av="${u.id}" title="Змінити фото">${avatar(u.name,u.id,'lg')}</span><b>${esc(u.name)}</b></div></td><td>${esc(u.login)}</td>
-      <td><select data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Співробітник</option><option value="admin" ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
+      <td>${u.role==='admin'?'':`<a href="/crm/manage#staff-${u.id}">${esc(u.profile_name || 'Призначити посаду')}</a><br>`}
+        <select aria-label="Базові права" data-f="role" data-id="${u.id}" style="width:auto"><option value="member" ${u.role==='member'?'selected':''}>Менеджер</option><option value="installer" ${u.role==='installer'?'selected':''}>Монтажник</option><option value="admin"  ${u.role==='admin'?'selected':''}>Адмін</option></select></td>
       <td>${tgCell}</td>
       <td>${u.bot_started?'<span class="ok">✓</span>':'<span class="no">—</span>'}</td>
       <td>${u.open_tasks}</td>
@@ -702,8 +825,8 @@ async function renderTeam(){
     : 'Поки нікого. Додайте бота в групу й попросіть людей написати будь-що.';
 
   const patch = async (id, body) => {
-    try { const r = await api('/users/'+id,{method:'PATCH',body}); if (r.assigned_pending) toast(`Передано задач: ${r.assigned_pending}`); else toast('Збережено'); }
-    catch(err){ toast(err.message); }
+    try { const r = await api('/users/'+id,{method:'PATCH',body}); if (r.assigned_pending) toast(`Передано задач: ${r.assigned_pending}`); else toast('Збережено', "success"); }
+    catch(err){ toast(err.message,"error"); }
     renderTeam(); loadUsers();
   };
   document.querySelectorAll('[data-f]').forEach(el => el.onchange = () => patch(+el.dataset.id, {[el.dataset.f]: el.value}));
@@ -720,11 +843,11 @@ $('#newUserForm').onsubmit = async e => {
   if (!f.tg_username) delete f.tg_username;
   try { const r = await api('/users',{method:'POST',body:f}); e.target.reset();
         toast(`Додано: ${r.name}` + (r.assigned_pending?` · передано задач: ${r.assigned_pending}`:'')); renderTeam(); loadUsers(); }
-  catch(err){ toast(err.message); }
+  catch(err){ toast(err.message,"error"); }
 };
 
 // автооновлення дошки
-setInterval(() => { if (S.me && !$('#view-board').classList.contains('hidden') && !$('#modalRoot').innerHTML && !document.hidden) refresh().catch(()=>{}); }, 20000);
+setInterval(() => { if (S.me && $('#view-team').classList.contains('hidden') && !$('#modalRoot').innerHTML && !document.hidden) refresh().catch(()=>{}); }, 20000);
 start();
 </script>
 </body>

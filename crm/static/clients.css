@@ -1,0 +1,329 @@
+#clients {
+  max-width: 1440px;
+  margin: auto;
+  padding: 32px 4% 80px;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+#clients h1,
+#clients h2,
+#clients p {
+  margin: 0;
+}
+#clients h1 {
+  font-size: clamp(26px, 3vw, 36px);
+  letter-spacing: -0.04em;
+  line-height: 1.25;
+  margin: 4px 0;
+}
+#clients h2 {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+#clients small {
+  color: var(--secondary);
+  font-size: 13px;
+}
+#clients :is(a, summary) {
+  text-decoration: none;
+  cursor: pointer;
+  color: var(--cv-accent);
+}
+#clients :is(input, textarea, select, button) {
+  padding: 11px 14px;
+  border-radius: var(--cv-control);
+  font: inherit;
+  border: 1px solid var(--edge);
+  min-width: 0;
+  max-width: 100%;
+  background: var(--surface);
+  color: var(--ink);
+}
+#clients button {
+  font-weight: 600;
+}
+#clients :disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+#clients button:not(:disabled):hover,
+#clients .cl-row:hover,
+#clients a.cl-record:hover {
+  background: var(--selection);
+}
+#clients .cl-head,
+#clients .cl-tools,
+#clients footer,
+#clients .cl-switch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+#clients .cl-head {
+  justify-content: space-between;
+  margin: 8px 0 22px;
+}
+.cl-panel {
+  border: 1px solid var(--edge);
+  background: var(--surface);
+  border-radius: var(--cv-radius);
+  min-width: 0;
+}
+#clients .cl-switch {
+  gap: 4px;
+  background: var(--well);
+  padding: 4px;
+  border-radius: 15px;
+}
+#clients .cl-switch button {
+  flex: auto;
+  background: transparent;
+  color: var(--secondary);
+  padding: 9px 14px;
+  border: none;
+}
+#clients .cl-switch button[aria-pressed="true"] {
+  color: var(--cv-accent);
+  background: var(--surface);
+  box-shadow: 0 2px 6px #22264d10;
+}
+.cl-panel > .cl-tools {
+  padding: 18px 22px;
+}
+#clients input[type="search"] {
+  flex: 1 1 260px;
+  max-width: 560px;
+  background: var(--canvas);
+}
+.cl-tools small {
+  margin-left: auto;
+}
+.cl-columns,
+.cl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2.5fr) repeat(3, minmax(110px, 1fr)) 16px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--edge);
+}
+.cl-columns {
+  background: var(--well);
+}
+#clients .cl-columns button {
+  text-align: left;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: 13px;
+  color: var(--secondary);
+}
+#clients .cl-row {
+  color: var(--ink);
+}
+.cl-row strong {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 600;
+}
+.cl-row b {
+  font-size: 21px;
+  color: var(--secondary);
+}
+.cl-avatar {
+  border-radius: 12px;
+  background: var(--cv-soft);
+  color: var(--cv-accent);
+  width: 36px;
+  height: 36px;
+  display: grid;
+  flex: none;
+  place-items: center;
+  font: 650 13px system-ui;
+}
+.cl-row:nth-child(3n) .cl-avatar {
+  background: color-mix(in srgb, var(--positive) 11%, var(--surface));
+  color: var(--positive);
+}
+.cl-row:nth-child(3n + 1) .cl-avatar {
+  background: var(--selection);
+  color: var(--link);
+}
+#clients footer {
+  justify-content: center;
+  border-top: 1px solid var(--edge);
+  padding: 16px;
+}
+#clients .cl-empty {
+  padding: 38px 20px;
+  text-align: center;
+  color: var(--secondary);
+}
+#clients .cl-profile {
+  display: grid;
+  grid-template-columns: minmax(240px, 0.8fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 18px;
+}
+.cl-profile .cl-panel {
+  padding: 20px;
+}
+#clients .cl-profile p,
+#clients details {
+  margin: 14px 0;
+}
+#clients summary {
+  font-weight: 600;
+}
+#clients .cl-record {
+  display: block;
+  border-top: 1px solid var(--edge);
+  padding: 16px 20px;
+  white-space: pre-wrap;
+  color: var(--ink);
+}
+#clients .cl-record small {
+  margin-right: 10px;
+}
+#clients .cl-record .late,
+#clients [role="alert"] {
+  color: var(--danger);
+}
+#clients [role="status"] {
+  color: var(--positive);
+}
+#clients .cl-record p {
+  margin: 6px 0;
+}
+#clients .cl-profile .cl-record {
+  padding: 16px 0;
+}
+.cl-totals {
+  background: linear-gradient(130deg, var(--cv-soft), var(--selection));
+  border-radius: 14px;
+  display: grid;
+  gap: 6px;
+  padding: 16px;
+  margin-top: 20px;
+}
+.cl-totals strong {
+  font-size: 21px;
+  letter-spacing: -0.025em;
+}
+#clients form {
+  margin: 16px 0;
+}
+#clients label {
+  display: grid;
+  gap: 4px;
+  color: var(--secondary);
+  font-size: 13px;
+  min-width: 0;
+}
+#clients .cl-profile .cl-tools {
+  align-items: end;
+  justify-content: space-between;
+}
+#clients textarea {
+  width: 100%;
+  min-height: 108px;
+  resize: vertical;
+  margin-bottom: 12px;
+}
+.cl-sale {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.cl-sale label:nth-child(3) {
+  grid-column: 1/-1;
+}
+@media (max-width: 1050px) {
+  #clients .cl-profile {
+    grid-template-columns: 100%;
+  }
+}
+@media (max-width: 740px) {
+  #clients {
+    padding: 18px 12px 68px;
+  }
+  #clients .cl-tools,
+  .cl-profile .cl-panel {
+    padding: 14px;
+  }
+  #clients .cl-profile .cl-tools {
+    padding: 0;
+  }
+  #clients .cl-head {
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  #clients .cl-switch {
+    width: 100%;
+  }
+  #clients .cl-switch button {
+    padding: 9px 8px;
+    font-size: 13px;
+  }
+  #clients input[type="search"] {
+    flex-basis: 100%;
+    max-width: none;
+    font-size: 16px;
+  }
+  #clients .cl-tools small {
+    margin: 0 auto 0 0;
+  }
+  .cl-columns {
+    display: flex;
+    gap: 6px;
+    justify-content: space-between;
+    padding: 10px 14px;
+    flex-wrap: wrap;
+  }
+  #clients .cl-columns button {
+    font-size: 12px;
+  }
+  .cl-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 14px;
+    gap: 8px;
+    position: relative;
+  }
+  .cl-row strong {
+    grid-column: 1/-1;
+    padding-right: 20px;
+  }
+  .cl-row b {
+    position: absolute;
+    top: 14px;
+    right: 16px;
+  }
+  .cl-row span {
+    font-size: 13px;
+  }
+  .cl-row span:before {
+    content: attr(data-label);
+    display: block;
+    color: var(--secondary);
+    font-size: 11px;
+  }
+  .cl-sale {
+    grid-template-columns: 100%;
+  }
+  #clients .cl-profile input,
+  #clients textarea {
+    font-size: 16px;
+    width: 100%;
+  }
+}
+#clients .cl-tools select {
+  width: auto;
+  min-width: 108px;
+}
+#clients .cl-tools > small {
+  color: var(--secondary);
+}

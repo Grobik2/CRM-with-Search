@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="uk">
 <head>
+  <meta name="theme-color" content="#070d18" />
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Адмін — оновлення бази</title>
@@ -68,6 +69,8 @@
     input[type=file] { color: var(--muted); margin-bottom: 0.75rem; width: 100%; }
   </style>
   <link rel="stylesheet" href="/crm/static/shell.css" />
+  <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
@@ -89,20 +92,21 @@
         {% endfor %}
       </ul>
       {% else %}
-      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xml</p>
+      <p class="muted">У папці <code>prices/</code> поки немає .xlsx / .xlsm / .xls / .json / .xml</p>
       {% endif %}
     </div>
 
     <div class="card">
       <h2>1. Завантажити прайс</h2>
-      <p class="muted">Покладіть файл Brain (.xlsx) або Viatec (.xml) у базу файлів на сервері.</p>
-      <input type="file" id="file" accept=".xlsx,.xml" />
-      <button type="button" class="secondary" id="btn-upload">Завантажити файл</button>
+      <p class="muted">CMS і КОПОС (.xlsx), Hager-Berker від CMS (.xlsm, колонка «Ціна без знижки») — закупівельна ціна зі знижкою 35% від ціни з ПДВ за одиницю. Для кожного прайсу використовується найновіша дата в назві файлу.</p>
+      <p class="muted">Також підтримуються Brain (.xlsx), Neoservice (.xls), Infotech (.json) або Viatec (.xml). Новий прайс Neoservice чи Infotech замінює старий.</p>
+      <input type="file" multiple id="file" accept=".xlsx,.xlsm,.xls,.json,.xml" />
+      <button type="button" class="secondary" id="btn-upload">Завантажити файли</button>
     </div>
 
     <div class="card">
       <h2>2. Оновити базу з папки prices/</h2>
-      <p class="muted">Перечитує всі .xlsx і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
+      <p class="muted">Перечитує всі .xlsx, .xlsm, .xls, .json і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
       <button type="button" id="btn-sync">Оновити базу зараз</button>
       <div id="msg"></div>
     </div>
@@ -133,27 +137,33 @@
       }
     });
     document.getElementById("btn-upload").addEventListener("click", async () => {
-      const f = document.getElementById("file").files[0];
-      if (!f) {
-        show("Оберіть файл", false);
-        return;
-      }
-      const fd = new FormData();
-      fd.append("file", f);
+      const files = Array.from(document.getElementById("file").files);
+      if (!files.length) return show("Оберіть файл", false);
       const btn = document.getElementById("btn-upload");
-      btn.disabled = true;
+      const sync = document.getElementById("btn-sync");
+      btn.disabled = sync.disabled = true;
+      const messages = [];
+      let failed = false;
       try {
-        const res = await fetch("/admin/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (res.ok && data.ok) {
-          show(data.message + " — тепер натисніть «Оновити базу»", true);
-        } else {
-          show(data.detail || data.message || "Помилка", false);
+        for (const file of files) {
+          const fd = new FormData();
+          fd.append("file", file);
+          try {
+            const res = await fetch("/admin/upload", { method: "POST", body: fd });
+            const data = await res.json();
+            if (!res.ok || !data.ok) {
+              failed = true;
+              messages.push(file.name + " — " + (data.detail || "Помилка"));
+            } else messages.push(data.message);
+          } catch (e) {
+            failed = true;
+            messages.push(file.name + " — помилка мережі");
+          }
         }
-      } catch (e) {
-        show("Помилка: " + e, false);
+        if (!failed) messages.push("Натисніть «Оновити базу зараз».");
+        show(messages.join(" · "), !failed);
       } finally {
-        btn.disabled = false;
+        btn.disabled = sync.disabled = false;
       }
     });
   </script>

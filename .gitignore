@@ -7,3 +7,47 @@ crm/data/
 venv/
 .venv/
 __pycache__/
+static/kp_logos/
+
+# сесії кабінетів постачальників — це як паролі, не комітити
+data/portals/
+
+.env.cvit-*
+recovered-*/
+
+# Local Windows installation
+.cvit-primary.json
+.env.*
+*.db-*
+*.pfx
+*.p12
+prices/
+
+.cvit-staging-*/
+.cvit-preserved-*/
+.cvit-updates/
+
+*.cvit
+*.cvit.partial
+
+# Frontend dependencies
+/frontend/node_modules/
+
+# DB Browser for SQLite portable distribution (Windows)
+/DB Browser for SQLite.exe
+/DB Browser for SQLCipher.exe
+/Qt5*.dll
+/libcrypto-1_1-x64.dll
+/libssl-1_1-x64.dll
+/sqlcipher.dll
+/sqlite3.dll
+/translations/qt*.qm
+/bearer/qgenericbearer.dll
+/extensions/formats.dll
+/extensions/math.dll
+/extensions/sqlean.dll
+/iconengines/qsvgicon.dll
+/imageformats/q*.dll
+/platforms/qwindows.dll
+/printsupport/windowsprintersupport.dll
+/styles/qwindowsvistastyle.dll

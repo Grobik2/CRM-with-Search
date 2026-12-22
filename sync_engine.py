@@ -1,3 +1,4 @@
+import math
 import sqlite3
 import os
 import sys
@@ -14,14 +15,19 @@ if sys.platform == "win32":
         pass
 
 import openpyxl
+import brain_api
+import cms_price
+import catalog_search
+import model_index
 import xml.etree.ElementTree as ET
 import httpx
 from dotenv import load_dotenv
 
-load_dotenv()
+if not os.getenv("CVIT_PRIMARY_ENV"):
+    load_dotenv()
 logger = logging.getLogger(__name__)
 
-DB_PATH = "partner_prices.db"
+DB_PATH = os.getenv("CATALOG_DB_PATH", "partner_prices.db")
 PRICES_DIR = "prices"
 
 AI_MODEL = "openai/gpt-oss-120b"
@@ -83,9 +89,50 @@ NEGATIVE_NAME_HINTS = {
 }
 
 
+def _supplier_price(value):
+    text = re.sub(r"\s+|грн\.?$|₴$", "", str(value or "").strip(), flags=re.I)
+    try:
+        price = float(text.replace(",", "."))
+    except ValueError:
+        return 0.0
+    return price if math.isfinite(price) and price > 0 else 0.0
+
+
+def _supplier_stock(value):
+    raw = str(value if value is not None else "").strip().lower()
+    if raw in ("yes", "true", "+", "так", "да", "есть", "в наличии"):
+        return "В наявності"
+    if raw in ("no", "false", "-", "ні", "нет", "нема", "немає"):
+        return "Немає в наявності"
+    if raw == "few":
+        return "Закінчується"
+    count = re.fullmatch(r"([+-]?[0-9]+(?:[.,][0-9]+)?)\s*(?:шт\.?|\+)?", raw)
+    if count:
+        return "В наявності" if float(count[1].replace(",", ".")) > 0 else "Немає в наявності"
+    state = catalog_search.stock_state(raw)
+    return {"low": "Закінчується", "available": "В наявності",
+            "out": "Немає в наявності"}.get(state, "Під замовлення")
+
+
+def _stock_rank(value):
+    if not catalog_search._in_stock(value):
+        return 0
+    status = value.lower()
+    return 2 if "менше 5" in status or "закінчується" in status else 6
+
+
+class SyncStopped(Exception):
+    """The server requested shutdown before the live catalog was updated."""
+
+
+def _check_stop(stop):
+    if stop is not None and stop.is_set():
+        raise SyncStopped()
+
+
 class PartnerSyncEngine:
     def _connect(self):
-        conn = sqlite3.connect(DB_PATH)
+        conn = sqlite3.connect(getattr(self, "_stage", DB_PATH), timeout=30)
         conn.create_function("PYLOWER", 1, lambda s: (s or "").lower())
         return conn
 
@@ -101,6 +148,9 @@ class PartnerSyncEngine:
     def _init_db(self):
         conn = self._connect()
         cursor = conn.cursor()
+        # Existing searches keep their snapshot while the importer publishes the next catalog.
+        if not hasattr(self, "_stage"):
+            cursor.execute("PRAGMA journal_mode=WAL").fetchone()
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS products (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -119,35 +169,236 @@ class PartnerSyncEngine:
             cursor.execute("ALTER TABLE products ADD COLUMN category TEXT DEFAULT ''")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_sku ON products(sku)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_name ON products(name)")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_site_counts ON products(site_name)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_category ON products(category)")
         conn.commit()
+        # повнотекстовий індекс для швидкого пошуку (будується один раз, далі — після кожної синхронізації)
+        self.fts = catalog_search.ensure_index(conn)
+        self.model_indexed = self.fts and not hasattr(self, "_stage")
+        if self.model_indexed:
+            model_index.prepare(conn)
+        if self.fts and catalog_search.index_is_stale(conn):
+            n = catalog_search.rebuild_index(conn)
+            if n:
+                print(f"Пошуковий індекс побудовано: {n} товарів")
         conn.close()
+
+    pg_catalog = False
+
+    def _reindex(self, live):
+        if self.fts:
+            catalog_search.rebuild_index(live, atomic=True)
+            if self.model_indexed:
+                model_index.rebuild(live)
 
     async def sync_all_sites(self):
         import asyncio
         await asyncio.to_thread(self._load_all_prices)
 
-    def _load_all_prices(self):
-        xlsx_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xlsx")))
+    def _load_all_prices(self, stop=None):
+        _check_stop(stop)
+        xlsx_files, cms_files = [], {}
+        for path in sorted(glob.glob(os.path.join(PRICES_DIR, "*.[xX][lL][sS][xmXM]"))):
+            name = os.path.basename(path)
+            if name.startswith("~$"):
+                continue
+            try:
+                site = cms_price.identify(path)
+            except Exception:
+                # Keep unreadable workbooks in their supplier's failure path.
+                if re.match(r"^cms[ _-]+price", name, re.I):
+                    site = cms_price.CMS
+                elif re.search(r"копос|kopos", name, re.I):
+                    site = cms_price.KOPOS
+                else:
+                    site = None
+            if name.lower().endswith(".xlsm") and site != cms_price.HAGER:
+                logger.warning("Пропущено невідомий формат XLSM: %s", name)
+                continue
+            if site == cms_price.QUOTE:
+                logger.warning("Пропущено комерційну пропозицію CVIT: %s", name)
+            elif site:
+                cms_files.setdefault(site, []).append(path)
+            elif not re.match(r"^cms[ _-]+price", name, re.I):
+                xlsx_files.append(path)
         xml_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xml")))
+        xls_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.xls")))
+        json_files = sorted(glob.glob(os.path.join(PRICES_DIR, "*.json")))
         has_megatech = bool(self.megatech_key)
-        if not xlsx_files and not xml_files and not has_megatech:
+        if not cms_files and not xlsx_files and not xml_files and not xls_files and not json_files and not has_megatech and not brain_api.configured():
             raise RuntimeError(
                 f"Немає джерел: покладіть .xlsx/.xml у '{PRICES_DIR}' "
                 f"або додайте MEGATECH_API_KEY у .env"
             )
-        conn = self._connect()
-        conn.execute("DELETE FROM products")
-        conn.commit()
-        conn.close()
-        total = 0
-        for filepath in xlsx_files:
-            total += self._load_brain_xlsx(filepath)
-        for filepath in xml_files:
-            total += self._load_xml(filepath)
+        from contextlib import closing
+        import copy
+        import tempfile
+        jobs = [("Brain", "_load_brain_xlsx", f) for f in xlsx_files]
+        jobs += [(site, "_load_cms", (site, paths)) for site, paths in cms_files.items()]
+        jobs += [(self._xml_site(f), "_load_xml", f) for f in xml_files]
+        if xls_files:
+            jobs.append(("Neoservice", "_load_neo", xls_files))
+        if json_files:
+            jobs.append(("Infotech", "_load_infotech", json_files))
         if has_megatech:
-            total += self._load_megatech_api()
-        print(f"Синхронізація завершена! Усього товарів у базі: {total}")
+            jobs.append(("Megatech", "_load_megatech_api", None))
+        failures = []
+        fields = "sku,name,site_name,price,in_stock,url,characteristics,category"
+        batches = {}
+        with tempfile.TemporaryDirectory() as td:
+            self.brain_status = ""
+            if brain_api.configured():
+                self.brain_status = "оновлюється"
+                stage = copy.copy(self)
+                stage._stage = os.path.join(td, "brain.db")
+                with closing(self._connect()) as live:
+                    previous = live.execute("SELECT count(*) FROM products WHERE site_name='Brain'").fetchone()[0]
+                try:
+                    stage._init_db()
+                    count = stage._load_brain_api(stop)
+                    if not count or count < previous * 0.7:
+                        raise brain_api.BrainError("Підозріло малий каталог")
+                except SyncStopped:
+                    raise
+                except Exception as exc:
+                    _check_stop(stop)
+                    reason = str(exc) if isinstance(exc, brain_api.BrainError) else "Помилка імпорту"
+                    logger.warning("Brain API: %s", reason)
+                    if previous:
+                        # Excel uses a different price column. Do not overwrite live prices on outage.
+                        jobs = [job for job in jobs if job[0] != "Brain"]
+                        failures.append("Brain")
+                        self.brain_status = "попередні дані · " + reason
+                    else:
+                        self.brain_status = "API недоступний · " + reason
+                        if not xlsx_files:
+                            failures.append("Brain")
+                else:
+                    jobs = [job for job in jobs if job[0] != "Brain"]
+                    batches["Brain"] = [stage._stage]
+            for i,(group,method,arg) in enumerate(jobs):
+                _check_stop(stop)
+                stage = copy.copy(self)
+                stage._stage = os.path.join(td, str(i)+".db")
+                try:
+                    stage._init_db()
+                    load = getattr(stage, method)
+                    count = load() if arg is None else load(arg)
+                    if not count:
+                        raise ValueError("порожній прайс")
+                    with closing(stage._connect()) as check:
+                        valid = check.execute(
+                            "SELECT max(price), min(price) FROM products"
+                        ).fetchone()
+                        if not valid[0] or not math.isfinite(valid[0]) or valid[1] < 0:
+                            raise ValueError("Прайс без коректних цін")
+                    batches.setdefault(group, []).append(stage._stage)
+                except Exception:
+                    logger.exception("Не вдалося оновити %s",group)
+                    failures.append(group)
+            _check_stop(stop)
+            # Avoid incomplete replacement when a supplier spans multiple files.
+            with closing(self._connect()) as live, live:
+                live.execute("BEGIN IMMEDIATE")
+                replaced = set()
+                for group, paths in batches.items():
+                    if group in failures:
+                        continue
+                    for path in paths:
+                        with closing(sqlite3.connect(path)) as source:
+                            sites = {r[0] for r in source.execute("SELECT DISTINCT site_name FROM products")}
+                            for site in sites - replaced:
+                                live.execute("DELETE FROM products WHERE site_name=?", (site,))
+                            replaced.update(sites)
+                            live.executemany(f"INSERT INTO products({fields}) VALUES(?,?,?,?,?,?,?,?)",
+                                             source.execute(f"SELECT {fields} FROM products"))
+                if replaced:
+                    # Retire the former CVIT quote feed, including its shared catalog copy.
+                    live.execute("DELETE FROM products WHERE site_name='CMS КП'")
+                    self._reindex(live)
+                    if self.pg_catalog:
+                        from crm import catalog_store
+                        catalog_store.update(live, replaced | {"CMS КП"})
+        if not replaced:
+            raise RuntimeError("Не оновлено жодного прайсу. Збережено попередні ціни.")
+        if "Brain" in replaced:
+            self.brain_status = ("API" if self.brain_status == "оновлюється"
+                                 else "Excel" + (" · " + self.brain_status if self.brain_status else ""))
+        self.refreshed_sites = replaced
+        return sorted(set(failures))
+
+    def _load_cms(self, source):
+        from contextlib import closing
+        site, paths = source
+        rows = cms_price.parse(max(paths, key=cms_price.version), site)
+        with closing(self._connect()) as conn, conn:
+            conn.executemany(
+                "INSERT INTO products(sku,name,site_name,price,in_stock,url,characteristics,category) "
+                "VALUES(?,?,?,?,?,?,?,?)", rows)
+        return len(rows)
+
+    def _load_neo(self, xls_files):
+        """Прайс Neoservice (.xls). Якщо файлів кілька — лише найсвіжіший."""
+        import neo_price
+        try:
+            neo = [f for f in xls_files if neo_price.is_neo(f)]
+        except Exception as e:
+            print(f"Neoservice: не вдалося прочитати .xls ({e}). Встановіть: pip install xlrd")
+            return 0
+        for f in xls_files:
+            if f not in neo:
+                print(f"Пропускаю {os.path.basename(f)}: невідомий формат .xls")
+        path = neo_price.newest(neo)
+        if not path:
+            return 0
+        print(f"Завантажую {path.name} (Neoservice, Excel)...")
+        try:
+            data = neo_price.parse(path)
+        except Exception as e:
+            logger.error("Neoservice: %s", e)
+            print(f"Neoservice: помилка — {e}")
+            return 0
+        conn = self._connect()
+        try:
+            conn.executemany(
+                "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                data["rows"],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        print(f"  Neoservice: {len(data['rows'])} товарів (прайс від {data['date']}, курс {data['rate']})")
+        return len(data["rows"])
+
+    def _load_infotech(self, json_files):
+        """Прайс Infotech (.json). Якщо файлів кілька — лише найсвіжіший."""
+        import infotech_price
+        found = [f for f in json_files if infotech_price.is_infotech(f)]
+        for f in json_files:
+            if f not in found:
+                print(f"Пропускаю {os.path.basename(f)}: невідомий формат .json")
+        path = infotech_price.newest(found)
+        if not path:
+            return 0
+        print(f"Завантажую {path.name} (Infotech, JSON)...")
+        try:
+            data = infotech_price.parse(path)
+        except Exception as e:
+            logger.error("Infotech: %s", e)
+            print(f"Infotech: помилка — {e}")
+            return 0
+        conn = self._connect()
+        try:
+            conn.executemany(
+                "INSERT INTO products (sku,name,site_name,price,in_stock,url,characteristics,category) VALUES (?,?,?,?,?,?,?,?)",
+                data["rows"],
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        extra = f", ціни поділено на {data['divisor']:g}" if data["divisor"] != 1 else ""
+        print(f"  Infotech: {len(data['rows'])} товарів (прайс від {data['date']}{extra})")
+        return len(data["rows"])
 
     def _load_megatech_api(self):
         """Завантаження каталогу Мегатек (Odoo API)."""
@@ -203,12 +454,10 @@ class PartnerSyncEngine:
                 name = name[6:].strip()
             if not name:
                 continue
-            try:
-                price = float(row.get("price") or 0)
-            except (TypeError, ValueError):
-                price = 0.0
-            stock_raw = str(prod.get("total_available") or "")
-            stock = avail_map.get(stock_raw, stock_raw or "—")
+            price = _supplier_price(row.get("price"))
+            available = prod.get("total_available")
+            stock_raw = str(available if available is not None else "").strip()
+            stock = avail_map.get(stock_raw) or (_supplier_stock(stock_raw) if stock_raw else "—")
             # кількість на складі Київ, якщо є
             wh = prod.get("warehouse") or {}
             if isinstance(wh, dict) and wh.get("kyiv_available_qty") is not None:
@@ -229,7 +478,8 @@ class PartnerSyncEngine:
                 chars_parts.append(desc[:300])
             if specs:
                 chars_parts.append(specs[:500])
-            chars = " | ".join(chars_parts)
+            chars = model_index.with_models(" | ".join(chars_parts), article,
+                                           (prod.get(k) for k in ("model", "mpn", "vendorCode", "partNumber")))
             # URL: перше зображення або порожньо (прямого лінка на товар у API немає)
             url = ""
             images = prod.get("image") or []
@@ -255,16 +505,26 @@ class PartnerSyncEngine:
         print(f"Мегатек: завантажено {len(batch)} товарів")
         return len(batch)
 
+    def _load_brain_api(self, stop=None):
+        from contextlib import closing
+        count = 0
+        with closing(self._connect()) as conn, conn, brain_api.Catalog() as api:
+            for rows in api.pages():
+                _check_stop(stop)
+                conn.executemany(
+                    "INSERT INTO products(sku,name,site_name,price,in_stock,url,characteristics,category) "
+                    "VALUES(?,?,?,?,?,?,?,?)", rows)
+                count += len(rows)
+                _check_stop(stop)
+        return count
+
     def _load_brain_xlsx(self, filepath):
         filename = os.path.basename(filepath)
         print(f"Завантажую {filename} (Brain, Excel)...")
         conn = self._connect()
-        wb = openpyxl.load_workbook(filepath, read_only=True)
+        wb = openpyxl.load_workbook(filepath, read_only=True, data_only=True)
         ws = wb.active
-        try:
-            ws.reset_dimensions = True
-        except Exception:
-            pass
+        ws.reset_dimensions()
 
         # Реальні колонки Brain прайсу
         COL = {
@@ -287,13 +547,9 @@ class PartnerSyncEngine:
                 article = str(row[COL["article"]] or "").strip()
                 retail = row[COL["retail"]]
                 price_usd = row[COL["price_usd"]]
-                try:
-                    price = float(retail) if retail else 0.0
-                except (ValueError, TypeError):
-                    price = 0.0
+                price = _supplier_price(retail)
                 url = str(row[COL["url"]] or "").strip()
-                available = str(row[COL["available"]] or "0").strip()
-                stock = "В наявності" if available not in ("0", "", "none", "None") else "Під замовлення"
+                stock = _supplier_stock(row[COL["available"]])
                 cat = str(row[COL["category"]] or "").strip()
                 class_name = str(row[COL["class_name"]] or "").strip()
                 category = class_name or cat
@@ -347,10 +603,43 @@ class PartnerSyncEngine:
             tag = child.tag.lower().split("}")[-1]
             if tag in aliases and tag not in found:
                 found[tag] = (child.text or "").strip()
+        # In Viatec exports <price> is USD when a UAH column is present.
+        if field == "price" and ("price_uah" in found or "priceuah" in found):
+            return found.get("price_uah") or found.get("priceuah") or ""
         for a in aliases:
             if a in found and found[a]:
                 return found[a]
         return ""
+
+    @staticmethod
+    def _xml_site(filepath):
+        low = os.path.basename(filepath).lower()
+        if "video" in low or "nagliad" in low:
+            return "Viatec Video"
+        return "Viatec Energy" if "energo" in low else "Viatec"
+
+    # Read only designated identifiers, never descriptions or compatibility lists.
+    MODEL_LABELS = frozenset({
+        "model", "mpn", "vendorcode", "partnumber", "manufacturercode",
+        "manufacturerpartnumber", "модель", "артикулвиробника", "кодвиробника",
+        "модельвиробника", "артикулпроизводителя", "кодпроизводителя",
+    })
+
+    @classmethod
+    def _xml_models(cls, product):
+        def key(label):
+            return re.sub(r"[\s_.-]+", "", label.split("}")[-1].casefold())
+
+        for label, value in product.attrib.items():
+            if key(label) in cls.MODEL_LABELS:
+                yield value
+        for child in product:
+            tag = key(child.tag)
+            if tag in cls.MODEL_LABELS or tag in {"article", "sku", "articul"}:
+                yield child.text or child.get("value")
+            elif tag in {"param", "parameter", "property"}:
+                if key(child.get("name", "")) in cls.MODEL_LABELS:
+                    yield (child.text or "").strip() or child.get("value")
 
     def _load_xml(self, filepath):
         filename = os.path.basename(filepath)
@@ -376,14 +665,7 @@ class PartnerSyncEngine:
             print(f"  !!! Немає товарів у {filename}")
             return 0
 
-        low = filename.lower()
-        if "video" in low or "nagliad" in low:
-            site = "Viatec Video"
-        elif "energo" in low:
-            site = "Viatec Energy"
-        else:
-            site = "Viatec"
-
+        site = self._xml_site(filepath)
         conn = self._connect()
         total = 0
         batch = []
@@ -394,18 +676,9 @@ class PartnerSyncEngine:
                 if not name:
                     continue
                 price_raw = self._find_field(p, "price")
-                try:
-                    price = float(price_raw.replace(",", ".")) if price_raw else 0.0
-                except (ValueError, AttributeError):
-                    price = 0.0
+                price = _supplier_price(price_raw)
                 url = self._find_field(p, "url")
-                stock_raw = self._find_field(p, "stock").lower()
-                if stock_raw in ("yes", "true", "1", "+"):
-                    stock = "В наявності"
-                elif stock_raw == "few":
-                    stock = "Закінчується"
-                else:
-                    stock = "Під замовлення"
+                stock = _supplier_stock(self._find_field(p, "stock") or p.get("available"))
                 brand = self._find_field(p, "brand")
                 warranty = self._find_field(p, "warranty")
                 cat_id = self._find_field(p, "category_id")
@@ -417,7 +690,8 @@ class PartnerSyncEngine:
                     chars_parts.append(f"Гарантія: {warranty} міс")
                 if usd_rate:
                     chars_parts.append(f"Курс USD: {usd_rate}")
-                batch.append((code, name, site, price, stock, url, "; ".join(chars_parts), category))
+                chars = model_index.with_models("; ".join(chars_parts), code, self._xml_models(p))
+                batch.append((code, name, site, price, stock, url, chars, category))
             except Exception as e:
                 logger.warning(f"Пропущено: {e}")
             if len(batch) >= 1000:
@@ -448,29 +722,32 @@ class PartnerSyncEngine:
                 return w[:-len(suf)]
         return w
 
+    # Bare model numbers and resolutions (4K, 8K) are search terms.
+    _budget_re = re.compile(
+        r"(?<!\w)(?P<label>до|за|бюджет|ціна|не\s+дорожче)?\s*"
+        r"(?P<amount>\d+(?:[.,]\d+)?)"
+        r"(?:\s*(?P<unit>тисяч[іи]?|тис\.?|k|к))?"
+        r"(?:\s*(?P<currency>грн|гривень|гривні|uah))?(?!\w)", re.I
+    )
+
+    def _budget_match(self, query):
+        for match in self._budget_re.finditer(query):
+            if (match["label"] or match["currency"] or
+                    (match["unit"] or "").lower().startswith("тис")):
+                return match
+        return None
+
     def _parse_budget(self, query):
-        q = query.lower().replace(",", ".")
-        m = re.search(r"(\d+(?:\.\d+)?)\s*(тис\.?|тисяч[іи]?|k|к)\b", q)
-        if m:
-            return float(m.group(1)) * 1000
-        m = re.search(r"(?:до|бюджет|ціна|за)\s*(\d{4,6})\b", q)
-        if m:
-            return float(m.group(1))
-        m = re.search(r"\b(\d{5,6})\b", q)
-        if m:
-            return float(m.group(1))
-        return 0
+        match = self._budget_match(query)
+        if not match:
+            return 0
+        return float(match["amount"].replace(",", ".")) * (1000 if match["unit"] else 1)
 
     def _strip_budget_words(self, query):
-        q = re.sub(
-            r"\d+(?:[.,]\d+)?\s*(тис\.?|тисяч[іи]?|k|к)\s*(грн|гривень|uah)?",
-            " ", query, flags=re.I,
-        )
-        q = re.sub(
-            r"\b(до|за|бюджет|ціна|не\s+дорожче|грн|гривень|гривні|uah|\d{4,6})\b",
-            " ", q, flags=re.I,
-        )
-        return " ".join(q.split())
+        match = self._budget_match(query)
+        if not match:
+            return query.strip()
+        return " ".join((query[:match.start()] + " " + query[match.end():]).split())
 
     def _detect_category_filters(self, query):
         q = query.lower()
@@ -480,32 +757,109 @@ class PartnerSyncEngine:
                     return cat_frags
         return []
 
-    def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False):
-        query = query.strip()
+    def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False, stock_filter=""):
+        query = (query or "").strip()
         if not query:
             return []
-
         budget = self._parse_budget(query)
-        if budget and price_max <= 0:
-            price_max = int(budget * 1.15)
-        if budget and price_min <= 0:
-            price_min = int(budget * 0.4)
-
         clean = self._strip_budget_words(query) or query
         words = [w for w in clean.split() if len(w) >= 2] or [clean]
 
         conn = self._connect()
         cursor = conn.cursor()
 
+        if budget and price_max <= 0:
+            price_max = (budget if re.search(r"\b(?:до|не\s+дорожче)\s*\d", query, re.I) else budget * 1.15)
+
+        filters, values = [], []
+        if site and site.strip():
+            filters.append("PYLOWER(site_name) = ?")
+            values.append(site.strip().lower())
+        if stock_filter:
+            conn.create_function("STOCK_STATE", 1, catalog_search.stock_state)
+            filters.append("STOCK_STATE(in_stock) = ?")
+            values.append(stock_filter)
+        if in_stock_only:
+            conn.create_function("STOCK_RANK", 1, _stock_rank)
+            filters.append("STOCK_RANK(in_stock) > 0")
+        for op, price in ((">=", price_min), ("<=", price_max)):
+            if price > 0:
+                filters.append(f"price {op} ?")
+                values.append(price)
+        suffix = "".join(f" AND {condition}" for condition in filters)
+
+        # Supplier SKUs can differ even when the manufacturer's model is identical.
+        model = model_index.model_code(query)
+        if model:
+            rows = model_index.find(conn, model, suffix, values, query, limit,
+                                    getattr(self, "model_indexed", False))
+            if rows:
+                conn.close()
+                return [r[:7] for r in rows]
+
+        sku_match = "sku = ? COLLATE NOCASE" if query.isascii() else "PYLOWER(sku)=?"
+        if getattr(self, "fts", False) and not query.lower().isascii() and "\x00" not in query:
+            sku_match = "sku GLOB '*[^ -~]*' AND PYLOWER(sku)=?"
         cursor.execute(
             "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-            "FROM products WHERE PYLOWER(sku)=PYLOWER(?) LIMIT ?",
-            (query, limit),
+            "FROM products WHERE " + sku_match + suffix + " LIMIT ?",
+            (query.lower(), *values, limit),
         )
         rows = cursor.fetchall()
         if rows:
             conn.close()
             return [r[:7] for r in rows]
+
+        # Match model codes across supplier-specific spaces and dashes.
+        code = re.sub(r"[\s‐‑–—-]+", "", clean).lower()
+        if len(code) >= 4 and (len(code) < 5 or not code.isascii() or code.isdigit() or budget) and any(c.isdigit() for c in code) and code.isalnum():
+            def compact(value):
+                return re.sub(r"[\s‐‑–—-]+", "", (value or "").lower())
+
+            conn.create_function("MODEL_KEY", 1, compact)
+            # Use the trigram index only as a prefilter. Keep the original
+            # separator and exact SKU rules, including after a manual import.
+            prefix, params = "", []
+            if code.isascii() and getattr(self, "model_indexed", False):
+                if not conn.in_transaction:
+                    conn.execute("BEGIN")
+                if not conn.execute("SELECT 1 FROM model_dirty").fetchone():
+                    prefix = "id IN (SELECT rowid FROM model_codes WHERE model_codes MATCH ?) AND "
+                    params.append('"' + code + '"')
+            match = "MODEL_KEY(sku)=?"
+            params.append(code)
+            if code.isdigit() and len(code) in (8, 13):
+                match = "(" + match + " OR (site_name IN (?,?) AND characteristics LIKE ?))"
+                params.extend([cms_price.HAGER, cms_price.KOPOS, "%; EAN: " + code])
+            rows = cursor.execute(
+                "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                "FROM products WHERE " + prefix + match + suffix + " LIMIT ?",
+                (*params, *values, limit),
+            ).fetchall()
+            if rows:
+                conn.close()
+                return [r[:7] for r in rows]
+
+        if getattr(self, "fts", False):
+            q_low = query.lower()
+            neg = [n for key, words in NEGATIVE_NAME_HINTS.items() if key in q_low for n in words]
+            try:
+                # Rank and hydrate from the same catalog even during a sync.
+                if not conn.in_transaction:
+                    conn.execute("BEGIN")
+                return catalog_search.search(
+                    conn, clean, limit=limit, price_min=price_min, price_max=price_max, site=site,
+                    in_stock_only=in_stock_only, soft=soft, stock_filter=stock_filter,
+                    cat_frags=self._detect_category_filters(query), negative=neg)
+            except Exception as e:  # індекс зіпсований/недоступний — старий пошук
+                logger.warning("Швидкий пошук недоступний, використовую старий: %s", e)
+
+            finally:
+                conn.close()
+            conn = self._connect()
+            cursor = conn.cursor()
+            conn.create_function("STOCK_STATE", 1, catalog_search.stock_state)
+            conn.create_function("STOCK_RANK", 1, _stock_rank)
 
         stems = [s for s in (self._stem(w) for w in words) if len(s) >= 2]
         if not stems:
@@ -526,12 +880,8 @@ class PartnerSyncEngine:
             where += f" AND ({cat_where})"
             params.extend([f"%{c}%" for c in cat_frags])
 
-        if price_min > 0:
-            where += " AND price >= ?"
-            params.append(price_min)
-        if price_max > 0:
-            where += " AND price <= ?"
-            params.append(price_max)
+        where += suffix
+        params.extend(values)
 
         cursor.execute(
             f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
@@ -547,12 +897,8 @@ class PartnerSyncEngine:
             # Назва має починатися з першого stem (Відеокарта..., Ноутбук...)
             where2 += " AND PYLOWER(name) LIKE PYLOWER(?)"
             params2.append(stems[0] + "%")
-            if price_min > 0:
-                where2 += " AND price >= ?"
-                params2.append(price_min)
-            if price_max > 0:
-                where2 += " AND price <= ?"
-                params2.append(price_max)
+            where2 += suffix
+            params2.extend(values)
             cursor.execute(
                 f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
                 f"FROM products WHERE {where2} LIMIT ?",
@@ -570,20 +916,11 @@ class PartnerSyncEngine:
                 neg_words.extend(words_neg)
 
         scored = []
-        site_filter = (site or "").strip().lower()
         for r in raw:
             sku, name, site_name, price, stock, url, chars, category = r
             name_low = (name or "").lower()
             cat_low = (category or "").lower()
             stock_s = stock or ""
-
-            if site_filter and site_filter not in (site_name or "").lower():
-                continue
-            if in_stock_only:
-                sl = stock_s.lower()
-                if not ("наявност" in sl or "закінч" in sl or "10+" in sl or "50+" in sl):
-                    if not (sl.startswith("в наявності") or "available" in sl):
-                        continue
 
             # Жорстко відсікаємо аксесуари по назві
             if neg_words and any(n in name_low for n in neg_words):
@@ -597,10 +934,7 @@ class PartnerSyncEngine:
                     score -= 20
             if stems and name_low.startswith(stems[0][:4]):
                 score += 15
-            if "наявност" in stock_s.lower():
-                score += 6
-            elif "закінч" in stock_s.lower():
-                score += 2
+            score += _stock_rank(stock_s)
             if not price or price <= 0:
                 score -= 50
             if any(k in q_low for k in ("відеокарт", "видеокарт")) and price and price < 1500:
@@ -625,23 +959,28 @@ class PartnerSyncEngine:
 
     def get_product(self, sku: str = "", name: str = "", site: str = ""):
         """Повна картка товару за артикулом або назвою."""
-        conn = self._connect()
-        row = None
-        if sku:
-            row = conn.execute(
-                "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category "
-                "FROM products WHERE PYLOWER(sku)=PYLOWER(?) LIMIT 1",
-                (sku,),
-            ).fetchone()
-        if not row and name:
-            params = [name]
-            sql = "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category FROM products WHERE name=?"
-            if site:
-                sql += " AND site_name=?"
-                params.append(site)
-            sql += " LIMIT 1"
-            row = conn.execute(sql, params).fetchone()
-        conn.close()
+        if self.pg_catalog:
+            from crm import catalog_store
+            row = catalog_store.product(sku, name, site)
+        else:
+            conn = self._connect()
+            row = None
+            if sku:
+                row = conn.execute(
+                    "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category "
+                    "FROM products WHERE PYLOWER(sku)=PYLOWER(?) "
+                    "AND (? = '' OR PYLOWER(site_name)=PYLOWER(?)) LIMIT 1",
+                    (sku, site or "", site or ""),
+                ).fetchone()
+            if not row and name:
+                params = [name]
+                sql = "SELECT id,sku,name,site_name,price,in_stock,url,characteristics,category FROM products WHERE name=?"
+                if site:
+                    sql += " AND site_name=?"
+                    params.append(site)
+                sql += " LIMIT 1"
+                row = conn.execute(sql, params).fetchone()
+            conn.close()
         if not row:
             return None
         return {
@@ -659,23 +998,29 @@ class PartnerSyncEngine:
 
     def list_nomenclature(self, q: str = "", site: str = None, limit: int = 50, offset: int = 0):
         """Пагінований перегляд номенклатури (каталог з БД)."""
-        conn = self._connect()
-        where = ["1=1"]
-        params = []
-        if q:
-            where.append("(PYLOWER(name) LIKE PYLOWER(?) OR PYLOWER(IFNULL(sku,'')) LIKE PYLOWER(?))")
-            params.extend([f"%{q}%", f"%{q}%"])
-        if site:
-            where.append("PYLOWER(site_name) LIKE PYLOWER(?)")
-            params.append(f"%{site}%")
-        wsql = " AND ".join(where)
-        total = conn.execute(f"SELECT COUNT(*) FROM products WHERE {wsql}", params).fetchone()[0]
-        rows = conn.execute(
-            f"SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
-            f"FROM products WHERE {wsql} ORDER BY name LIMIT ? OFFSET ?",
-            (*params, limit, offset),
-        ).fetchall()
-        conn.close()
+        if self.pg_catalog:
+            from crm import catalog_store
+            total, rows = catalog_store.browse(q, site, limit, offset)
+        else:
+            conn = self._connect()
+            where, params = [], []
+            if site:
+                where.append("PYLOWER(site_name) LIKE ?")
+                params.append(f"%{site.lower()}%")
+            if q:
+                where.append("(PYLOWER(name) LIKE ? OR PYLOWER(sku) LIKE ?)")
+                params.extend([f"%{q.lower()}%"] * 2)
+            clause = " WHERE " + " AND ".join(where) if where else ""
+            try:
+                conn.execute("BEGIN")
+                total = conn.execute("SELECT COUNT(*) FROM products" + clause, params).fetchone()[0]
+                rows = conn.execute(
+                    "SELECT sku,name,site_name,price,in_stock,url,characteristics,category "
+                    "FROM products" + clause + " ORDER BY name LIMIT ? OFFSET ?",
+                    (*params, limit, offset),
+                ).fetchall() if offset < total else []
+            finally:
+                conn.close()
         items = []
         for r in rows:
             items.append({

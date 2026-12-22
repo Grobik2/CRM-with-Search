@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="uk">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Проєкти · CVIT</title>
+    <link rel="stylesheet" href="/crm/static/pages.css" />
+    <link rel="stylesheet" href="/crm/static/shell.css" />
+    <link rel="stylesheet" href="/crm/static/theme.css" />
+    <script src="/crm/static/theme.js"></script>
+    <script defer src="/crm/static/shell.js"></script>
+    <style>
+      main {
+        max-width: 1250px;
+        margin: auto;
+        padding: 30px 3% 110px;
+      }
+      h1,
+      h2,
+      h3,
+      p {
+        margin: 0 0 12px;
+      }
+      h1 {
+        letter-spacing: -1px;
+      }
+      h2 {
+        font-size: 19px;
+      }
+      a {
+        color: var(--link);
+      }
+      button,
+      a {
+        cursor: pointer;
+      }
+      .row,
+      .actions,
+      .tiles {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .actions {
+        margin-bottom: 16px;
+      }
+      .actions input,
+      .actions select {
+        flex: 1 1 145px;
+        min-width: 0;
+      }
+      button,
+      .action {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+        padding: 10px 14px;
+        color: var(--ink);
+        font: inherit;
+        font-weight: 600;
+        text-decoration: none;
+      }
+      button:hover,
+      .action:hover,
+      .active {
+        color: var(--link);
+        border-color: var(--link);
+        background: var(--selection);
+      }
+      .primary {
+        background: #235fcd;
+        color: white;
+        border-color: transparent;
+      }
+      .tiles {
+        margin: 20px 0;
+        align-items: stretch;
+      }
+      .tile {
+        flex: 1 1 130px;
+      }
+      .tile,
+      .panel {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+        border-radius: 14px;
+        padding: 18px;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .panel {
+        margin: 12px 0;
+      }
+      .tile strong {
+        display: block;
+        font-size: 23px;
+        letter-spacing: -0.6px;
+      }
+      small,
+      .muted,
+      label {
+        color: var(--secondary);
+      }
+      label {
+        display: block;
+        margin: 8px 0;
+      }
+      label input,
+      label select {
+        margin-top: 5px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(205px, 100%), 1fr));
+        gap: 10px;
+      }
+      .line {
+        border-top: 1px solid var(--edge);
+        padding: 14px 0;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .line:first-child {
+        border: 0;
+      }
+      .line:last-child {
+        padding-bottom: 0;
+      }
+      .line strong {
+        flex: 1 1 170px;
+      }
+      .line small {
+        display: block;
+        font-weight: 400;
+      }
+      .badge {
+        padding: 5px 10px;
+        color: var(--link);
+        background: var(--selection);
+        border-radius: 8px;
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      #error {
+        color: var(--danger);
+        position: sticky;
+        top: 0;
+        background: var(--canvas);
+        z-index: 5;
+      }
+      #error:not(:empty) {
+        padding: 14px;
+      }
+      dialog {
+        background: var(--surface);
+        color: var(--ink);
+        width: min(92vw, 590px);
+        border: 1px solid var(--edge);
+        border-radius: 15px;
+      }
+      dialog::backdrop {
+        background: #06112799;
+      }
+      video {
+        max-width: 100%;
+      }
+      #chart {
+        width: 100%;
+        max-height: 200px;
+      }
+      input[type="checkbox"] {
+        width: auto;
+      }
+      textarea {
+        min-height: 105px;
+      }
+      @media (max-width: 650px) {
+        main {
+          padding: 18px 12px 100px;
+        }
+        .panel,
+        .tile {
+          padding: 12px;
+        }
+        .tile strong {
+          font-size: 19px;
+        }
+        .line {
+          gap: 8px;
+        }
+        button,
+        .action {
+          padding: 9px 10px;
+        }
+        .actions {
+          gap: 6px;
+        }
+        .actions button {
+          flex: auto;
+        }
+      }
+      #thread {
+        height: clamp(240px, 46dvh, 650px);
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 8px;
+        overflow-anchor: none;
+      }
+      #thread article {
+        background: var(--selection);
+        border-radius: 14px 14px 14px 3px;
+        padding: 10px 14px;
+        margin: 8px 0;
+        width: fit-content;
+        max-width: 86%;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      #thread article.mine {
+        background: #235fcd;
+        color: white;
+        margin-left: auto;
+        border-radius: 14px 14px 3px 14px;
+      }
+      #thread small {
+        display: block;
+        color: inherit;
+        opacity: 0.85;
+        margin-bottom: 5px;
+      }
+      #compose {
+        display: flex;
+        align-items: end;
+        gap: 8px;
+        margin-top: 12px;
+      }
+      #compose textarea {
+        min-height: 54px;
+        flex: 1;
+        min-width: 0;
+        resize: vertical;
+      }
+      #rooms {
+        width: 100%;
+        max-width: 100%;
+      }
+      .msg-tools {
+        display: flex;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-top: 6px;
+      }
+      .msg-tools button {
+        font-size: 12px;
+        padding: 4px 6px;
+      }
+      #controls {
+        margin-top: 10px;
+      }
+      #share {
+        overflow-wrap: anywhere;
+      }
+      .messenger main {
+        padding: 16px;
+        max-width: 1680px;
+      }
+      .messenger main > .row,
+      .messenger #tabs,
+      .messenger [hidden],
+      #backChat {
+        display: none !important;
+      }
+      .messenger #screen > .panel {
+        display: grid;
+        grid-template-columns: clamp(315px, 26vw, 395px) minmax(0, 1fr);
+        height: calc(100dvh - 32px);
+        margin: 0;
+        padding: 0;
+        overflow: hidden;
+        box-shadow: 0 10px 36px #06163210;
+      }
+      #directory,
+      #conversation {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        min-height: 0;
+      }
+      #directory {
+        border-right: 1px solid var(--edge);
+        padding: 16px 10px 4px;
+      }
+      #directory .row {
+        padding: 0 6px 14px;
+      }
+      #directory h2 {
+        margin: 0;
+        font-size: 24px;
+      }
+      #newGroup {
+        background: #2464df;
+        color: white;
+        border: 0;
+        font-size: 14px;
+      }
+      #roomQuery {
+        width: 100%;
+        border-radius: 12px;
+        padding: 11px 14px;
+      }
+      #filters {
+        display: flex;
+        gap: 2px;
+        margin: 12px 0;
+      }
+      #filters button,
+      .entry button,
+      #chatHead button {
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+      }
+      #filters button {
+        padding: 8px 6px;
+        color: var(--secondary);
+        font-size: 13px;
+        flex: auto;
+      }
+      #filters .active {
+        background: var(--selection);
+        color: var(--link);
+      }
+      #roomList {
+        overflow: auto;
+        flex: 1;
+      }
+      .entry,
+      .entry button[data-room],
+      #roomName,
+      #chatHead {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+      .entry {
+        gap: 0;
+        border-radius: 13px;
+        margin-bottom: 3px;
+      }
+      .entry:hover {
+        background: #618cdf14;
+      }
+      .entry.selected {
+        background: var(--selection);
+        box-shadow: inset 3px 0 #468bff;
+      }
+      .entry button[data-room] {
+        flex: 1;
+        padding: 13px 0 13px 10px;
+        text-align: left;
+      }
+      .entry button[data-fav] {
+        padding: 8px 6px;
+        color: var(--link);
+        font-size: 17px;
+      }
+      .face {
+        display: grid;
+        place-items: center;
+        border-radius: 15px;
+        background: #215dcc;
+        color: white;
+        font-weight: 700;
+        font-size: 15px;
+        width: 42px;
+        height: 42px;
+        flex: none;
+        overflow: hidden;
+      }
+      .face.dm {
+        background: #107e78;
+        border-radius: 50%;
+      }
+      .face.project {
+        background: #7350b4;
+        font-size: 22px;
+      }
+      .face.group {
+        background: #698cf32b;
+        font-size: 20px;
+      }
+      .summary,
+      #roomName,
+      #roomName > div {
+        flex: 1;
+        min-width: 0;
+      }
+      .summary b,
+      .summary small,
+      #roomName b,
+      #roomName small {
+        display: block;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .summary b {
+        font-size: 14px;
+      }
+      .summary small,
+      #roomName small {
+        font-size: 13px;
+        font-weight: 400;
+        margin-top: 4px;
+      }
+      .meta {
+        display: grid;
+        justify-items: end;
+        gap: 4px;
+        font-size: 13px;
+      }
+      .meta i {
+        background: #2669e5;
+        font: 600 12px system-ui;
+        color: white;
+        padding: 2px 7px;
+        border-radius: 20px;
+      }
+      #chatHead {
+        padding: 14px 18px;
+        border-bottom: 1px solid var(--edge);
+      }
+      #chatInfo,
+      #pin:not(:empty) {
+        padding: 12px 18px;
+        overflow: auto;
+        max-height: 30dvh;
+      }
+      #conversation #thread {
+        flex: 1;
+        min-height: 0;
+        height: auto;
+        padding: 16px 4%;
+        background: var(--canvas);
+        background-image: radial-gradient(#849bb218 1px, transparent 1px);
+        background-size: 18px 18px;
+      }
+      #thread article:not(.mine) {
+        background: var(--surface);
+        border: 1px solid var(--edge);
+      }
+      #thread article {
+        max-width: min(85%, 580px);
+        line-height: 1.5;
+        box-shadow: 0 2px 6px #0616320d;
+      }
+      .msg-tools button {
+        background: transparent;
+        color: inherit;
+        border-color: currentColor;
+        border-width: 0;
+        opacity: 0.88;
+      }
+      .msg-tools button:hover {
+        background: #8cb3ff42;
+      }
+      #conversation > .actions {
+        padding: 8px 16px 0;
+        margin: 0;
+      }
+      #conversation > .actions > * {
+        font-size: 13px;
+        padding: 6px 10px;
+        margin: 0;
+      }
+      #compose {
+        padding: 0 16px 12px;
+        align-items: center;
+      }
+      #compose textarea {
+        min-height: 44px;
+        height: 48px;
+        max-height: 20vh;
+      }
+      #filters {flex-wrap:wrap}
+      #chatReply:not([hidden]), #mentionMenu:not([hidden]) {
+        display:flex; align-items:center; gap:8px; margin:6px 16px;
+        padding:6px 10px; border-radius:10px; background:var(--selection);
+      }
+      #chatReply span {flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+      #mentionMenu {overflow:auto; max-height:18dvh; flex-wrap:wrap}
+      #mentionMenu button,#chatReply button {font-size:13px; padding:5px 9px}
+      .chat-quote {border-left:3px solid currentColor; padding:6px 10px; margin:5px 0 8px; background:#809ed02e; border-radius:5px; font-size:13px}
+      .mine .chat-quote {background:#ffffff22}
+      .chat-file {display:block; color:inherit; font-weight:600; margin-top:4px}
+      .chat-mention {color:var(--link); background:var(--selection); border-radius:6px; padding:2px 6px}
+      #thread .receipt {text-align:right; margin:4px 0 0; font-size:11px}
+      #thread .receipt:empty {display:none}
+      #conversation > .actions {flex-wrap:wrap}
+      #conversation > .actions > .action {cursor:pointer}
+      #chatStatus {
+        padding: 0 16px;
+      }
+      @media (max-width: 900px) {
+        .messenger main {
+          padding: 0;
+        }
+        .messenger #screen > .panel {
+          height: calc(100dvh - 68px - env(safe-area-inset-bottom));
+          border-radius: 0;
+          grid-template-columns: 100%;
+        }
+        .directory #conversation,
+        .messenger:not(.directory) #directory {
+          display: none;
+        }
+        #chatHead #backChat {
+          display: block !important;
+        }
+        #chatHead {
+          padding: 10px;
+          gap: 5px;
+        }
+        #compose {
+          padding: 0 8px 8px;
+        }
+        #compose textarea {
+          font-size: 16px;
+        }
+        #filters button {
+          padding: 7px 3px;
+        }
+      }
+    </style>
+    <link rel="stylesheet" href="/crm/static/estimate.css" />
+  </head>
+  <body>
+    <main>
+      <div class="row">
+        <h1>Проєкти</h1>
+        <button class="primary" id="create" hidden>＋ Новий проєкт</button>
+      </div>
+      <div id="tabs" class="actions"></div>
+      <div id="error" role="alert"></div>
+      <div id="screen">Завантаження…</div>
+      <dialog id="newEstimate" aria-labelledby="newEstimateTitle">
+        <form>
+          <h2 id="newEstimateTitle">Новий проєкт</h2>
+          <label>Назва проєкту<input name="name" autofocus required maxlength="160" placeholder="Наприклад, монтаж камер в офісі"></label>
+          <div class="est-fields">
+            <label>Транспорт, грн<input type="number" name="travel" min="0" max="1000000000" step="0.01" placeholder="0"></label>
+            <label>Інші витрати, грн<input type="number" name="expenses" min="0" max="1000000000" step="0.01" placeholder="0"></label>
+          </div>
+          <p class="muted">Товари й роботи можна додати в кошторисі після створення.</p>
+          <p role="alert"></p>
+          <div class="est-actions">
+            <button type="button">Скасувати</button>
+            <button type="submit" class="primary">Створити й відкрити</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog id="scan">
+        <form method="dialog"><button>Закрити</button></form>
+        <video playsinline muted></video>
+      </dialog>
+    </main>
+    <script src="/static/projects.js"></script>
+  </body>
+</html>

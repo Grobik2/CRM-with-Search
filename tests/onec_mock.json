@@ -1,0 +1,16 @@
+{
+  "Catalog_Номенклатура": [
+    {"Ref_Key": "11111111-0000-0000-0000-000000000001", "Code": "00-00000101", "Description": "Камера IP Hikvision DS-2CD1123G2-LIUF 2.8мм", "Артикул": "DS-2CD1123G2-LIUF", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "11111111-0000-0000-0000-000000000002", "Code": "00-00000102", "Description": "Комутатор Hikvision DS-3E2326P", "Артикул": "DS3E2326P", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "11111111-0000-0000-0000-000000000003", "Code": "00-00000103", "Description": "Жорсткий диск Seagate SkyHawk 4TB ST4000VX016", "Артикул": "", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "11111111-0000-0000-0000-000000000004", "Code": "00-00000104", "Description": "Кабель UTP cat.5e 305м", "Артикул": "UTP5E-305", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "11111111-0000-0000-0000-000000000005", "Code": "00-00000105", "Description": "Кабель UTP cat.5e 305м (сірий)", "Артикул": "UTP5E-305", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "11111111-0000-0000-0000-000000000006", "Code": "00-00000106", "Description": "Старий товар", "Артикул": "OLD-1", "IsFolder": false, "DeletionMark": true},
+    {"Ref_Key": "11111111-0000-0000-0000-000000000009", "Code": "00-00000009", "Description": "Відеонагляд", "IsFolder": true, "DeletionMark": false}
+  ],
+  "Catalog_Контрагенти": [
+    {"Ref_Key": "22222222-0000-0000-0000-000000000001", "Code": "00-0001", "Description": "ТОВ \"Пепко Україна\"", "КодЗаЄДРПОУ": "12345678", "ІПН": "", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "22222222-0000-0000-0000-000000000002", "Code": "00-0002", "Description": "ТОВ \"Віатек\"", "КодЗаЄДРПОУ": "87654321", "ІПН": "", "IsFolder": false, "DeletionMark": false},
+    {"Ref_Key": "22222222-0000-0000-0000-000000000003", "Code": "00-0003", "Description": "ФОП Іваненко Іван", "КодЗаЄДРПОУ": "", "ІПН": "1234567890", "IsFolder": false, "DeletionMark": false}
+  ]
+}
