@@ -839,6 +839,36 @@ health = {"backup": None, "error": None}
 
 
 backup_lock = threading.Lock()
+# Set only by the Railway launcher on small persistent volumes.
+small_volume = False
+
+
+def _rotate_small_volume(today, company):
+    from crm import recovery
+
+    # Count completed snapshots, not calendar days. Never prune a manual
+    # directory, a recovery attempt, a different tenant or an unmarked backup.
+    keep = 3
+    for folder in sorted(BACKUPS.glob("????-??-??"), reverse=True):
+        try:
+            if date.fromisoformat(folder.name) > today or not recovery.ready(folder):
+                continue
+            manifest = folder / "work-v1"
+            if manifest.is_symlink() or (folder / "complete").is_symlink():
+                continue
+            record = json.loads(manifest.read_text(encoding="utf8"))
+            if (not isinstance(record, dict) or record.get("company") != company
+                    or record.get("rotation") != "railway-3" or not recovery.intact(folder, record)):
+                continue
+            expected = {"work-v1", "complete"} | {n + ".db" for n in record["files"]}
+            if expected != {p.name for p in folder.iterdir()}:
+                continue
+        except (OSError, ValueError, TypeError):
+            continue
+        if keep:
+            keep -= 1
+        else:
+            shutil.rmtree(folder)
 
 def backup():
     with backup_lock:
@@ -867,12 +897,18 @@ def _daily_backup():
         dest.rename(dest.with_name(day + ".damaged-" + str(time.time_ns())))
     dest.mkdir(parents=True, exist_ok=True)
     files = []
-    for name, path in [
+    sources = [
         ("crm", settings.DB_PATH),
         ("catalog", sync_engine.DB_PATH),
         ("onec", onec.settings()["db_path"]),
         ("templates", kp_templates.DB_PATH),
-    ]:
+    ]
+    if small_volume:
+        required = sum(f.stat().st_size for _, path in sources
+                       for f in (Path(path), Path(str(path) + "-wal")) if f.is_file())
+        if shutil.disk_usage(dest).free < required + 512 * 1024**2:
+            raise OSError("Insufficient space for a daily snapshot and 512 MiB reserve")
+    for name, path in sources:
         if name=="templates" and sales_store.DSN:
             with closing(sqlite3.connect(dest / "templates.db")) as dst:
                 template_store.snapshot(dst)
@@ -895,9 +931,14 @@ def _daily_backup():
         raise RuntimeError("Missing CRM database")
     sizes = {name: (dest / (name + ".db")).stat().st_size for name in files}
     record = dict(company=COMPANY, files=files, sizes=sizes)
+    if small_volume:
+        record["rotation"] = "railway-3"
     (dest / "work-v1").write_text(json.dumps(record), encoding="utf8")
     (dest / "complete").write_text("CVIT daily backup", encoding="utf8")
     health.update(backup=day, error=None)
+    if small_volume:
+        _rotate_small_volume(date.fromisoformat(day), COMPANY)
+        return
     for old in BACKUPS.glob("????-??-??"):
         if (
             old.name < (date.today() - timedelta(days=13)).isoformat()
