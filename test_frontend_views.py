@@ -670,7 +670,7 @@ class FrontendViews(unittest.TestCase):
         page.route("https://crm.test/crm/api/me", lambda r: r.fulfill(json={
             "id": 5, "role": "member", "name": "Олена", "rights": {"chat": True}}))
         page.route("https://crm.test/crm/api/company", lambda r: r.fulfill(json={}))
-        page.route("https://crm.test/api/projects", lambda r: r.fulfill(json={
+        page.route("https://crm.test/api/projects?focus=0", lambda r: r.fulfill(json={
             "uid": 5, "role": "member", "alerts": [], "jobs": [], "people": []}))
         page.route("https://crm.test/api/projects/notifications", lambda r: r.fulfill(json={
             "account": 5, "options": {}, "messages": 3, "items": [], "unread": 0}))

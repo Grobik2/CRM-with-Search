@@ -1,10 +1,10 @@
 import os
-from contextlib import closing
+from contextlib import closing, contextmanager
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 from crm import db
@@ -88,6 +88,59 @@ class ProjectTests(unittest.TestCase):
         for line in view["lines"]:
             self.assertEqual(set(line), {"name", "qty", "unit", "section", "code"})
         self.assertEqual(p.detail(self.j, self.u)["items"]["b"]["client_price"], 50)
+
+    def test_focused_board_visibility(self):
+        second = p.create(self.data, self.u)["id"]
+        self.assertEqual(p.overview(self.u, focus=0)["jobs"], [])
+        self.assertEqual(p.overview(self.other, focus=self.j)["jobs"], [])
+        for actor in (self.u, self.tech):
+            cards = p.overview(actor)["jobs"]
+            self.assertEqual({r["id"] for r in cards}, {self.j, second})
+            focused = p.overview(actor, focus=self.j)["jobs"]
+            self.assertEqual(focused, [r for r in cards if r["id"] == self.j])
+            self.assertNotIn("team", focused[0])
+        p.archive(self.j, True, 1, self.u)
+        self.assertFalse(p.overview(self.tech, focus=self.j)["jobs"])
+        self.assertTrue(p.overview(self.u, focus=self.j)["jobs"][0]["archived"])
+
+    def test_detail_batches_price_history(self):
+        items = {str(i): dict(name=f"Product {i}", site="Vendor", sku=f"A{i}", price=5, qty=1)
+                 for i in range(500)}
+        items.update({
+            "duplicate": dict(items["0"], name="Again", price=10),
+            "same": dict(items["0"], price=7, stock="yes"),
+            "work": dict(items["0"], is_work=True),
+            "other": dict(items["0"], site="Other", name="Stock only"),
+            "missing": dict(items["0"], sku="Unknown"),
+        })
+        job = p.create(p.Estimate(name="Large", items=items, team=[3]), self.u)["id"]
+        with p.db.connect() as c:
+            c.executemany("INSERT INTO observations VALUES(?,?,?,?,?)",
+                          [(day, "Vendor", f"A{i}", price, "yes")
+                           for i in range(500) for day, price in [("2026-12-02", 7), ("2026-12-01", 9)]])
+            c.execute("INSERT INTO observations VALUES('2026-12-01','Other','A0',5,'no')")
+        connections = []
+        connect = p.db.connect
+
+        @contextmanager
+        def traced(**kwargs):
+            with connect(**kwargs) as c:
+                connections.append(Mock(wraps=c))
+                yield connections[-1]
+
+        with patch.object(p.db, "connect", side_effect=traced):
+            changes = p.detail(job, self.u)["changes"]
+            self.assertEqual(len(connections), 1)
+            sql = [call.args[0] for call in connections[0].execute.call_args_list]
+            self.assertEqual(sum("FROM observations" in s for s in sql), 2)
+            self.assertNotIn("changes", p.detail(job, self.tech))
+            sql = [call.args[0] for call in connections[-1].execute.call_args_list]
+            self.assertFalse(any("observations" in s or "revisions" in s for s in sql))
+        self.assertEqual(len(changes), 502)
+        self.assertEqual([r["name"] for r in changes[:500]], [f"Product {i}" for i in range(500)])
+        self.assertEqual(changes[-2], dict(name="Again", site="Vendor", sku="A0", before=10,
+                                           day="2026-12-02", price=7, stock="yes"))
+        self.assertEqual(changes[-1]["stock"], "no")
 
     def test_project_card(self):
         before = p.snapshot(self.j, self.u)

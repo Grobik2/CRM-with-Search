@@ -9,10 +9,11 @@ const esc = (s) =>
         c
       ],
   );
+const currency = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 2 });
 const money = (x) =>
   x == null
     ? "Неповні дані"
-    : Number(x).toLocaleString("uk-UA", { maximumFractionDigits: 2 }) + " ₴";
+    : currency.format(Number(x)) + " ₴";
 const permitted = key => state?.rights?.[key] !== false;
 const btn = (label, fn, cls = "") =>
   `<button class="${cls}" data-fn="${fn}">${esc(label)}</button>`;
@@ -64,8 +65,13 @@ async function api(path = "", body, method) {
   return d;
 }
 const included = key => !state?.license || state.license.modules.includes(key);
-async function reload() {
-  state = await api();
+let overviewVersion = 0;
+// Request all cards only for the board, bin and project chat directory.
+async function reload(focus = null) {
+  const version = ++overviewVersion;
+  const next = await api(focus === null ? "" : "?focus=" + focus);
+  if (version !== overviewVersion) return false;
+  state = next;
   tech = state.role === "installer";
   admin = state.role === "admin";
   $("#create").hidden = tech || !permitted("project_create") || !!state.license?.readonly;
@@ -81,11 +87,16 @@ async function reload() {
   if (admin && included("finance")) tabs.push(["finance", "Фінанси"]);
   if (admin && included("dashboard")) tabs.push(["dashboard", "Аналітика"]);
   if (admin) tabs.push(["manage", "Налаштування"]);
-  // A chat opening below requests the preview itself once its rooms exist.
-  if (tab !== "chat") setTimeout(() => refreshCounts().catch(() => {}), 0);
+
   $("#tabs").innerHTML = tabs
     .map(([k, v]) => btn(v, "tab:" + k, tab === k ? "active" : ""))
     .join("");
+  // The shared notification request also supplies unread chat totals.
+  if (tab !== "chat" && !sharedChatTotal())
+    setTimeout(() => {
+      if (version === overviewVersion && !$("#rooms")) refreshCounts().catch(() => {});
+    }, 1500);
+  return true;
 }
 function list() {
   if (tab === "list" && window.mountProjects) {
@@ -144,9 +155,13 @@ function list() {
   $("#find").oninput = $("#phase").onchange = draw;
   draw();
 }
-async function detail(id) {
-  const p = await api("/" + id),
-    j = { ...state.jobs.find((x) => x.id === id), ...p };
+async function detail(id, data) {
+  const version = overviewVersion;
+  const p = data ?? await api("/" + id);
+  if (version !== overviewVersion) return;
+  const card = state.jobs.find((x) => x.id === id);
+  const j = { ...card, ...p };
+  state.jobs = card ? [card] : [];
   current = { ...p, id };
   const owner = admin || j.owner === state.uid;
   let html = `<div class="row">${btn("← До списку", "tab:list")}<span class="badge">${state.stages[j.stage]}</span></div><h1 style="margin-top:20px">${esc(j.name)}</h1>`;
@@ -382,8 +397,10 @@ function loadSection(name) {
 async function show(which, ready = false, orderId = 0) {
   if (which === "chat") return location.assign("/projects?chat");
   tab = which;
-  await Promise.all([ready ? null : reload(), which === "list" ? loadSection("kanban") : null]);
-  if (tab !== which) return;
+  const focus = which === "list" || which === "bin" ? null : 0;
+  const [loaded] = await Promise.all([ready ? true : reload(focus), which === "list" ? loadSection("kanban") : null]);
+  if (!loaded || tab !== which) return;
+  current = null;
   if (tab === "list" || tab === "bin") list();
   if (tab === "stock") stock();
   const sections = {
@@ -535,9 +552,9 @@ async function action(code) {
         (x) => +x.value,
       ),
     };
-    await api("/" + current.id, p, "PUT");
-    await reload();
-    return detail(current.id);
+    await api("/" + p.id, p, "PUT");
+    if (current?.id === p.id && await reload(p.id)) return detail(p.id);
+    return;
   }
   if (op === "restore" || op === "trash") {
     if (op === "trash" && !confirm("Перемістити у кошик?")) return;
@@ -552,12 +569,13 @@ async function action(code) {
     op === "version" &&
     confirm("Відновити як нову версію? Поточна залишиться в історії.")
   ) {
+    const job = current;
     await api(
-      "/" + current.id + "/version/" + id + "?current=" + current.rev,
+      "/" + job.id + "/version/" + id + "?current=" + job.rev,
       {},
     );
-    await reload();
-    return detail(current.id);
+    if (current === job && await reload(job.id)) return detail(job.id);
+    return;
   }
   if (op === "tg" || op === "seen") {
     await api(
@@ -723,7 +741,7 @@ async function start() {
   const query = new URLSearchParams(location.search);
   const section = query.get("section");
   if (section) {
-    await reload();
+    await reload(0);
     if (
       section === "warehouse" ||
       (section === "orders" && !tech) ||
@@ -733,8 +751,16 @@ async function start() {
     return location.replace("/projects");
   }
   if (query.has("job")) {
-    await show("list");
-    return detail(Number(query.get("job")));
+    const id = Number(query.get("job"));
+    if (!Number.isSafeInteger(id) || id < 1) return show("list");
+    const [context, project] = await Promise.allSettled([reload(id), api("/" + id)]);
+    if (context.status === "rejected") throw context.reason;
+    if (!context.value || tab !== "list") return;
+    if (project.status === "rejected") {
+      if (project.reason.denied) await show("list");
+      throw project.reason;
+    }
+    return detail(id, project.value);
   }
   if (query.has("catalog")) {
     await show("stock");
@@ -765,7 +791,7 @@ async function start() {
 window.addEventListener("cvit:alerts-seen", async () => {
   if (!state) return;
   try {
-    const fresh = await api();
+    const fresh = await api("?focus=0");
     if (fresh.uid !== state.uid) return;
     state.alerts = fresh.alerts;
     const button = $('[data-fn="tab:alerts"]');
