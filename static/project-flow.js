@@ -53,6 +53,14 @@ window.projectFlow = async function () {
     history.replaceState(null,"","/projects?section=flow&view="+view+(jobId?"&flowjob="+jobId:""));
     render();
   }
+  const withFinance = admin && included("finance");
+  function showReview(j) {
+    const node = $("#pf-review");
+    if (!node || !j) return;
+    loadSection("director")
+      .then(()=>node.isConnected && window.mountClosing(node,j))
+      .catch(e=>{node.textContent=e.message;});
+  }
   function render(note="") {
     dirty = false;
     $("#create").hidden = !!jobId || view !== "jobs" || !writable || tech || !permitted("project_create");
@@ -77,6 +85,7 @@ window.projectFlow = async function () {
       const j = index.get(jobId);
       displayedJob = j;
       $("#pf-body").innerHTML = button("← До реєстру","back") + (j ? project(j) : panel("Проєкт недоступний або в кошику."));
+      showReview(j);
       return;
     }
     const managers = state.people.filter(p=>data.jobs.some(j=>j.lead===p.id));
@@ -252,10 +261,11 @@ window.projectFlow = async function () {
       <label>Резервний менеджер<select name="backup">${option("","Без резерву","")+options(state.people.filter(p=>p.id!==j.lead && (j.team.includes(p.id)||p.id===j.owner) && data.managers.includes(p.id)),s.backup)}</select></label>
       ${field("due","Строк поточної віхи",s.due,"date")}
       </div><label>Потреби, рішення та висновки · для менеджерів<textarea name="note" maxlength="1600">${esc(s.note)}</textarea></label>`);
-    const history = (f.history||[]).slice().reverse().map(h=>`<p>${day(h.stamp)} · ${person(h.actor)} · ${esc(data.phases[h.phase])} · ${h.advanced?"Віху завершено":h.checks.length+" з "+data.tasks[h.phase].length}</p>`).join("");
+    const history = (f.history||[]).slice().reverse().map(h=>`<p>${day(h.stamp)} · ${person(h.actor)} · ${esc(data.phases[h.phase])} · ${h.reopened?"Відкрито для виправлення":h.advanced?"Віху завершено":h.checks.length+" з "+data.tasks[h.phase].length}</p>`).join("");
     return `<div class="row pf-heading"><div><h2>${esc(j.name)}</h2><span class="muted">№${j.id} · ${person(j.lead)} · ${deadline(j)}</span></div>
       <a href="/projects?job=${j.id}" class="action">${tech?"Картка проєкту":"Кошторис і команда"}</a></div>
       <div class="pf-stages">${steps}</div>
+      ${withFinance ? '<div id="pf-review" class="cvd">Завантажую фінансову звірку…</div>' : ""}
       <form id="pf-save"><fieldset ${modify?"":"disabled"}>
         ${panel(`<h2>${esc(data.phases[ph])}</h2>${closed?"":`<p class="muted">${help}</p>${checks}`}`)}
         ${details}${panel("<h2>Графік робіт</h2>"+plan)}
@@ -294,8 +304,14 @@ window.projectFlow = async function () {
       };
       const checks=fd.getAll("checks").map(Number);
       if (advance && checks.length!==data.tasks[j.flow.phase].length) throw Error("Спочатку відмітьте всі контрольні пункти");
-      if (advance && !confirm(j.flow.phase===3?"Підтвердити остаточне закриття проєкту?":"Завершити віху й змінити статус проєкту?")) return;
-      await api("/flow/"+jobId,{version:j.flow.version,rev:j.rev,settings,checks,advance,
+      let review = null;
+      if (advance && j.flow.phase===3 && withFinance) {
+        const node=$("#pf-review");
+        if (!node?.review) throw Error("Зачекайте на завантаження фінансової звірки або оновіть сторінку.");
+        review = await node.review();
+        if (!review) return;
+      } else if (advance && !confirm(j.flow.phase===3?"Підтвердити остаточне закриття проєкту?":"Завершити віху й змінити статус проєкту?")) return;
+      await api("/flow/"+jobId,{version:j.flow.version,rev:j.rev,settings,checks,advance,review,
         next_due:get("next_due")||null},"PUT");
       prepare(await api("/flow"));
       render(advance?"Віху завершено":"Зміни збережено");
@@ -316,6 +332,7 @@ window.projectFlow = async function () {
     prepare(await api("/flow"));
     const text="Оновлено · "+result.changed+"   Без змін · "+result.unchanged;
     if (jobId && index.has(jobId)) {
+      showReview(index.get(jobId));
       $("#pf-job-orders").innerHTML=orderTable(ordersOf(jobId),index.get(jobId));
       message(text);
     } else {

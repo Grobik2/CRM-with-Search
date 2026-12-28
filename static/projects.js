@@ -86,6 +86,7 @@ async function reload(focus = null) {
   if (included("supply")) tabs.push(["warehouse", "Склад"]);
   if (!tech && included("supply")) tabs.push(["orders", "Закупівлі"]);
   if (admin && included("finance")) tabs.push(["finance", "Фінанси"]);
+  if (admin && included("finance") && included("dashboard")) tabs.push(["director", "Панель директора"]);
   if (admin && included("dashboard")) tabs.push(["dashboard", "Аналітика"]);
   if (admin) tabs.push(["manage", "Налаштування"]);
 
@@ -414,6 +415,7 @@ async function show(which, ready = false, orderId = 0) {
     warehouse: "Склад",
     orders: "Закупівлі",
     finance: "Фінанси",
+    director: "Панель директора",
     dashboard: "Аналітика",
     manage: "Налаштування",
   };
@@ -425,8 +427,15 @@ async function show(which, ready = false, orderId = 0) {
       btn("← Проєкти", "tab:list") +
       (tab === "warehouse" && !tech ? btn("Закупівлі", "tab:orders") : "") +
       (tab === "orders" ? btn("Склад", "tab:warehouse") : "") +
+      (admin && included("dashboard") && included("finance") && ["finance","dashboard","flow"].includes(tab) ? btn("Панель директора","tab:director") : "") +
+      (tab === "director" ? btn("Реєстр і віхи","tab:flow") + btn("Фінанси","tab:finance") + btn("Аналітика","tab:dashboard") : "") +
       (tab === "dashboard" && included("finance") ? btn("Фінанси", "tab:finance") : "") +
       (tab === "finance" && included("dashboard") ? btn("Аналітика", "tab:dashboard") : "");
+  }
+  if (tab === "director") {
+    await loadSection("director");
+    if (tab === "director") return window.showDirector();
+    return;
   }
   if (tab === "flow") return window.projectFlow();
   if (tab === "finance") {
@@ -525,7 +534,7 @@ async function action(code) {
   const [op, a, b] = code.split(":"),
     id = Number(a);
   if (op === "tab") {
-    if (["flow", "orders", "warehouse", "finance", "dashboard", "manage"].includes(a))
+    if (["flow", "orders", "warehouse", "finance", "dashboard", "director", "manage"].includes(a))
       return location.assign("/projects?section=" + a);
     if (new URLSearchParams(location.search).has("section") && a === "list")
       return location.assign("/projects");
@@ -753,6 +762,7 @@ async function start() {
     if (
       section === "flow" || section === "warehouse" ||
       (section === "orders" && !tech) ||
+      (admin && section === "director" && included("dashboard") && included("finance")) ||
       (admin && ["finance", "dashboard", "manage"].includes(section))
     )
       return show(section, true, Number(query.get("order")) || 0);

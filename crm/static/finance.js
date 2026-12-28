@@ -77,7 +77,7 @@ async function financeView() {
     root.querySelector("#finExport").href =
       "/api/projects/finance?excel=true&" + params;
     root.querySelector("#finNew").disabled = !d.projects.some(
-      (p) => !p.archived,
+      (p) => !p.archived && !p.locked,
     );
     reportEl.innerHTML =
       `<p class="muted">Період · ${d.start || "від початку обліку"} — ${d.end}. Лише внесені операції. Результат дорівнює продажам за вирахуванням витрат. Оплати враховуються окремо.</p>` +
@@ -175,7 +175,7 @@ async function financeView() {
      ${p.missing ? "<p>Кошторис має позиції без собівартості. Загальні планові витрати й прибуток невідомі.</p>" : ""}
      ${table(["Від початку", "План", "Факт", "Факт − план"], [compare("Продажі", "sales"), compare("Витрати", "cost"), compare("Закупівля", "purchases"), compare("Роботи", "wages"), compare("Транспорт", "travel"), compare("Інші витрати", "expenses"), compare("Результат", "result")])}
      <h3>За вибраний період · оплачено ${cash(f.paid)}</h3>${breakdown(f)}
-     ${p.archived ? "" : `<div class="actions"><button data-new="${p.id}">＋ Операція</button>${btn("Відкрити проєкт", "open:" + p.id)}</div>`}</details>`;
+     ${p.archived ? "" : `<div class="actions">${p.locked ? "<b>Фінанси закрито</b>" : `<button data-new="${p.id}">＋ Операція</button>`}<a class="action" href="/projects?section=flow&flowjob=${p.id}">Звірка й закриття</a>${btn("Відкрити проєкт", "open:" + p.id)}</div>`}</details>`;
             })
             .join(""),
       ) +
@@ -201,7 +201,7 @@ async function financeView() {
                   esc(e.author),
                   e.void_at
                     ? "Скасовано · " + esc(e.cancelled) + " · " + esc(e.void_at)
-                    : `<button data-void="${esc(e.token)}">Скасувати</button>`,
+                    : projects.get(e.job)?.locked ? "Закрито" : `<button data-void="${esc(e.token)}">Скасувати</button>`,
                 ]),
               )
             : "Записів немає"),
@@ -249,7 +249,7 @@ async function financeView() {
     ).join("");
     dialog.innerHTML = `<form><h2>Нова операція</h2>
    <label>Проєкт<select required name="job">${opt("", "Оберіть проєкт")}${current.projects
-     .filter((p) => !p.archived)
+     .filter((p) => !p.archived && !p.locked)
      .map((p) => opt(p.id, p.name + " · №" + p.id))
      .join("")}</select></label>
    <label>Тип операції<select required name="kind">${opt("", "Оберіть тип")}${Object.entries(
@@ -315,4 +315,10 @@ async function financeView() {
     }
   };
   draw(data);
+  const focusId = Number(new URLSearchParams(location.search).get("focusjob"));
+  const selected = focusId && root.querySelector(`.fin-job[data-id="${focusId}"]`);
+  if (selected) {
+    selected.open=true;
+    selected.scrollIntoView({block:"start"});
+  }
 }

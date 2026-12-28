@@ -741,9 +741,9 @@
   const home="/crm/", boardLink="/crm/?view=board", chat="/projects?chat",
         jobs="/projects", catalog="/search", orders="/projects?section=orders",
         stock="/projects?section=warehouse", finance="/projects?section=finance",
-        insights="/projects?section=dashboard";
+        insights="/projects?section=dashboard", director="/projects?section=director";
   const menus = {
-    admin: ["Керівник", [home,boardLink,jobs,reports.href,insights,finance,"/crm/manage",chat],
+    admin: ["Керівник", [home,boardLink,jobs,director,reports.href,insights,finance,"/crm/manage",chat],
       [home,boardLink,jobs,catalog,insights]],
     projects: ["Проджект-менеджер", [home,jobs,orders,boardLink,"/proposal",catalog,"/clients",chat,"activity"],
       [home,jobs,orders,boardLink,catalog]],
@@ -1309,7 +1309,8 @@
     const item = (x, cls = "") => `<a class="sb-item ${cls} ${current(x) ? "active" : ""}" href="${x.href}">
         <span class="ic">${icon(x)}</span><span>${x.label}</span>${x.badge && n ? `<span class="sb-badge" data-pick-badge>${n}</span>` : ""}</a>`;
     const section=(key,label,d)=>me.license && key!=="manage" &&
-      !me.license.modules.includes(["orders","warehouse"].includes(key)?"supply":key) ? "" : `<a class="sb-item ${path==="/projects"&&new URLSearchParams(location.search).get("section")===key?"active":""}" href="/projects?section=${key}"><span class="ic"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></span><span>${label}</span></a>`;
+      (key==="director" ? !["finance","dashboard"].every(k=>me.license.modules.includes(k)) :
+        !me.license.modules.includes(["orders","warehouse"].includes(key)?"supply":key)) ? "" : `<a class="sb-item ${path==="/projects"&&new URLSearchParams(location.search).get("section")===key?"active":""}" href="/projects?section=${key}"><span class="ic"><svg viewBox="0 0 24 24"><path d="${d}"/></svg></span><span>${label}</span></a>`;
     const av = me.avatar_url
       ? `<img class="sb-av" src="/crm/${esc(me.avatar_url)}" alt="">`
       : `<span class="sb-av">${esc(initials(me.name))}</span>`;
@@ -1335,7 +1336,7 @@
         ${item(MAIN[6])}
         ${tech?"":item(MAIN[3])+item(MAIN[5])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
         ${section("warehouse","Склад","M3 21V8l9-5 9 5v13H3z M7 21V11h10v10 M7 15h10")}
-        ${me.role==="admin"?section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
+        ${me.role==="admin"?section("director","Панель директора","M3 3h7v7H3z M14 3h7v11h-7z M3 14h7v7H3z M14 18h7v3h-7z")+section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
         ${tech?"":item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
         <button class="sb-item cv-tool" type="button" data-cvwork="help"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8M12 17v.2"/></svg></span><span>Допомога</span><kbd>F1</kbd></button>

@@ -3,7 +3,7 @@
 import asyncio
 from typing import Annotated, Literal
 import project_views
-from crm import project_flow, flow_schema
+from crm import project_flow, flow_schema, settlement
 from crm import activity, notifications, licensing, project_assistant, service_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager, can_delete_task, require_action
@@ -45,6 +45,7 @@ import sync_engine
 
 router = APIRouter(prefix="/api/projects")
 router.include_router(project_flow.router)
+router.include_router(settlement.router)
 user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 
@@ -103,6 +104,7 @@ def init():
         c.execute(db.CHAT_DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.executescript(wh.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.executescript(flow_schema.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
+                         .replace("CREATE UNIQUE INDEX ", "CREATE UNIQUE INDEX IF NOT EXISTS ")
                          .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "))
         project_views.migrate(c, financial)
     sales_store.init()
@@ -1857,6 +1859,7 @@ def cancel_finance(token: str, u=admin):
         row = c.execute("SELECT job FROM project_ledger WHERE token=?", (token,)).fetchone()
         if not row:
             raise HTTPException(404, "Запис не знайдено")
+        finance.ensure_open(c, row["job"])
         if not c.execute("""UPDATE project_ledger SET void_by=?,void_at=?
                             WHERE token=? AND void_at IS NULL""", (u["id"], db.now(), token)).rowcount:
             raise HTTPException(409, "Операцію вже скасовано")

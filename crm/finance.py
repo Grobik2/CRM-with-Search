@@ -50,6 +50,11 @@ def guard(u):
         raise HTTPException(403, "Фінанси доступні адміністратору")
 
 
+def ensure_open(c, job):
+    if c.execute("SELECT 1 FROM job_settlements WHERE job=? AND reopened IS NULL", (job,)).fetchone():
+        raise HTTPException(409, "Фінанси закрито. Спочатку відкрийте проєкт для виправлення у реєстрі віх.")
+
+
 def post(c, data, u, stamp):
     token = str(data.token)
     values = (data.job, data.day.isoformat(), data.kind, int(data.amount * 100),
@@ -61,6 +66,7 @@ def post(c, data, u, stamp):
         return False
     if not c.execute("SELECT 1 FROM jobs WHERE id=? AND archived=0", (data.job,)).fetchone():
         raise HTTPException(404, "Проєкт недоступний")
+    ensure_open(c, data.job)
     c.execute("""INSERT INTO project_ledger(token,job,day,kind,cents,note,actor,stamp)
                  VALUES(?,?,?,?,?,?,?,?)""", (token, *values, stamp))
     return True
@@ -123,6 +129,15 @@ def reminders(c, today, notify):
                     notify(c, r["id"], f"Перевірте неоплачені продажі віком від {days} дн.", token)
 
 
+def planned(p, financial):
+    f = financial(p)
+    plan = metrics({k: cents(p[k] if k in ("travel", "expenses") else f[k])
+                    for k in KINDS if k != "paid"})
+    if f["missing"]:
+        plan.update(cost=None, result=None, margin=None)
+    return plan, f["missing"]
+
+
 def report(c, financial, start, end, lead, stage):
     end = end or date.today()
     if start and start > end:
@@ -132,18 +147,15 @@ def report(c, financial, start, end, lead, stage):
     journal, total = [], Counter()
     sales = defaultdict(list)
     buckets = [0] * len(AGE_LABELS)
+    locked = {r["job"] for r in c.execute("SELECT job FROM job_settlements WHERE reopened IS NULL")}
     for r in c.execute("SELECT id,payload,archived FROM jobs ORDER BY id DESC"):
         p = json.loads(r["payload"])
         if lead is not None and p["lead"] != lead or stage is not None and p["stage"] != stage:
             continue
-        f = financial(p)
-        plan = metrics({k: cents(p[k] if k in ("travel", "expenses") else f[k])
-                        for k in KINDS if k != "paid"})
-        if f["missing"]:
-            plan.update(cost=None, result=None, margin=None)
+        plan, missing = planned(p, financial)
         rows[r["id"]] = dict(id=r["id"], name=p["name"], lead=p["lead"],
                               manager=names.get(p["lead"], "—"), stage=p["stage"],
-                              archived=bool(r["archived"]), plan=plan, missing=f["missing"],
+                              archived=bool(r["archived"]), plan=plan, missing=missing, locked=r["id"] in locked,
                               flow=Counter(), cumulative=Counter())
     for r in c.execute("SELECT * FROM project_ledger WHERE day<=? ORDER BY day DESC,stamp DESC,token",
                        (end.isoformat(),)):
