@@ -1,0 +1,16 @@
+FROM python:3.12-slim-bookworm
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PLAYWRIGHT_BROWSERS_PATH=/opt/browsers TZ=Europe/Kyiv
+WORKDIR /app
+COPY requirements*.txt ./
+RUN pip install --no-cache-dir -r requirements-commercial.txt \
+ && python -m playwright install --with-deps chromium \
+ && apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ukr tzdata \
+ && chmod -R a+rX /opt/browsers \
+ && rm -rf /var/lib/apt/lists/*
+COPY . .
+RUN useradd --create-home cvit \
+ && ln -s /vault/live/app/prices prices \
+ && ln -s /vault/live/app/data data \
+ && ln -s /vault/live/app/static/kp_logos static/kp_logos
+# The launcher gives the volume to cvit and drops root before handling the archive.
+CMD ["python", "railway_start.py"]

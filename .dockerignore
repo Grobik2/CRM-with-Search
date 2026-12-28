@@ -24,3 +24,6 @@ static/kp_logos/
 
 .cvit-staging-*/
 .cvit-preserved-*/
+!backup_crm.py
+!backup_primary.py
+!portal_extract.js
