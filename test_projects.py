@@ -1,15 +1,60 @@
+import asyncio
 import os
 from contextlib import closing, contextmanager
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 from crm import db
 import projects as p
 import sync_engine as se
+
+
+class ChatRefreshTests(unittest.IsolatedAsyncioTestCase):
+    def test_burst_schedules_one_refresh_per_loop_and_room(self):
+        loop = Mock()
+        loop.is_closed.return_value = False
+        loop.call_soon_threadsafe.side_effect = lambda callback, *args: callback(*args)
+        first, second, other = Mock(), Mock(), Mock()
+        rooms = {"team": {(loop, first), (loop, second)}, "p:1": {(loop, other)}}
+        with patch.object(p, "_watchers", rooms), patch.object(p, "_pending_refresh", set()):
+            for _ in range(50):
+                p.notify_room("team")
+            loop.call_later.assert_called_once_with(p._REFRESH_WINDOW, p._flush_room, "team", loop)
+            first.set.assert_not_called()
+            _, callback, *args = loop.call_later.call_args.args
+            callback(*args)
+            first.set.assert_called_once_with()
+            second.set.assert_called_once_with()
+            other.set.assert_not_called()
+            p.notify_room("team")
+            self.assertEqual(loop.call_later.call_count, 2)
+
+    async def test_revoked_user_does_not_receive_pending_refresh(self):
+        ws = AsyncMock()
+        ws.headers = {"origin": "http://crm.test", "host": "crm.test"}
+        ready = asyncio.Event()
+        ws.accept.side_effect = ready.set
+        ws.receive.side_effect = asyncio.Event().wait
+        users = [{"rights": {"chat": True}}, {"rights": {"chat": False}}]
+        with (
+            patch.object(p.auth, "current_user", side_effect=users),
+            patch.object(p.db, "connect", side_effect=AssertionError),
+            patch.object(p, "_REFRESH_WINDOW", 0.01),
+            patch.object(p, "_watchers", {}),
+            patch.object(p, "_pending_refresh", set()),
+        ):
+            task = asyncio.create_task(p.live(ws, "team", 0))
+            await asyncio.wait_for(ready.wait(), 2)
+            p.notify_room("team")
+            await asyncio.wait_for(task, 2)
+            ws.send_text.assert_not_awaited()
+            ws.close.assert_awaited_once_with(code=1008)
+            self.assertFalse(p._watchers)
+            self.assertFalse(p._pending_refresh)
 
 
 class ProjectTests(unittest.TestCase):

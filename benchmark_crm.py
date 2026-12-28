@@ -42,6 +42,8 @@ def isolated():
         env.update(
             BENCH_TEMP_POSTGRES="1" if "--postgres" in sys.argv else "0",
             BENCH_MATRIX="1" if "--matrix" in sys.argv else "0",
+            BENCH_LOAD="1" if "--load" in sys.argv else "0",
+            ADMIN_PASSWORD=secrets.token_urlsafe(),
             PYTHON_DOTENV_DISABLED="1",
             CVIT_PRIMARY_ENV="isolated",
             PYTHONUNBUFFERED="1",
@@ -154,7 +156,8 @@ async def run(dsn=None):
     import projects as p
     import catalog_search
 
-    stress = os.environ["BENCH_MATRIX"] == "1"
+    load = os.environ["BENCH_LOAD"] == "1"
+    stress = load or os.environ["BENCH_MATRIX"] == "1"
     size = 50 if stress else 20
     db.init()
     p.init()
@@ -165,6 +168,11 @@ async def run(dsn=None):
             c.execute(
                 "INSERT INTO users(id,login,name,password_hash,role,created_at) VALUES(?,?,?,?,?,?)",
                 (i, f"tester{i}", f"Tester {i}", hashed, "member", db.now()),
+            )
+        if load:
+            c.execute(
+                "INSERT INTO users(id,login,name,password_hash,role,created_at) VALUES(?,?,?,?,?,?)",
+                (size + 1, "admin", "Import", hashed, "admin", db.now()),
             )
         for j in range(1, 161):
             uid = 1 + (j - 1) % 20
@@ -231,6 +239,15 @@ async def run(dsn=None):
             if task.done():
                 raise RuntimeError("startup failed")
             await asyncio.sleep(0.05)
+        if load:
+            from benchmark_load import exercise
+            try:
+                await asyncio.to_thread(exercise, url, password, size)
+                assert db.q1("PRAGMA quick_check")["quick_check"] == "ok"
+            finally:
+                server.should_exit = True
+                await task
+            return
         clients = [
             httpx.AsyncClient(base_url=url, trust_env=False, timeout=60)
             for _ in range(size)
@@ -336,7 +353,9 @@ async def run(dsn=None):
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Run without -O to enable data checks")
-    if set(sys.argv[1:]) <= {"--postgres", "--matrix"}:
+    if "--load" in sys.argv and "--matrix" in sys.argv:
+        raise SystemExit("Use --load or --matrix separately")
+    if set(sys.argv[1:]) <= {"--postgres", "--matrix", "--load"}:
         isolated()
     elif (
         len(sys.argv) == 3
@@ -352,4 +371,4 @@ if __name__ == "__main__":
         else:
             asyncio.run(run())
     else:
-        raise SystemExit("Use [--matrix] [--postgres]")
+        raise SystemExit("Use [--matrix | --load] [--postgres]")
