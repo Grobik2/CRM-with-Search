@@ -30,73 +30,6 @@
       color: var(--text);
       min-height: 100vh;
     }
-    header {
-      padding: 0.85rem 1.25rem;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 1rem;
-      flex-wrap: wrap;
-      background: rgba(7, 13, 24, 0.92);
-      backdrop-filter: blur(8px);
-      position: sticky;
-      top: 0;
-      z-index: 20;
-    }
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-    }
-    .brand h1 {
-      margin: 0;
-      font-size: 1.05rem;
-      font-weight: 700;
-      letter-spacing: 0.04em;
-    }
-    .brand .meta { color: var(--muted); font-size: 0.8rem; }
-
-    /* Лого на всю ширину — адаптивне */
-    .logo-hero {
-      width: 100%;
-      margin: 0;
-      padding: 0;
-      background: radial-gradient(ellipse at center, #12305a 0%, #070d18 70%);
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .logo-hero img {
-      display: block;
-      width: 100%;
-      max-width: 1200px;
-      height: auto;
-      max-height: min(42vh, 320px);
-      object-fit: contain;
-      object-position: center;
-      padding: 1.25rem 1.5rem;
-    }
-    @media (max-width: 640px) {
-      .logo-hero img {
-        max-height: min(28vh, 180px);
-        padding: 0.85rem 1rem;
-      }
-    }
-    @media (min-width: 1200px) {
-      .logo-hero img {
-        max-height: min(38vh, 360px);
-        padding: 1.5rem 2rem;
-      }
-    }
-    .header-right {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      flex-wrap: wrap;
-    }
     .pill {
       display: inline-block;
       padding: 0.2rem 0.6rem;
@@ -106,12 +39,6 @@
     }
     .pill.on { background: rgba(139, 92, 246, 0.2); color: #d8b4fe; border: 1px solid #6d28d9; }
     .pill.off { background: rgba(148, 163, 184, 0.12); color: #94a3b8; }
-    header a.nav {
-      color: var(--accent);
-      text-decoration: none;
-      font-size: 0.88rem;
-      font-weight: 600;
-    }
     .layout {
       max-width: 1200px;
       margin: 0 auto;
@@ -152,17 +79,17 @@
       box-shadow: 0 0 0 3px rgba(59, 158, 255, 0.2);
     }
     .search-box button, .btn-photo {
-      padding: 0.8rem 1rem;
-      border: none;
-      border-radius: 12px;
-      font-weight: 600;
-      cursor: pointer;
-      font-size: 0.9rem;
-      color: #fff;
+      display:inline-flex;
+      align-items:center;
+      justify-content:center;
+      padding:8px 12px;
+      border:1px solid var(--edge);
+      border-radius:var(--cv-control);
+      background:var(--well);
+      color:var(--ink);
+      font-weight:600;
+      cursor:pointer;
     }
-    #btn { background: linear-gradient(135deg, var(--accent), var(--accent2)); }
-    #btn-ai { background: linear-gradient(135deg, #22d3ee, #3b82f6 55%, #8b5cf6); }
-    #btn-portals { background: linear-gradient(135deg, #8b5cf6, #6366f1 55%, #3b82f6); }
     .pt-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
     .pt-chip { font-size: .76rem; padding: .25rem .6rem; border-radius: 999px; background: rgba(255,255,255,.06); border: 1px solid rgba(148,163,184,.2); }
     .pt-chip.ok { color: #34d399; border-color: rgba(52,211,153,.4); }
@@ -191,12 +118,6 @@
     .web-item .p small { display: block; font-size: .68rem; font-weight: 500; color: var(--muted); -webkit-text-fill-color: var(--muted); text-align: right; }
     .web-item .sn { font-size: .8rem; color: var(--muted); grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .web-cheap { box-shadow: 0 0 0 1px rgba(52,211,153,.55) inset; }
-    #btn-export { background: linear-gradient(135deg, #059669, #047857); }
-    .btn-photo {
-      display: inline-flex;
-      align-items: center;
-      background: linear-gradient(135deg, #14b8a6, #0f766e);
-    }
     button:hover, .btn-photo:hover { filter: brightness(1.08); }
     button:disabled { opacity: 0.55; cursor: wait; }
     .partners {
@@ -565,12 +486,6 @@
   <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 <style>
-    .search-box #btn, .search-box #btn-portals, .search-box #btn-ai, .search-box #btn-export, .search-box .btn-photo {
-      min-height:42px; border:1px solid #354862; border-radius:9px;
-      background:#18283e; color:#e1ebfa; box-shadow:none; font-weight:600;
-      display:inline-flex; align-items:center; justify-content:center;
-    }
-    .search-box #doc-choose {color:var(--ink);background:var(--well);border:1px solid var(--edge);border-radius:9px}
     #doc-panel {margin:14px 0;padding:12px;border:1px solid var(--edge);border-radius:12px;background:var(--surface);overflow-wrap:anywhere}
     #doc-panel summary {cursor:pointer;font-weight:600}
     #doc-panel button {background:var(--well);color:var(--ink);border:1px solid var(--edge);border-radius:9px;padding:9px;cursor:pointer;font:inherit}
@@ -582,7 +497,7 @@
     #doc-portals label {display:flex;align-items:center;gap:6px;min-width:0}
     #doc-portals input[type=checkbox] {width:18px;height:18px;flex:none}
     #doc-portals button:disabled {opacity:.55;cursor:default}
-    #doc-portals #batch-start {background:#5749bb;color:white}
+    #doc-portals #batch-start {background:var(--cv-action);color:white}
     #batch-rows {max-height:340px;overflow:auto}
     #batch-rows > div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px;border-bottom:1px solid var(--edge);background:var(--surface)}
     #batch-rows input[type=text] {min-width:0;width:100%;padding:8px;color:var(--ink);background:var(--well);border:1px solid var(--edge);border-radius:8px;font:inherit}
@@ -594,8 +509,6 @@
     #doc-list b {color:var(--positive)}
     #doc-list .missing {color:var(--danger)}
     @media(max-width:600px){ #doc-list button{grid-template-columns:minmax(0,1fr)}}
-    .search-box #btn { background:#215fcf; color:white; border-color:#3775e6 }
-    .search-box #q { min-width:0; border-radius:9px }
     #reset-filters, .partner-links summary { font:inherit; color:#98c6ff; cursor:pointer }
     #reset-filters { background:none; border:none; padding:9px 0; box-shadow:none }
     .partner-links { margin-top:14px; font-size:.86rem }
@@ -607,7 +520,7 @@
       .search-box,.filters { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
       .search-box #q,.search-box #btn,.filters label:first-child { grid-column:1/-1; width:100% }
       .filters label,.filters input[type=number],.filters select { min-width:0; width:100%; max-width:100% }
-      .search-box #btn-export { grid-column:1/-1 }
+      .search-box #doc-choose { grid-column:1/-1 }
     }
   </style>
 <style>
@@ -621,19 +534,18 @@
   <script defer src="/crm/static/offers.js"></script>
 </head>
 <body>
-  <header>
-    <div class="brand">
+  <main class="cv-tool cv-search">
+    <div class="ph">
       <div>
         <h1>Пошук товарів</h1>
-        <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій
+        <div class="meta">Позицій у базі — <span id="db-count">{{ product_count }}</span>
           {% if ai_enabled %}<span class="pill on">ШІ</span>{% else %}<span class="pill off">ШІ вимкнено</span>{% endif %}
-          <span id="sync-info" style="margin-left:0.35rem">
-            {% if sync_at %}· Оновлено {{ sync_at }}{% else %}· Оновлення кожні {{ sync_interval }} год{% endif %}
+          <span id="sync-info">
+            {% if sync_at %}Оновлено {{ sync_at }}{% else %}Оновлення кожні {{ sync_interval }} год{% endif %}
           </span>
         </div>
       </div>
     </div>
-  </header>
 
   <div class="layout{% if not ai_enabled %} solo{% endif %}">
     <div>
@@ -647,9 +559,9 @@
             За фото
             <input type="file" id="photo" accept="image/*" capture="environment" hidden {% if not ai_enabled %}disabled{% endif %} />
           </label>
+          <button id="btn-export" type="button" title="Експорт у Excel">Експорт Excel</button>
           <button id="doc-choose" type="button" title="Завантажити список товарів до 8 МБ · до 200 позицій">Завантажити PDF / Excel</button>
           <input type="file" hidden id="doc-file" accept=".pdf,.xlsx,.xlsm,.xls" />
-          <button id="btn-export" type="button" title="Експорт у Excel">Експорт Excel</button>
         </div>
         <div id="catalog-recent"></div>
         <div class="filters" id="filters">
@@ -677,7 +589,7 @@
             </select>
           </label>
           {% if brain_enabled %}
-          <button id="brain-lookup" type="button" style="border-radius:10px;padding:9px 14px;background:#514abc;color:white;border:0;cursor:pointer">Brain · за артикулом</button>
+          <button id="brain-lookup" type="button" class="primary">Brain · за артикулом</button>
           {% endif %}
           <button id="reset-filters" type="button">Скинути фільтри</button>
         </div>
@@ -774,6 +686,7 @@
       </div>
     </aside>
   </div>
+  </main>
 
     <dialog id="prices" aria-labelledby="prices-title">
       <form method="dialog"><button aria-label="Закрити">×</button></form>
@@ -1697,8 +1610,8 @@
       const db = document.getElementById("db-count");
       if (db && d.products) db.textContent = d.products;
       if (el) {
-        if (d.at) el.textContent = "· Оновлено " + d.at;
-        else el.textContent = "· Оновлення кожні " + (d.interval_hours || 6) + " год";
+        if (d.at) el.textContent = "Оновлено " + d.at;
+        else el.textContent = "Оновлення кожні " + (d.interval_hours || 6) + " год";
         if (d.brain) el.textContent += " · Brain " + d.brain;
       }
     }).catch(() => {});

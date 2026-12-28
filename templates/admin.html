@@ -23,16 +23,6 @@
       color: var(--text);
       min-height: 100vh;
     }
-    header {
-      padding: 1rem 1.25rem;
-      border-bottom: 1px solid var(--border);
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      background: #121a24;
-    }
-    header h1 { margin: 0; font-size: 1.15rem; }
-    header a { color: var(--accent); text-decoration: none; }
     main { max-width: 720px; margin: 0 auto; padding: 1.25rem; }
     .card {
       background: var(--card);
@@ -55,7 +45,6 @@
       font-size: 0.95rem;
     }
     button:disabled { opacity: 0.6; cursor: wait; }
-    button.secondary { background: #334155; }
     ul.files { margin: 0.5rem 0 0; padding-left: 1.2rem; color: var(--muted); }
     #msg {
       margin-top: 0.75rem;
@@ -74,14 +63,14 @@
   <script src="/crm/static/shell.js" defer></script>
 </head>
 <body>
-  <header>
-    <p style="color:#8fa3c0;font-size:0.9rem">Автосинк прайсів і Мегатек: кожні <code>SYNC_INTERVAL_HOURS</code> годин (у .env). Кнопка нижче — примусово зараз.</p>
-<h1>Адмін — база товарів</h1>
-    <a href="/search">← До пошуку</a>
-  </header>
-  <main>
+  <main class="cv-tool cv-admin">
+    <div class="ph">
+      <h1>Прайси постачальників</h1>
+      <a class="btn" href="/search">← До пошуку</a>
+    </div>
     <div class="card">
-      <h2>Статус</h2>
+      <h2>Статус бази товарів</h2>
+      <p class="muted">Інтервал автоматичного оновлення прайсів і Мегатек задається в годинах у <code>SYNC_INTERVAL_HOURS</code> у файлі <code>.env</code>.</p>
       <p class="muted">Товарів у базі: <strong id="count">{{ product_count }}</strong></p>
       <p class="muted">Папка прайсів: <code>{{ prices_dir }}</code></p>
       {% if files %}
@@ -101,14 +90,14 @@
       <p class="muted">CMS і КОПОС (.xlsx), Hager-Berker від CMS (.xlsm, колонка «Ціна без знижки») — закупівельна ціна зі знижкою 35% від ціни з ПДВ за одиницю. Для кожного прайсу використовується найновіша дата в назві файлу.</p>
       <p class="muted">Також підтримуються Brain (.xlsx), Neoservice (.xls), Infotech (.json) або Viatec (.xml). Новий прайс Neoservice чи Infotech замінює старий.</p>
       <input type="file" multiple id="file" accept=".xlsx,.xlsm,.xls,.json,.xml" />
-      <button type="button" class="secondary" id="btn-upload">Завантажити файли</button>
+      <button type="button" class="primary" id="btn-upload">Завантажити файли</button>
     </div>
 
     <div class="card">
       <h2>2. Оновити базу з папки prices/</h2>
       <p class="muted">Перечитує всі .xlsx, .xlsm, .xls, .json і .xml з папки. Brain-прайс може зайняти 1–3 хвилини.</p>
-      <button type="button" id="btn-sync">Оновити базу зараз</button>
-      <div id="msg"></div>
+      <button type="button" class="primary" id="btn-sync">Оновити базу зараз</button>
+      <div id="msg" role="status"></div>
     </div>
   </main>
   <script>

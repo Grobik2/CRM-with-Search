@@ -9,8 +9,6 @@
   <style>
     * { box-sizing:border-box }
     body { margin:0; min-height:100vh; font:14px/1.5 system-ui,sans-serif }
-    header { padding:14px 22px; position:sticky; top:0; z-index:20 }
-    header h1 { margin:0 }
     .meta { color:var(--secondary); font-size:13px }
     main { max-width:1400px; margin:auto; padding:22px clamp(14px,3vw,36px) 100px }
     .onec { display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:16px;
@@ -64,13 +62,13 @@
   <script src="/crm/static/shell.js" defer></script>
 </head>
 <body class="catalog-page">
-  <header>
-    <div>
-      <h1>Номенклатура</h1>
-      <div class="meta">У базі: <span id="db-count">{{ product_count }}</span> позицій</div>
+  <main class="cv-tool cv-nomenclature">
+    <div class="ph">
+      <div>
+        <h1>Номенклатура</h1>
+        <div class="meta">Позицій у базі — <span id="db-count">{{ product_count }}</span></div>
+      </div>
     </div>
-  </header>
-  <main>
     <details class="onec">
       <summary><b>Довідники з 1С</b> · Імпорт та оновлення
         <span class="meta"><span class="dot" id="c1dot"></span><span id="c1txt">Перевіряю…</span></span></summary>
