@@ -77,6 +77,7 @@ async function reload(focus = null) {
   $("#create").hidden = tech || !permitted("project_create") || !!state.license?.readonly;
   const tabs = [
     ["list", "Проєкти"],
+    ["flow", "Реєстр і віхи"],
     ...(included("chat") ? [["chat", "Чати"]] : []),
     ["stock", "Каталог"],
     ["alerts", "Сповіщення · " + state.alerts.filter((a) => !a.seen).length],
@@ -165,7 +166,8 @@ async function detail(id, data) {
   current = { ...p, id };
   const owner = admin || j.owner === state.uid;
   let html = `<div class="row">${btn("← До списку", "tab:list")}<span class="badge">${state.stages[j.stage]}</span></div><h1 style="margin-top:20px">${esc(j.name)}</h1>`;
-  html += btn("Обговорення проєкту", "discuss:" + id);
+  html += `<div class="actions"><a class="action" href="/projects?section=flow&flowjob=${id}">Віхи, графік і фото</a>
+    ${btn("Обговорення проєкту", "discuss:" + id)}</div>`;
   if (tech)
     html += panel(
       p.lines
@@ -274,8 +276,8 @@ async function detail(id, data) {
   };
 }
 async function newJob(data) {
-  const d = await api("", data);
-  location.href = "/proposal?project=" + d.id;
+  const d = await api(tab === "flow" ? "/flow/new" : "", data);
+  location.href = (tab === "flow" ? "/projects?section=flow&flowjob=" : "/proposal?project=") + d.id;
 }
 const createDialog = $("#newEstimate");
 const createForm = createDialog.querySelector("form");
@@ -300,6 +302,10 @@ createForm.onsubmit = async (event) => {
   try {
     await newJob({
       name,
+      ...(tab === "flow" ? {
+        lead: Number(fields.get("lead")), backup: Number(fields.get("backup")) || null,
+        customer: fields.get("customer") || "", source: fields.get("source") || "",
+      } : {}),
       travel: Number(fields.get("travel")),
       expenses: Number(fields.get("expenses")),
     });
@@ -404,6 +410,7 @@ async function show(which, ready = false, orderId = 0) {
   if (tab === "list" || tab === "bin") list();
   if (tab === "stock") stock();
   const sections = {
+    flow: "Реєстр проєктів",
     warehouse: "Склад",
     orders: "Закупівлі",
     finance: "Фінанси",
@@ -421,6 +428,7 @@ async function show(which, ready = false, orderId = 0) {
       (tab === "dashboard" && included("finance") ? btn("Фінанси", "tab:finance") : "") +
       (tab === "finance" && included("dashboard") ? btn("Аналітика", "tab:dashboard") : "");
   }
+  if (tab === "flow") return window.projectFlow();
   if (tab === "finance") {
     await loadSection("finance");
     if (tab === "finance") return financeView();
@@ -517,7 +525,7 @@ async function action(code) {
   const [op, a, b] = code.split(":"),
     id = Number(a);
   if (op === "tab") {
-    if (["orders", "warehouse", "finance", "dashboard", "manage"].includes(a))
+    if (["flow", "orders", "warehouse", "finance", "dashboard", "manage"].includes(a))
       return location.assign("/projects?section=" + a);
     if (new URLSearchParams(location.search).has("section") && a === "list")
       return location.assign("/projects");
@@ -743,7 +751,7 @@ async function start() {
   if (section) {
     await reload(0);
     if (
-      section === "warehouse" ||
+      section === "flow" || section === "warehouse" ||
       (section === "orders" && !tech) ||
       (admin && ["finance", "dashboard", "manage"].includes(section))
     )

@@ -3,6 +3,7 @@
 import asyncio
 from typing import Annotated, Literal
 import project_views
+from crm import project_flow, flow_schema
 from crm import activity, notifications, licensing, project_assistant, service_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
 from crm.access import allowed, manager, can_delete_task, require_action
@@ -43,6 +44,7 @@ import onec
 import sync_engine
 
 router = APIRouter(prefix="/api/projects")
+router.include_router(project_flow.router)
 user = Depends(auth.current_user)
 admin = Depends(auth.admin_user)
 
@@ -100,6 +102,8 @@ def init():
         c.execute(finance.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.execute(db.CHAT_DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
         c.executescript(wh.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS "))
+        c.executescript(flow_schema.DDL.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ")
+                         .replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS "))
         project_views.migrate(c, financial)
     sales_store.init()
     partner_index.init()
@@ -206,6 +210,7 @@ def write(c, u, data, jid=None):
                 409,
                 "Колега зберіг нову версію. Збережіть окрему копію або оновіть сторінку.",
             )
+        project_flow.check_estimate(c, jid, old, p)
         if u["role"] != "admin" and row["owner"] != u["id"]:
             for k in ("lead", "team"):
                 p[k] = old[k]

@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/crm/static/theme.css" />
     <script src="/crm/static/theme.js"></script>
     <script defer src="/crm/static/shell.js"></script>
+    <link rel="stylesheet" href="/static/project-flow.css" />
     <style>
       main {
         max-width: 1250px;
@@ -556,6 +557,7 @@
         <form>
           <h2 id="newEstimateTitle">Новий проєкт</h2>
           <label>Назва проєкту<input name="name" autofocus required maxlength="160" placeholder="Наприклад, монтаж камер в офісі"></label>
+          <div id="pf-intake" hidden></div>
           <div class="est-fields">
             <label>Транспорт, грн<input type="number" name="travel" min="0" max="1000000000" step="0.01" placeholder="0"></label>
             <label>Інші витрати, грн<input type="number" name="expenses" min="0" max="1000000000" step="0.01" placeholder="0"></label>
@@ -573,6 +575,7 @@
         <video playsinline muted></video>
       </dialog>
     </main>
+    <script src="/static/project-flow.js"></script>
     <script src="/static/projects.js"></script>
   </body>
 </html>
