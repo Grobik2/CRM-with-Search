@@ -69,16 +69,28 @@ def init_cards(c, financial):
 
 
 def visible(c, u, include_archived=False, board=False, ids=None):
+    return {r["id"]: dict(r) for r in _visible_rows(c, u, include_archived, board, ids)}
+
+
+def board_jobs(c, u, focus=None):
+    """A missing focus requests the board. Zero requests navigation without cards."""
+    ids = None if focus is None else ([focus] if focus else [])
+    return [dict(r) for r in _visible_rows(c, u, True, True, ids, cards_only=True)]
+
+
+def _visible_rows(c, u, include_archived, board, ids, *, cards_only=False):
     uid = u["id"]
     where = [] if include_archived else ["j.archived=0"]
     args = []
     if ids is not None:
         keys = list(ids)
         if len(keys) > 400:
-            return {k: v for start in range(0, len(keys), 400)
-                    for k, v in visible(c, u, include_archived, board, keys[start:start+400]).items()}
+            for start in range(0, len(keys), 400):
+                yield from _visible_rows(c, u, include_archived, board, keys[start:start+400],
+                                         cards_only=cards_only)
+            return
         if not keys:
-            return {}
+            return
         where.append("j.id IN (" + ",".join("?" for _ in keys) + ")")
         args.extend(keys)
     if u["role"] != "admin":
@@ -86,7 +98,12 @@ def visible(c, u, include_archived=False, board=False, ids=None):
             "(j.owner=? OR s.lead=? OR EXISTS(SELECT 1 FROM json_each(s.team) WHERE value=?))"
         )
         args.extend([uid] * 3)
-    sql = "SELECT j.id,j.owner,j.archived,j.rev,j.modified,s.name,s.stage,s.lead,s.team,s.expires"
+        if cards_only:
+            where.append("(j.archived=0 OR j.owner=?)")
+            args.append(uid)
+    sql = "SELECT j.id,j.owner,j.archived,j.rev,j.modified,s.name,s.stage,s.lead,s.expires"
+    if not cards_only:
+        sql += ",s.team"
     if u["role"] != "installer":
         sql += ",s.total"
     if board:
@@ -98,10 +115,29 @@ def visible(c, u, include_archived=False, board=False, ids=None):
         sql += " LEFT JOIN job_cards b ON b.job=j.id AND b.rev=j.rev"
     if where:
         sql += " WHERE " + " AND ".join(where)
-    return {
-        r["id"]: dict(r)
-        for r in c.execute(sql + " ORDER BY j.modified DESC,j.id DESC", args)
-    }
+    yield from c.execute(sql + " ORDER BY j.modified DESC,j.id DESC", args)
+
+
+def price_changes(c, items):
+    """Use the (site, sku, day) index without loading the entire price history."""
+    products = [x for x in items if x.get("site") and x.get("sku") and not x.get("is_work")]
+    changes = []
+    # Two bound parameters per key. Keep the query below legacy SQLite limits.
+    for start in range(0, len(products), 400):
+        group = products[start:start + 400]
+        keys = dict.fromkeys((x["site"], x["sku"]) for x in group)
+        values = ",".join(["(?,?)"] * len(keys))
+        sql = f"""WITH wanted(site,sku) AS (VALUES {values})
+            SELECT o.site,o.sku,o.day,o.price,o.stock FROM wanted w
+            JOIN observations o ON o.site=w.site AND o.sku=w.sku AND o.day=(
+                SELECT h.day FROM observations h WHERE h.site=w.site AND h.sku=w.sku
+                ORDER BY h.day DESC LIMIT 1)"""
+        latest = {(r["site"], r["sku"]): r for r in c.execute(sql, [v for pair in keys for v in pair])}
+        for item in group:
+            row = latest.get((item["site"], item["sku"]))
+            if row and (row["price"] != item.get("price") or row["stock"] != item.get("stock")):
+                changes.append(dict(name=item.get("name", ""), before=item.get("price"), **dict(row)))
+    return changes
 
 
 def batch(c, sql, ids):

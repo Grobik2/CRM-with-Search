@@ -1,7 +1,7 @@
 """Shared CVIT estimates, attachments, rules, price observations and maintenance."""
 
 import asyncio
-from typing import Literal
+from typing import Annotated, Literal
 import project_views
 from crm import activity, notifications, licensing, project_assistant, service_assistant
 from crm import sales_store, partner_index, identity, template_store, warehouse as wh, finance
@@ -26,6 +26,7 @@ from fastapi import (
     WebSocket,
     WebSocketDisconnect,
     APIRouter,
+    Query,
     Depends,
     HTTPException,
     UploadFile,
@@ -426,8 +427,7 @@ def active_rules(rules):
 
 
 @router.get("")
-def overview(u=user) -> dict:
-    rows = []
+def overview(u=user, focus: Annotated[int | None, Query(ge=0, le=2**63 - 1)] = None) -> dict:
     tech = u["role"] == "installer"
     with (nullcontext() if sales_store.DSN else _bulk_reads), db.connect(snapshot_read=True) as c:
         c.execute("BEGIN")
@@ -435,11 +435,7 @@ def overview(u=user) -> dict:
         telegram = c.execute("SELECT 1 FROM dispatch WHERE enabled=1 AND user_id=?", (u["id"],)).fetchone()
         rules = [] if tech else [dict(r) for r in c.execute("SELECT * FROM recipes")]
         notices = notifications.feed(c, u, recent_only=True)
-        for obj in project_views.visible(c, u, True, board=True).values():
-            if obj["archived"] and u["role"] != "admin" and obj["owner"] != u["id"]:
-                continue
-            obj.pop("team")
-            rows.append(obj)
+        rows = project_views.board_jobs(c, u, focus)
     return dict(
         license=u.get("license"),
         rights=u.get("rights", {}),
@@ -457,52 +453,28 @@ def overview(u=user) -> dict:
 
 @router.get("/{jid:int}")
 def detail(jid: int, u=user):
-    with db.connect() as c:
+    with db.connect(snapshot_read=True) as c:
+        c.execute("BEGIN")
         row, p = read(c, jid, u)
-    files = db.q(
-        "SELECT id,name,stamp,length(data) size FROM docs WHERE job=? ORDER BY id DESC",
-        (jid,),
-    )
-    if u["role"] == "installer":
-        return dict(
-            files=files,
-            lines=[
-                {k: i.get(k) for k in ("name", "qty", "unit", "section", "code")}
-                for i in p["items"].values()
-            ],
-        )
-    versions = db.q(
-        "SELECT rev,author,stamp FROM revisions WHERE job=? ORDER BY rev DESC", (jid,)
-    )
-    changes = []
-    with db.connect() as c:
-        for x in p["items"].values():
-            if not x.get("sku") or not x.get("site") or x.get("is_work"):
-                continue
-            latest = c.execute(
-                "SELECT day,price,stock FROM observations WHERE site=? AND sku=? ORDER BY day DESC LIMIT 1",
-                (x["site"], x["sku"]),
-            ).fetchone()
-            if latest and (
-                latest["price"] != x.get("price") or latest["stock"] != x.get("stock")
-            ):
-                changes.append(
-                    dict(
-                        name=x.get("name", ""),
-                        before=x.get("price"),
-                        site=x["site"],
-                        sku=x["sku"],
-                        **dict(latest),
-                    )
-                )
-    return dict(
-        p,
-        rev=row["rev"],
-        files=files,
-        versions=versions,
-        finance=financial(p),
-        changes=changes,
-    )
+        rev = row["rev"]
+        del row  # Release the serialized estimate before building the response.
+        files = [dict(r) for r in c.execute(
+            "SELECT id,name,stamp,length(data) size FROM docs WHERE job=? ORDER BY id DESC",
+            (jid,),
+        )]
+        if u["role"] == "installer":
+            return dict(
+                files=files,
+                lines=[
+                    {k: i.get(k) for k in ("name", "qty", "unit", "section", "code")}
+                    for i in p["items"].values()
+                ],
+            )
+        versions = [dict(r) for r in c.execute(
+            "SELECT rev,author,stamp FROM revisions WHERE job=? ORDER BY rev DESC", (jid,)
+        )]
+        changes = project_views.price_changes(c, p["items"].values())
+    return dict(p, rev=rev, files=files, versions=versions, finance=financial(p), changes=changes)
 
 
 @router.post("/{jid:int}/version/{rev:int}")

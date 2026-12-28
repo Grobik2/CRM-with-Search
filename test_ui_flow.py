@@ -754,3 +754,23 @@ class WorkspaceFlow(unittest.TestCase):
         book.close()
         for path in ("/api/bulk-search", "/api/bulk-search-excel"):
             self.assertEqual(request.post(path, data={"text": ""}).status, 400)
+
+    def test_direct_project_skips_board(self):
+        page = self.page
+        job = page.request.post("/api/projects", data=dict(name="Пряме посилання")).json()["id"]
+        other = page.request.post("/api/projects", data=dict(name="Другий об’єкт")).json()["id"]
+        requests = []
+        page.on("request", lambda r: requests.append(r.url))
+        page.goto(f"/projects?job={job}")
+        expect(page.locator("#screen #name")).to_have_value("Пряме посилання")
+        page.locator("#screen #name").fill("Оновлений проєкт")
+        page.locator('#screen [data-fn="save"]').click()
+        expect(page.locator("#screen")).to_contain_text("Редагувати КП · v2")
+        self.assertEqual(requests.count(f"{self.url}/api/projects?focus={job}"), 2)
+        self.assertNotIn(self.url + "/api/projects", requests)
+        self.assertFalse(any("/kanban." in path for path in requests))
+        page.locator('#screen [data-fn="tab:list"]').click()
+        expect(page.locator(f'cvit-projects [data-fn="open:{other}"]').first).to_be_visible()
+        page.goto("/projects?section=warehouse")
+        expect(page.locator("cvit-warehouse")).to_be_visible()
+        self.assertIn(self.url + "/api/projects?focus=0", requests)
