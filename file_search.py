@@ -245,9 +245,46 @@ def pdf(data):
     if len(reader.pages) > 100:
         raise DocumentError("Виберіть PDF до 100 сторінок.")
     pages = [page.extract_text() or "" for page in reader.pages]
+    missing = [i for i, page in enumerate(pages) if not page.strip()]
+    if not missing:
+        yield from text_items(pages)
+        return
+
+    from scan_ocr import read_pages, ScanError
+    try:
+        scans = read_pages(data, missing)
+    except ScanError as exc:
+        raise DocumentError(str(exc)) from exc
+    if len(missing) == len(pages) and not any(rows or text.strip() for rows, text in scans.values()):
+        raise DocumentError("У PDF немає тексту або чітких зображень товарів.")
+    services = False
+    # Preserve page order and parse consecutive text pages together.
+    block = []
+    used_ocr = False
+    for i in range(len(pages)+1):
+        rows, recognized = scans.get(i, ([], ""))
+        if i < len(pages) and not rows:
+            block.append(recognized or pages[i])
+            used_ocr |= bool(recognized)
+            continue
+        if block:
+            for item in text_items(block):
+                yield dict(item, ocr=True) if used_ocr else item
+            block = []
+            used_ocr = False
+        for name, quantity, heading in rows:
+            qty = quantity.replace(" ", "").replace(",", ".")
+            if not re.fullmatch(r"\d+(?:\.\d+)?", qty):
+                if heading:
+                    services = bool(SERVICE.match(heading))
+                continue
+            if services or not name or SERVICE.match(name) or not float(qty):
+                continue
+            yield dict(position(name, embedded_model(name), qty), ocr=True)
+
+
+def text_items(pages):
     text = "\n".join(pages)
-    if not text.strip():
-        raise DocumentError("У PDF немає тексту. Для скану спочатку розпізнайте текст або виберіть Excel.")
     if DATED_HEADER.search(text):
         yield from dated_goods(pages)
         return

@@ -1731,7 +1731,9 @@
         el("panel").hidden=false;
         el("list").replaceChildren();
         el("details").hidden=true;
-        el("info").textContent="Шукаю позиції у прайсах…";
+        el("info").textContent=/\.pdf$/i.test(file.name)
+          ? "Читаю PDF та шукаю товари. Розпізнавання сканів може тривати кілька хвилин…"
+          : "Шукаю позиції у прайсах…";
         if(file.size>8*1024*1024){el("info").textContent="Оберіть файл до 8 МБ.";return;}
         const data=new FormData();
         data.append("file",file);
@@ -1745,6 +1747,8 @@
           el("list").replaceChildren(...result.rows.map(render));
           el("info").textContent="Знайдено позицій у каталозі: "+result.rows.filter(x=>x.offer).length+" із "+result.rows.length+
             (result.truncated?" · Оброблено перші 200 позицій. Розділіть файл для решти.":"");
+          if(result.rows.some(row=>row.ocr))
+            el("info").textContent+=" · Розпізнано зі скану. Звірте артикули, кількості та кількість рядків з оригіналом.";
           el("details").hidden=false;
           el("details").open=true;
         } catch(e) {
