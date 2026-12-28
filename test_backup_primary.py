@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 import backup_primary as b
+import detach_primary
 import run_primary
 
 
@@ -81,6 +82,82 @@ class BackupTests(unittest.TestCase):
         self.assertFalse((app / "data/portals/sessions").exists())
         self.assertFalse((app / "crm/data/backups").exists())
         b.backup(app, self.disk, self.password)
+
+    def prepare_detach(self):
+        import socket
+        (self.old / "app.py").touch()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            marker = self.root / b.MARKER
+            marker.write_text(json.dumps(dict(json.loads(marker.read_bytes()), port=sock.getsockname()[1])))
+        self.private = self.base / "private"
+        return marker
+
+    def detach(self):
+        detach_primary.switch(self.root, self.private, directory=self.disk, password=self.password)
+
+    def test_detach_roundtrip(self):
+        marker = self.prepare_detach()
+        raw = marker.read_bytes()
+        env = self.old / ".env"
+        with env.open("a", encoding="utf8") as f:
+            f.write(f"CATALOG_DB_PATH={self.old / 'partner_prices.db'}\n")
+        initial = env.read_bytes()
+        files = {n: (self.root / n).read_bytes() for n in b.DBS.values()}
+        self.detach()
+        config = Path(json.loads(marker.read_bytes())["source"])
+        self.assertTrue(config.is_relative_to(self.private))
+        self.assertEqual(env.read_bytes(), initial)
+        with self.assertRaises(ValueError):
+            self.detach()
+        moved = self.base / "offline"
+        self.old.rename(moved)
+        new_env = detach_primary.check_config(config, self.root, True)
+        self.assertEqual(new_env["SUP_X_PASSWORD"], "sample-secret")
+        self.assertEqual(Path(new_env["SUP_KVAZAR_CERT"]).read_bytes(), b"fixture")
+        for key, name in b.DBS.items():
+            self.assertEqual(Path(new_env[key]), self.root / name)
+            self.assertEqual(files[name], (self.root / name).read_bytes())
+        self.make()
+        with self.assertRaises(FileNotFoundError):
+            detach_primary.switch(self.root, self.private, undo=True)
+        moved.rename(self.old)
+        detach_primary.switch(self.root, self.private, undo=True)
+        self.assertEqual(marker.read_bytes(), raw)
+
+    def test_detach_abort(self):
+        import socket
+        marker = self.prepare_detach()
+        raw = marker.read_bytes()
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", json.loads(raw)["port"]))
+            sock.listen()
+            with self.assertRaisesRegex(ValueError, "Port"):
+                self.detach()
+        with patch.object(b, "verify", side_effect=ValueError("failed verification")):
+            with self.assertRaisesRegex(ValueError, "verification"):
+                self.detach()
+        self.assertEqual(list(self.disk.iterdir()), [])
+        with (self.old / ".env").open("a", encoding="utf8") as f:
+            f.write(f"ONEC_MOCK_FILE={self.old / 'mock.json'}\n")
+        with self.assertRaisesRegex(ValueError, "ONEC_MOCK_FILE"):
+            self.detach()
+        self.assertEqual(marker.read_bytes(), raw)
+        self.assertEqual(len(list(self.disk.glob("*.cvit"))), 1)
+
+    def test_report_ignores_unmarked_snapshots(self):
+        marker = self.prepare_detach()
+        raw = marker.read_bytes()
+        for day in ("2026-12-27", "2026-12-28"):
+            folder = self.root / "crm/data/backups" / day
+            folder.mkdir()
+            (folder / "catalog.db").write_bytes(b"sample")
+        (folder / "complete").write_bytes(b"CVIT daily backup")
+        with patch("builtins.print") as log:
+            detach_primary.report(self.root)
+        log.assert_any_call("Daily catalog copies: 1, 0.00 MiB")
+        self.assertNotIn("sample-secret", str(log.call_args_list))
+        self.assertEqual(marker.read_bytes(), raw)
 
     def test_invalid_archive_and_password(self):
         archive = self.make()

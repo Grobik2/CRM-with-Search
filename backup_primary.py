@@ -162,6 +162,9 @@ def extract(stream, password, target):
             raise ValueError("Row counts differ: " + key)
     for name in FOLDERS:
         (app / name).mkdir(parents=True, exist_ok=True)
+    # The primary launcher always uses the restored app's own catalog.
+    if dotenv_values(config / ".env", encoding="utf-8-sig").get("CATALOG_DB_PATH"):
+        set_key(config / ".env", "CATALOG_DB_PATH", DBS["CATALOG_DB_PATH"])
     for cert in config.glob("SUP_*_CERT.*"):
         set_key(config / ".env", cert.stem, cert.name)
     with (app / MARKER).open("x", encoding="utf8") as out:
@@ -170,9 +173,12 @@ def extract(stream, password, target):
     return info
 
 
-def verify(path, password):
+def verify(path, password, *, config_copy=None):
     with tempfile.TemporaryDirectory() as folder, path.open("rb") as stream:
-        return extract(stream, password, Path(folder))
+        info = extract(stream, password, Path(folder))
+        if config_copy is not None:
+            shutil.copytree(Path(folder) / "config", config_copy)
+        return info
 
 
 def restore(path, password, target):
@@ -186,7 +192,7 @@ def restore(path, password, target):
         raise
 
 
-def backup(root, directory, password):
+def backup(root, directory, password, *, config_copy=None):
     directory = directory.resolve(strict=True)
     marker = json.loads((root / MARKER).read_text(encoding="utf8"))
     source = Path(marker["source"]).resolve(strict=True)
@@ -211,7 +217,7 @@ def backup(root, directory, password):
                 partial.unlink(missing_ok=True)
                 raise
         try:
-            verify(partial, password)
+            verify(partial, password, config_copy=config_copy)
             partial.rename(path)
         finally:
             partial.unlink(missing_ok=True)
