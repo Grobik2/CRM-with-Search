@@ -13,3 +13,4 @@ pypdf>=4.0
 playwright>=1.46
 xlrd>=2.0
 psutil>=5.9
+pypdfium2>=4.30,<6

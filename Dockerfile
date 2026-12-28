@@ -4,6 +4,7 @@ WORKDIR /app
 COPY requirements*.txt ./
 RUN pip install --no-cache-dir -r requirements-commercial.txt \
  && python -m playwright install --with-deps chromium \
+ && apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-ukr \
  && chmod -R a+rX /opt/browsers \
  && rm -rf /var/lib/apt/lists/*
 COPY . .

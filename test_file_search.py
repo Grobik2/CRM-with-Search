@@ -110,3 +110,23 @@ class SearchDocuments(TestCase):
         self.assertEqual([x["qty"] for x in rows], [3, 1200, 2, 2])
         self.assertEqual(rows[0]["name"], "Конектори набір 100 шт")
         self.assertEqual(rows[2]["sku"], "TEST-550(A)")
+
+    def test_scanned_table(self):
+        from unittest.mock import patch
+        rows = [("Диск TEST-550", "2", ""), ("Кабель", "1 200", ""),
+                ("", "", "Роботи"), ("Прокладання", "1", "")]
+        with patch("pypdf.PdfReader") as reader, patch("scan_ocr.read_pages", return_value={0:(rows, "")}):
+            reader.return_value.is_encrypted = False
+            reader.return_value.pages = [Mock(extract_text=Mock(return_value=""))]
+            items = list(fs.pdf(b""))
+        self.assertEqual([i["qty"] for i in items], [2, 1200])
+        self.assertEqual(items[0]["sku"], "TEST-550")
+        self.assertTrue(all(i["ocr"] for i in items))
+
+    def test_ocr_not_needed_for_text(self):
+        from unittest.mock import patch
+        with patch("pypdf.PdfReader") as reader, patch("scan_ocr.read_pages") as ocr:
+            reader.return_value.is_encrypted = False
+            reader.return_value.pages = [Mock(extract_text=Mock(return_value="TEST550 x 2"))]
+            self.assertEqual(list(fs.pdf(b""))[0]["qty"], 2)
+            ocr.assert_not_called()
