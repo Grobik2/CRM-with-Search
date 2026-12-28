@@ -8,7 +8,8 @@ from starlette.responses import PlainTextResponse
 
 
 class Edge:
-    def __init__(self, site, host):
+    def __init__(self, site, host, inbox=None):
+        self.inbox = inbox
         self.site = site
         self.host = host
         self.buckets = OrderedDict()
@@ -36,7 +37,12 @@ class Edge:
         method = scope.get("method")
         path = scope["path"]
         if method == "GET" and path == "/_health":
-            return await PlainTextResponse("ok")(scope, receive, send)
+            mode = "live" if self.site is not None else "closed"
+            return await PlainTextResponse("ok", headers={"X-CVIT-Mode": mode, "Cache-Control": "no-store"})(scope, receive, send)
+        if self.inbox is not None and self.site is None and not ws:
+            from railway_inbox import PATH
+            if path == PATH:
+                return await self.inbox(scope, receive, send)
         headers = Headers(scope=scope)
         valid = (self.site is not None and headers.getlist("host") == [self.host]
                  and headers.getlist("x-forwarded-proto") == ["https"])

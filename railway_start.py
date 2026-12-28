@@ -101,6 +101,12 @@ def serve(mode):
     with exclusive(VOLUME / "cvit.lock"):
         site = None
         host = None
+        inbox = None
+        ticket = os.environ.pop("CVIT_HTTPS_UPLOAD", "")
+        if mode == "prepare":
+            from railway_inbox import Inbox
+            inbox = Inbox(VOLUME, os.getenv("RAILWAY_PUBLIC_DOMAIN", ""), ticket)
+        del ticket
         if mode == "import":
             import_once(VOLUME, os.environ.pop("CVIT_TRANSFER_PASSWORD", ""))
         elif mode == "live":
@@ -118,7 +124,7 @@ def serve(mode):
         elif mode != "prepare":
             raise ValueError("CVIT_MODE must be prepare, import or live")
         print("CVIT mode:", mode)
-        uvicorn.run(Edge(site, host), host="0.0.0.0", port=port,
+        uvicorn.run(Edge(site, host, inbox), host="0.0.0.0", port=port,
                     proxy_headers=False, access_log=False, workers=1)
 
 
