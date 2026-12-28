@@ -1,4 +1,5 @@
 """Measure local search on a temporary synthetic catalog without importing real prices."""
+from io import BytesIO
 import statistics
 import tempfile
 import time
@@ -7,6 +8,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import openpyxl
+import bulk_text
+import file_search
 import sync_engine
 
 INSERT = """INSERT INTO products(sku,name,site_name,price,in_stock,url,characteristics,category)
@@ -63,6 +67,16 @@ def run():
         measure(term, lambda q=term: engine.search_product(q, limit=100))
     measure("камера 4MP / Vendor2", lambda: engine.search_product(
         "камера 4MP", limit=100, site="Vendor2", stock_filter="low"))
+    rows = [dict(sku=f"CCTV{i:06d}", name=f"CCTV{i:06d}", qty=2) for i in range(100)]
+    book = openpyxl.Workbook()
+    book.active.append(["Артикул", "Назва", "Кількість"])
+    for row in rows:
+        book.active.append([row["sku"], row["name"], row["qty"]])
+    data = BytesIO()
+    book.save(data)
+    book.close()
+    measure("Excel / 100", lambda: file_search.search(data.getvalue(), ".xlsx", engine))
+    measure("Bulk / 40 x 2", lambda: bulk_text.search_bulk(rows[:40] * 2, engine))
     measure("Suppliers", engine.list_sites)
     measure("Catalog / Vendor1", lambda: engine.list_nomenclature("Камера", site="Vendor1"))
 

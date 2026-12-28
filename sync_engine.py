@@ -1,4 +1,5 @@
 import math
+from contextlib import closing, contextmanager
 import sqlite3
 import os
 import sys
@@ -758,6 +759,19 @@ class PartnerSyncEngine:
         return []
 
     def search_product(self, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False, stock_filter=""):
+        with self.search_session() as lookup:
+            return lookup(query, limit, price_min, price_max, soft, site, in_stock_only, stock_filter)
+
+    @contextmanager
+    def search_session(self):
+        """Reuse statements inside a batch, releasing the read snapshot after each lookup."""
+        with closing(self._connect()) as conn:
+            def lookup(*args, **kwargs):
+                with conn:
+                    return self._search_product(conn, *args, **kwargs)
+            yield lookup
+
+    def _search_product(self, conn, query, limit=10, price_min=0, price_max=0, soft=False, site=None, in_stock_only=False, stock_filter=""):
         query = (query or "").strip()
         if not query:
             return []
@@ -765,7 +779,6 @@ class PartnerSyncEngine:
         clean = self._strip_budget_words(query) or query
         words = [w for w in clean.split() if len(w) >= 2] or [clean]
 
-        conn = self._connect()
         cursor = conn.cursor()
 
         if budget and price_max <= 0:
@@ -794,7 +807,6 @@ class PartnerSyncEngine:
             rows = model_index.find(conn, model, suffix, values, query, limit,
                                     getattr(self, "model_indexed", False))
             if rows:
-                conn.close()
                 return [r[:7] for r in rows]
 
         sku_match = "sku = ? COLLATE NOCASE" if query.isascii() else "PYLOWER(sku)=?"
@@ -807,7 +819,6 @@ class PartnerSyncEngine:
         )
         rows = cursor.fetchall()
         if rows:
-            conn.close()
             return [r[:7] for r in rows]
 
         # Match model codes across supplier-specific spaces and dashes.
@@ -837,7 +848,6 @@ class PartnerSyncEngine:
                 (*params, *values, limit),
             ).fetchall()
             if rows:
-                conn.close()
                 return [r[:7] for r in rows]
 
         if getattr(self, "fts", False):
@@ -853,17 +863,10 @@ class PartnerSyncEngine:
                     cat_frags=self._detect_category_filters(query), negative=neg)
             except Exception as e:  # індекс зіпсований/недоступний — старий пошук
                 logger.warning("Швидкий пошук недоступний, використовую старий: %s", e)
-
-            finally:
-                conn.close()
-            conn = self._connect()
-            cursor = conn.cursor()
-            conn.create_function("STOCK_STATE", 1, catalog_search.stock_state)
-            conn.create_function("STOCK_RANK", 1, _stock_rank)
+                conn.rollback()
 
         stems = [s for s in (self._stem(w) for w in words) if len(s) >= 2]
         if not stems:
-            conn.close()
             return []
 
         cat_frags = self._detect_category_filters(query)
@@ -905,8 +908,6 @@ class PartnerSyncEngine:
                 (*params2, max(limit * 15, 150)),
             )
             raw = cursor.fetchall()
-
-        conn.close()
 
         # Негативні слова для цього типу запиту
         neg_words = []

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from io import BytesIO
+from catalog_search import batch_lookup
 from typing import Any, Dict, List, Optional, Tuple
 from datetime import datetime
 
@@ -69,6 +70,11 @@ def search_bulk(
     retail_limit: int = 15,
 ) -> List[Dict[str, Any]]:
     """Пошук у каталозі (+ опційно роздріб для перших N)."""
+    with batch_lookup(engine) as lookup:
+        return _search_rows(products, lookup, with_retail, retail_limit)
+
+
+def _search_rows(products, lookup, with_retail, retail_limit):
     rows = []
     for i, p in enumerate(products):
         name = p.get("name") or ""
@@ -77,9 +83,9 @@ def search_bulk(
         try:
             hits = []
             if sku:
-                hits = list(engine.search_product(sku, limit=5) or [])
+                hits = list(lookup(sku))
             if len(hits) < 2:
-                more = list(engine.search_product(name[:70], limit=5) or [])
+                more = lookup(name[:70])
                 for h in more:
                     if h not in hits:
                         hits.append(h)

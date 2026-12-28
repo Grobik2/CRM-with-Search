@@ -1671,22 +1671,29 @@ async def bulk_page(request: Request):
     )
 
 
-@app.post("/api/bulk-search")
-async def api_bulk_search(request: Request):
-    """Масовий пошук з тексту → JSON прев'ю."""
+async def _bulk_rows(request: Request, *, excel=False):
     try:
         body = await request.json()
     except Exception:
         return JSONResponse(status_code=400, content={"ok": False, "message": "Невірний JSON"})
     text = (body.get("text") or "").strip()
     if not text:
-        return JSONResponse(status_code=400, content={"ok": False, "message": "Вставте текст зі списком товарів"})
-    with_retail = bool(body.get("with_retail"))
-    max_items = min(int(body.get("max_items") or 60), 80)
-    products = parse_product_lines(text, max_items=max_items)
+        message = "Порожній текст" if excel else "Вставте текст зі списком товарів"
+        return JSONResponse(status_code=400, content={"ok": False, "message": message})
+    products = parse_product_lines(text, max_items=min(int(body.get("max_items") or 60), 80))
     if not products:
-        return {"ok": False, "message": "Не вдалося виділити товари з тексту", "count": 0, "rows": []}
-    rows = search_bulk(products, engine, with_retail=with_retail, retail_limit=12)
+        if excel:
+            return JSONResponse(status_code=400, content={"ok": False, "message": "Товарів не розпізнано"})
+        return JSONResponse(content={"ok": False, "message": "Не вдалося виділити товари з тексту", "count": 0, "rows": []})
+    return await asyncio.to_thread(search_bulk, products, engine, with_retail=bool(body.get("with_retail")), retail_limit=12)
+
+
+@app.post("/api/bulk-search")
+async def api_bulk_search(request: Request):
+    """Масовий пошук з тексту → JSON прев'ю."""
+    rows = await _bulk_rows(request)
+    if isinstance(rows, JSONResponse):
+        return rows
     light = []
     for r in rows:
         bs = r.get("best_supplier") or {}
@@ -1713,20 +1720,10 @@ async def api_bulk_search(request: Request):
 @app.post("/api/bulk-search-excel")
 async def api_bulk_search_excel(request: Request):
     """Масовий пошук з тексту → Excel."""
-    try:
-        body = await request.json()
-    except Exception:
-        return JSONResponse(status_code=400, content={"ok": False, "message": "Невірний JSON"})
-    text = (body.get("text") or "").strip()
-    if not text:
-        return JSONResponse(status_code=400, content={"ok": False, "message": "Порожній текст"})
-    with_retail = bool(body.get("with_retail"))
-    max_items = min(int(body.get("max_items") or 60), 80)
-    products = parse_product_lines(text, max_items=max_items)
-    if not products:
-        return JSONResponse(status_code=400, content={"ok": False, "message": "Товарів не розпізнано"})
-    rows = search_bulk(products, engine, with_retail=with_retail, retail_limit=12)
-    xlsx = bulk_rows_to_excel(rows, title="Масовий пошук ЦВіТ")
+    rows = await _bulk_rows(request, excel=True)
+    if isinstance(rows, JSONResponse):
+        return rows
+    xlsx = await asyncio.to_thread(bulk_rows_to_excel, rows, title="Масовий пошук ЦВіТ")
     from io import BytesIO
     from datetime import datetime as _dt
     stamp = _dt.now().strftime("%Y%m%d_%H%M")
