@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import tempfile
 
 VOLUME = Path("/vault")
@@ -41,6 +42,9 @@ def import_once(volume, password):
         raise FileExistsError("Existing installation. Refusing to overwrite it.")
     if not password or not archive.is_file() or archive.is_symlink():
         raise ValueError("Upload transfer.cvit and set CVIT_TRANSFER_PASSWORD")
+    # CVIT archives are uncompressed. Leave space for filesystem overhead.
+    if shutil.disk_usage(volume).free < archive.stat().st_size + 512 * 1024**2:
+        raise RuntimeError("Resize /vault before import. Insufficient free space")
     # Validation and extraction happen on the same filesystem as the final rename.
     with tempfile.TemporaryDirectory(dir=volume) as staging:
         target = Path(staging) / "checked"
@@ -102,6 +106,8 @@ def serve(mode):
         elif mode == "live":
             host = configure_live(VOLUME)
             from app import app
+            import projects
+            projects.small_volume = shutil.disk_usage(VOLUME).total <= 5 * 1024**3
             from starlette.routing import Mount
             from starlette.staticfiles import StaticFiles
 
