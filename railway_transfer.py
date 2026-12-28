@@ -29,18 +29,44 @@ def client(folder):
         subprocess.run([command, "login"], cwd=folder, check=True)
 
     def run(*args, secret=None, capture=False):
+        # Keep SSH/2FA prompts visible on stderr while reading JSON on stdout.
         result = subprocess.run([command, *args], cwd=folder, input=secret,
-                                capture_output=capture or secret is not None)
+                                stdout=subprocess.PIPE if capture or secret is not None else None,
+                                stderr=subprocess.PIPE if secret is not None else None)
         if result.returncode:
-            if capture and secret is None:
-                print(result.stderr.decode("utf8", "replace")[:500], file=sys.stderr)
             raise SystemExit("Railway CLI failed: " + " ".join(args[:3]))
         if capture:
             return result.stdout.decode("utf8")
     return run
 
 
+def setup_ssh(run, home):
+    directory = home / ".ssh"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    key = directory / "id_ed25519_cvit_railway"
+    public = key.with_suffix(".pub")
+    if key.is_symlink() or public.is_symlink():
+        raise SystemExit("Unexpected SSH key link. Existing files left untouched.")
+    if not key.exists() and not public.exists():
+        tool = shutil.which("ssh-keygen")
+        if not tool and os.name == "nt":
+            git = shutil.which("git.exe")
+            if git:
+                bundled = Path(git).resolve().parent.parent / "usr/bin/ssh-keygen.exe"
+                if bundled.is_file():
+                    tool = str(bundled)
+        if not tool:
+            raise SystemExit("Install Windows OpenSSH Client, then retry --setup-ssh.")
+        print("Choose a passphrase for the new SSH key. Type it twice (hidden).", flush=True)
+        subprocess.run([tool, "-t", "ed25519", "-C", "CVIT-Railway", "-f", str(key)], check=True)
+    if not (key.is_file() and public.is_file()):
+        raise SystemExit("Incomplete SSH key pair. No files overwritten.")
+    print("Registering only the public .pub file on your Railway account.", flush=True)
+    run("ssh", "keys", "add", "--key", str(public), "--name", "CVIT-Railway")
+
+
 def remote_ready(run, volume):
+    print("Checking the Railway volume. Enter your SSH key passphrase if prompted.", flush=True)
     info = run("volume", "files", "--volume", volume, "list", "/", "--json", capture=True)
     json.loads(info)
     if "cvit.lock" not in info or re.search(r'(?<![\w.-])(live|transfer\.cvit)(?![\w.-])', info):
@@ -79,6 +105,8 @@ def send(run, folder, volume, project):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--setup-ssh", action="store_true",
+                        help="Create or reuse a dedicated local key and register its public half")
     parser.add_argument("project", type=UUID)
     parser.add_argument("volume", type=UUID)
     args = parser.parse_args()
@@ -87,6 +115,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cvit-transfer-") as temp:
         folder = Path(temp).resolve()
         run = client(folder)
+        if args.setup_ssh:
+            setup_ssh(run, Path.home())
         send(run, folder, str(args.volume), str(args.project))
 
 

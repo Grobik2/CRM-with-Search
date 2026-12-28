@@ -52,3 +52,47 @@ class TransferTests(unittest.TestCase):
         with patch("builtins.input", return_value="NO"), self.assertRaises(SystemExit):
             transfer.send(self.run, self.root, "vol", "proj")
         self.assertEqual(self.run.call_count, 2)
+
+    def test_ssh_new_and_existing_pair(self):
+        private = self.root / ".ssh/id_ed25519_cvit_railway"
+        public = private.with_suffix(".pub")
+
+        def create(args, check):
+            self.assertTrue(check)
+            self.assertEqual(args[-1], str(private))
+            self.assertNotIn("-N", args)
+            private.write_text("fixture")
+            public.write_text("fixture-pub")
+
+        with patch("shutil.which", return_value="ssh-keygen"), \
+                patch("subprocess.run", side_effect=create) as generate:
+            transfer.setup_ssh(self.run, self.root)
+            transfer.setup_ssh(self.run, self.root)
+        generate.assert_called_once()
+        self.assertEqual(self.run.call_count, 2)
+        self.run.assert_called_with("ssh", "keys", "add", "--key", str(public), "--name", "CVIT-Railway")
+
+    def test_incomplete_keys_are_never_replaced(self):
+        directory = self.root / ".ssh"
+        directory.mkdir()
+        for suffix in ("", ".pub"):
+            f = directory / ("id_ed25519_cvit_railway" + suffix)
+            f.write_bytes(b"keep")
+            with patch("subprocess.run") as generate, self.assertRaises(SystemExit):
+                transfer.setup_ssh(self.run, self.root)
+            generate.assert_not_called()
+            self.assertEqual(f.read_bytes(), b"keep")
+            f.unlink()
+        self.run.assert_not_called()
+
+    def test_prompts_visible_but_secret_output_suppressed(self):
+        with patch.dict(transfer.os.environ, {}, clear=True), \
+                patch("shutil.which", return_value="railway.cmd"), \
+                patch("subprocess.run", return_value=Mock(returncode=0, stdout=b"[]")) as invoke:
+            cli = transfer.client(self.root)
+            cli("volume", "files", "list", "/", "--json", capture=True)
+            self.assertIsNone(invoke.call_args.kwargs["stderr"])
+            self.assertIsNone(invoke.call_args.kwargs["input"])
+            cli("variable", "set", "CVIT_TRANSFER_PASSWORD", "--stdin", secret=b"fixture")
+            self.assertEqual(invoke.call_args.kwargs["stderr"], transfer.subprocess.PIPE)
+            self.assertEqual(invoke.call_args.kwargs["stdout"], transfer.subprocess.PIPE)
