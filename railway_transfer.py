@@ -3,7 +3,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import secrets
 import shutil
 import socket
@@ -29,7 +28,10 @@ def client(folder):
         subprocess.run([command, "login"], cwd=folder, check=True)
 
     def run(*args, secret=None, capture=False):
-        # Keep SSH/2FA prompts visible on stderr while reading JSON on stdout.
+        # Railway 5.91 checks stdout as well as stdin before asking for an
+        # encrypted SSH key's passphrase. Never redirect its SFTP commands.
+        if args[:2] == ("volume", "files") and (capture or secret is not None):
+            raise ValueError("Volume files commands require an interactive terminal")
         result = subprocess.run([command, *args], cwd=folder, input=secret,
                                 stdout=subprocess.PIPE if capture or secret is not None else None,
                                 stderr=subprocess.PIPE if secret is not None else None)
@@ -65,19 +67,29 @@ def setup_ssh(run, home):
     run("ssh", "keys", "add", "--key", str(public), "--name", "CVIT-Railway")
 
 
-def remote_ready(run, volume):
-    print("Checking the Railway volume. Enter your SSH key passphrase if prompted.", flush=True)
-    info = run("volume", "files", "--volume", volume, "list", "/", "--json", capture=True)
-    json.loads(info)
-    if "cvit.lock" not in info or re.search(r'(?<![\w.-])(live|transfer\.cvit)(?![\w.-])', info):
-        raise SystemExit("Expected a prepared volume without /live or /transfer.cvit. Nothing overwritten.")
+def check_target(run, volume, project):
+    # Only API requests are captured. Do not log the service variable values.
+    metadata = json.loads(run("volume", "list", "--json", capture=True))
+    target = next((v for v in metadata["volumes"] if v["id"] == volume), None)
+    if (metadata.get("environment") != "production" or not target
+            or target.get("serviceName") != "cvit-crm" or target.get("mountPath") != "/vault"
+            or target.get("isPendingDeletion") or target.get("deletedAt")):
+        raise SystemExit("Expected the production cvit-crm volume at /vault.")
+    settings = json.loads(run("variable", "list", "--json", capture=True))
+    if (settings.get("CVIT_MODE") != "prepare" or "CVIT_TRANSFER_PASSWORD" in settings
+            or settings.get("RAILWAY_PROJECT_ID", project) != project
+            or settings.get("RAILWAY_VOLUME_ID", volume) != volume):
+        raise SystemExit("Expected prepare mode with no pending transfer. Check Railway.")
 
 
 def send(run, folder, volume, project):
     run("link", "--project", project, "--environment", "production",
         "--service", "cvit-crm", "--json", capture=True)
-    remote_ready(run, volume)
+    check_target(run, volume, project)
     print("Target:", project, "/ production / cvit-crm /", volume)
+    print("Checking the volume. Enter your SSH key passphrase if prompted.", flush=True)
+    run("volume", "files", "--volume", volume, "list", "/")
+    print("\nContinue only if cvit.lock is listed and neither live nor transfer.cvit is present.")
     print("Stop local CRM and all writers. This sends company data, .env and supplier certificates.")
     if input("Type SEND to upload the encrypted snapshot and start private import: ").strip() != "SEND":
         raise SystemExit("Cancelled before upload.")
@@ -93,12 +105,13 @@ def send(run, folder, volume, project):
         print("Creating and verifying a temporary encrypted snapshot...", flush=True)
         archive = backup_primary.backup(ROOT, folder, password)
         print(f"Verified: {archive.stat().st_size / 1024**2:.1f} MiB", flush=True)
-        remote_ready(run, volume)
-        # No re-deployment until the upload finishes. Never overwrite any remote file.
+        check_target(run, volume, project)
+        # Default upload refuses to replace an existing transfer. An SSH error
+        # must leave the existing password and service mode untouched.
+        print("Uploading /transfer.cvit. Enter your SSH key passphrase again if prompted.", flush=True)
+        run("volume", "files", "--volume", volume, "upload", archive.name, "/transfer.cvit")
         run("variable", "set", "CVIT_TRANSFER_PASSWORD", "--stdin", "--skip-deploys",
             secret=password.encode("ascii"))
-        print("Uploading /transfer.cvit ...", flush=True)
-        run("volume", "files", "--volume", volume, "upload", archive.name, "/transfer.cvit")
         run("variable", "set", "CVIT_MODE=import")
         print("IMPORT REQUESTED. Keep the local server stopped. Check Railway logs before cutover.")
 
@@ -110,7 +123,7 @@ def main():
     parser.add_argument("project", type=UUID)
     parser.add_argument("volume", type=UUID)
     args = parser.parse_args()
-    if not sys.stdin.isatty() or not (ROOT / MARKER).is_file():
+    if not sys.stdin.isatty() or not sys.stdout.isatty() or not (ROOT / MARKER).is_file():
         parser.error("Run on the primary Windows computer in an interactive terminal.")
     with tempfile.TemporaryDirectory(prefix="cvit-transfer-") as temp:
         folder = Path(temp).resolve()
