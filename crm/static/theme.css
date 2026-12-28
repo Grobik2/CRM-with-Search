@@ -389,7 +389,6 @@ html[data-theme] body .cv-notice button {
   html[data-theme] body .kb-tools button[data-fn="tab:list"] {grid-row:3;grid-column:2}
   html[data-theme] body .kb-tools:has(>button:not([data-fn])) .kb-switch {grid-column:1;min-width:0}
   html[data-theme] body .kb-tools .kb-switch button {font-size:13px;padding:9px 4px}
-  html[data-theme] body .search-box #btn-export {grid-column:auto}
   html[data-theme] body .search-panel {padding:13px}
   html[data-theme] body .search-box {gap:8px}
   html[data-theme] body .search-box :is(button,.btn-photo) {min-width:0;padding-inline:6px}
@@ -407,19 +406,18 @@ html[data-theme] body.cvit-shell .cvit-sb {--sb-muted:var(--secondary)}
 @media screen {
   html[data-theme] body {
     --cv-gap:16px;
+    --cv-gutter:clamp(20px,2.5vw,36px);
+    --cv-pad:20px;
     --cv-height:42px;
     --cv-title:clamp(24px,2.4vw,32px);
     --cv-hover:color-mix(in srgb,var(--cv-accent) 54%,var(--edge));
   }
-  html[data-theme] body.cv-dense { --cv-gap:10px; --cv-height:36px }
+  html[data-theme] body.cv-dense { --cv-gap:10px; --cv-height:36px; --cv-pad:12px }
   html[data-theme] body :is(#clients .cl-head,.ph,main>.row) > h1,
-  html[data-theme] body :is(#clients .cl-head,.ph) > div > h1,
+  html[data-theme] body :is(#clients .cl-head,.ph,.sr-toolbar) > div > h1,
   html[data-theme] body main > h1 {
     font-size:var(--cv-title); font-weight:720; letter-spacing:-.035em;
     line-height:1.22; color:var(--ink); overflow-wrap:anywhere;
-  }
-  html[data-theme] body > header :is(.brand h1,h1) {
-    font-size:21px; font-weight:700; letter-spacing:-.025em; color:var(--ink)
   }
   html[data-theme] body :is(.dash-widget,.cl-panel,.insight section,.cat-group,.po-browser,
     .wh-box,.kb-lane,.est-metric,.search-panel,.onec,.tablewrap,.tw,.grid-p .pc) {
@@ -470,7 +468,7 @@ html[data-theme] body.cvit-shell .cvit-sb {--sb-muted:var(--secondary)}
   html[data-theme] body .wrap details.info {background:var(--surface); border-color:var(--edge); border-radius:var(--cv-radius)}
 }
 @media screen and (max-width:900px) {
-  html[data-theme] body, html[data-theme] body.cv-dense {--cv-height:44px; --cv-gap:12px}
+  html[data-theme] body, html[data-theme] body.cv-dense {--cv-height:44px; --cv-gap:12px; --cv-pad:14px; --cv-gutter:12px}
   html[data-theme] body :is(.toolbar,.cl-tools,.kb-tools,.po-tools,.ins-tools,.wh-bar,.fin-controls)
     :is(input[type=search],select) {font-size:16px}
 }
@@ -519,11 +517,12 @@ html[data-theme] body.cvit-shell .cvit-sb {--sb-muted:var(--secondary)}
   html[data-theme] body.cvit-shell :is(.sb-item,.sb-theme,.sb-fold,.sb-out,button,a):focus-visible {
     outline:2px solid var(--cv-accent); outline-offset:2px;
   }
-  html[data-theme] body.cvit-shell :is(.ph,.cl-head,main>.row:first-child) h1 {
-    display:flex; align-items:center; gap:9px; flex-wrap:wrap;
+  html[data-theme] body.cvit-shell :is(.ph h1,.cl-head h1,main>.row:first-child h1,main>h1,.sr-toolbar h1,#app>header .ptitle) {
+    position:relative; padding-inline-start:14px;
   }
-  html[data-theme] body.cvit-shell :is(.ph,.cl-head,main>.row:first-child) h1:before {
-    content:""; width:5px; height:.92em; border-radius:4px; background:var(--cv-action);
+  html[data-theme] body.cvit-shell :is(.ph h1,.cl-head h1,main>.row:first-child h1,main>h1,.sr-toolbar h1,#app>header .ptitle)::before {
+    content:""; position:absolute; inset:0.15em auto auto 0; width:5px; height:.92em;
+    border-radius:4px; background:var(--cv-action);
   }
   html[data-theme] body.cvit-shell :is(.dash-grid>section,.search-panel,.cl-panel,.po-browser,
     .insight section,.kb-card,.wh-root .panel,.health,.tablewrap,.tw,.fin .box,.doc-side,.cat-group) {
@@ -539,7 +538,7 @@ html[data-theme] body.cvit-shell .cvit-sb {--sb-muted:var(--secondary)}
   html[data-theme] body.cvit-shell :is(.cl-panel,.tablewrap,.tw,.fin) thead th {
     background:var(--cv-tint); padding-block:13px; color:var(--ink);
   }
-  html[data-theme] body.cvit-shell:not(.cv-dense) :is(.cl-panel,.tablewrap,.tw,.fin) tbody td {
+  html[data-theme] body.cvit-shell:not(.cv-dense) :is(.cl-panel,.tablewrap:not(.catalog-table),.tw,.fin) tbody td {
     padding-block:12px;
   }
   html[data-theme] body.cvit-shell main:has(cvit-projects) #tabs {
@@ -568,4 +567,167 @@ html[data-theme] body.cvit-shell .cvit-sb {--sb-muted:var(--secondary)}
 @media screen and (max-width:900px) {
   /* The reconnect banner returns above the tab bar when the drawer closes. */
   body:has(.cvit-sb.open) .cv-connection {visibility:hidden}
+}
+
+/* Page rhythm, controls and data tables. Scope size rules to full-size controls,
+   leaving inline cost editors, icon buttons, chat bubbles and print layouts alone. */
+@media screen {
+  html[data-theme] body.cvit-shell :is(#clients,main.cv-tool,.wrap:has(>.ph),main:has(>.sr-toolbar),main:has(>#panel),main:has(>#tabs):not(:has(#rooms))) {
+    padding-inline:var(--cv-gutter); padding-top:clamp(18px,2.2vw,32px);
+  }
+  html[data-theme] #app>header .ptitle {font-size:clamp(21px,1.8vw,26px); line-height:1.22}
+  html[data-theme] #app>header nav button.active {background:var(--cv-soft); color:var(--cv-accent)}
+  html[data-theme] #clients .cl-head {margin-top:0; margin-bottom:var(--cv-gap)}
+  html[data-theme] body.cvit-shell :is(#clients .cl-columns,#panel #directory .staff-labels) {
+    background:var(--cv-tint); color:var(--ink); font-weight:650;
+  }
+  html[data-theme] #clients .cl-columns button {color:var(--ink); font-weight:650}
+  html[data-theme] #directory #filters button {min-height:var(--cv-height); border-radius:var(--cv-control)}
+  html[data-theme] #directory #filters button.active {color:var(--cv-accent); background:var(--cv-soft)}
+  .cv-tool {margin-inline:auto; padding-bottom:32px; color:var(--ink)}
+  .cv-search {max-width:1550px}
+  .cv-search .layout {padding:0}
+  .cv-search .ph .meta {display:flex; align-items:center; gap:5px; flex-wrap:wrap}
+  .cv-search .pill {background:var(--cv-soft); color:var(--cv-accent); border:none}
+  .cv-search #sync-info {margin-inline-start:6px}
+  .cv-admin {max-width:930px}
+  .cv-bulk {max-width:1100px}
+  .cv-tool .ph {
+    display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+    gap:var(--cv-gap); margin-bottom:var(--cv-gap);
+  }
+  .cv-tool .ph h1 {margin:0}
+  html[data-theme] .ph :is(.sub,.meta) {color:var(--secondary); margin-top:5px; font-size:14px; line-height:1.5}
+  html[data-theme] body.cvit-shell :is(.cv-tool>.card,.sheet,.search-panel,.work-page .wrap>.box) {
+    padding:var(--cv-pad); border:var(--cv-frame); border-radius:var(--cv-radius);
+    box-shadow:var(--cv-shadow); background:var(--surface);
+  }
+  html[data-theme] .cv-tool>.card {margin-bottom:var(--cv-gap); line-height:1.5}
+  .cv-admin .card h2,.cv-bulk .card>label>strong,.cv-bulk #preview-card>strong {
+    font-size:18px; font-weight:680; letter-spacing:-.02em;
+  }
+  .cv-admin .card .muted {color:var(--secondary); margin:8px 0}
+  .cv-admin code {font-size:.93em; color:var(--ink); overflow-wrap:anywhere}
+  .cv-admin #msg.ok {color:var(--positive)}
+  .cv-admin #msg.err,.cv-bulk #preview .no {color:var(--danger)}
+  html[data-theme] .cv-admin input[type=file] {
+    margin:6px 0 12px; padding:6px; border:1px dashed var(--cv-hover);
+    background:var(--well); color:var(--secondary); font:inherit;
+  }
+  html[data-theme] :is(.cv-admin,#panel) input[type=file]::file-selector-button {
+    border:var(--cv-frame); border-radius:8px; background:var(--surface); color:var(--cv-accent);
+    font-family:inherit; font-size:14px; font-weight:600; cursor:pointer; padding:8px 12px; margin-inline-end:10px;
+  }
+  html[data-theme] .cv-bulk .hint code {display:block; padding:10px 12px; background:var(--well); border-radius:var(--cv-control); margin:8px 0}
+  .cv-bulk .actions .chk {flex:1 1 235px}
+  .cv-bulk .actions input {width:18px; height:18px; flex:none}
+  .cv-bulk #preview {margin-top:var(--cv-gap); overflow-x:auto; max-width:100%}
+  .cv-bulk #preview table {margin:0; font-size:14px}
+  .cv-bulk #preview :is(th,td) {border:0; border-bottom:var(--cv-frame); vertical-align:top; overflow-wrap:anywhere}
+  .cv-bulk #preview tr:last-child td {border-bottom:0}
+  .cv-bulk #preview :is(.ok,.price) {color:var(--positive)}
+  .cv-bulk #preview .retail {color:var(--link)}
+  .cv-bulk #preview small {font-size:13px; font-weight:400; color:var(--secondary)}
+  html[data-theme] body.cvit-shell :is(.tablewrap,.tw,.fin,.cl-panel) table {
+    color:var(--ink); font-variant-numeric:tabular-nums;
+  }
+  html[data-theme] body.cvit-shell :is(.tablewrap,.tw,.fin,.cl-panel) tbody tr:focus-within td {
+    background:var(--cv-soft)
+  }
+  html[data-theme] body.cvit-shell :is(.cv-admin .btn,.cv-bulk #btn-xls) {
+    display:inline-flex; align-items:center; justify-content:center; background:var(--surface);
+    color:var(--link); border:var(--cv-frame); text-decoration:none;
+  }
+  html[data-theme] body.cvit-shell :is(.cv-tool .ph .btn,.cv-tool>.card button,.sr-toolbar button,
+    #newTaskBtn,#newGroup,#create,#finNew,#finExport,#modeTabs button,.opts .btn,.work-page .btn:not(.small),
+    #screen>.row button,.cl-switch button,#app>header nav button,.staff-actions button,#panel .save,
+    #doc-panel .batch-bar button,#doc-clear,#brain-lookup,dialog form button.primary) {
+    box-sizing:border-box; min-height:var(--cv-height); border-radius:var(--cv-control);
+    font-family:inherit; font-size:14px; font-weight:600; line-height:1.35;
+    padding:8px 14px; white-space:normal; overflow-wrap:anywhere;
+  }
+  html[data-theme] body.cvit-shell :is(.grid,.tplrow,.filters,.sr-toolbar,#panel,.cv-tool .toolbar,
+    .fin-controls,.cl-tools,.po-tools,.kb-tools,.ins-tools,.wh-bar,#entry,.staff-actions,.dash-tools)
+    :is(input:not([type=checkbox],[type=radio],[type=file],[type=color],[type=range],[type=hidden]),select):not(table *) {
+    box-sizing:border-box; min-height:var(--cv-height); min-width:0; max-width:100%;
+    padding-block:8px; border-radius:var(--cv-control); font-family:inherit; line-height:1.35;
+  }
+  html[data-theme] body.cvit-shell :is(#roomQuery,#bulk-text,.work-page .add input,.cv-tool .toolbar input) {
+    border-radius:var(--cv-control); font-family:inherit;
+  }
+  html[data-theme] body.cvit-shell :is(.grid,.filters,.sr-toolbar,.staff-actions,.opts) {gap:var(--cv-gap)}
+  html[data-theme] body.cvit-shell :is(.grid,.filters,.cv-tool,#panel,.work-page) input[type=checkbox] {accent-color:var(--cv-accent)}
+  html[data-theme] body.cvit-shell :is(.staff-labels,.cl-panel thead,.sheet .detail,.totals,.sr-toolbar small) {
+    font-variant-numeric:tabular-nums
+  }
+  html[data-theme=dark] #directory .staff-state {background:var(--well);color:var(--secondary)}
+  html[data-theme=dark] #directory .staff-state.enabled {background:#183f39;color:var(--positive)}
+  html[data-theme] .sr-toolbar h1 {margin-top:4px}
+  html[data-theme] .sheet {margin-top:var(--cv-gap)}
+  html[data-theme] body.cvit-shell main:has(>.sr-toolbar) .filters {
+    border:var(--cv-frame); border-radius:var(--cv-radius); box-shadow:var(--cv-shadow);
+    padding:var(--cv-pad); background:var(--surface); margin:var(--cv-gap) 0;
+  }
+  html[data-theme] body.cvit-shell .cv-search .search-panel {container-type:inline-size}
+  html[data-theme] body.cvit-shell .cv-search .search-box {
+    display:grid; grid-template-columns:1fr 1fr 1fr 1.15fr 1.65fr; gap:10px; margin-bottom:var(--cv-gap);
+  }
+  html[data-theme] body.cvit-shell .search-box #q {grid-column:1/-2; padding:10px 14px; min-height:var(--cv-height); min-width:0}
+  html[data-theme] body.cvit-shell .search-box :is(button,.btn-photo) {
+    min-height:var(--cv-height); min-width:0; padding:8px; font:inherit; font-size:14px; font-weight:600; line-height:1.35;
+    border-radius:var(--cv-control); overflow-wrap:anywhere; text-align:center;
+  }
+  html[data-theme] body.cvit-shell .cv-search #filters {
+    display:grid; grid-template-columns:minmax(0,2fr) repeat(2,minmax(0,1fr)) minmax(0,1.6fr) auto;
+    gap:10px; padding-top:var(--cv-gap); border-top:var(--cv-frame)
+  }
+  html[data-theme] body.cvit-shell #filters label {min-width:0; font-size:13px; font-weight:600; gap:6px; color:var(--secondary)}
+  html[data-theme] body.cvit-shell #filters :is(select,input) {font-size:14px; width:100%; font-weight:400}
+  html[data-theme] body.cvit-shell #reset-filters {font-size:14px; font-weight:600; min-height:var(--cv-height); color:var(--link)}
+  html[data-theme] body.cvit-shell #filters:has(#brain-lookup) #reset-filters {grid-column:1/-1; justify-self:end}
+}
+@container (max-width:740px) {
+  html[data-theme] body.cvit-shell .cv-search :is(.search-box,#filters) {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+  html[data-theme] body.cvit-shell .cv-search .search-box :is(#q,#btn,#doc-choose),
+  html[data-theme] body.cvit-shell #filters label:first-child {grid-column:1/-1}
+  html[data-theme] body.cvit-shell .cv-search #filters:has(#brain-lookup) #reset-filters {justify-self:stretch}
+}
+@media screen and (max-width:900px) {
+  html[data-theme] body.cvit-shell :is(.cv-tool,#panel,.grid,.actions,.tplrow,.filters,.sr-toolbar,.kb-tools,.fin-controls,
+    .cl-tools,.wh-bar,.dash-tools,.work-page,dialog,#modalRoot,.toolbar,#directory,.po-tools)
+    :is(input:not([type=checkbox],[type=radio],[type=range],[type=file],[type=color]),select,textarea):not(table *) {
+    font-size:16px;
+  }
+  html[data-theme] body.cvit-shell .cv-search #filters :is(input,select) {font-size:16px}
+  html[data-theme] body.cvit-shell :is(.grid-p .pc .btn,.staff-head button,.sheet .buttons button,.cv-admin button,.cl-switch button) {
+    min-height:44px; white-space:normal; padding-inline:10px;
+  }
+  html[data-theme] #clients .cl-columns {padding-block:0}
+  html[data-theme] #clients .cl-columns button {min-height:44px}
+  .cv-search #sync-info {margin-inline-start:0}
+  .cv-bulk .actions>* {flex:1 1 auto}
+  .cv-bulk .actions .chk {flex-basis:100%}
+  .cv-admin .card button,.cv-bulk .actions button {width:100%}
+  html[data-theme] body.cvit-shell .cv-search .search-box :is(button,.btn-photo) {padding-inline:5px}
+}
+@media screen and (max-width:360px) {
+  html[data-theme] body.cvit-shell .cv-search #filters label:last-of-type {grid-column:1/-1}
+  html[data-theme] body.cvit-shell .cv-search #filters:not(:has(#brain-lookup)) #reset-filters {grid-column:1/-1}
+  html[data-theme] body.cvit-shell .fin-controls label:has(input[type=date]) {grid-column:1/-1}
+}
+@media screen and (max-width:760px) {
+  .cv-bulk #preview thead {position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden}
+  .cv-bulk #preview :is(table,tbody) {display:block}
+  .cv-bulk #preview tr {display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; padding:14px; border-bottom:var(--cv-frame)}
+  .cv-bulk #preview tr:last-child {border:0}
+  html[data-theme] body.cvit-shell .cv-bulk #preview.tablewrap tbody tr td {
+    border:0; padding:0; white-space:normal; min-width:0;
+  }
+  .cv-bulk #preview td:first-child {color:var(--secondary)}
+  .cv-bulk #preview td:nth-child(2) {font-weight:650}
+  .cv-bulk #preview td:nth-child(n+3) {grid-column:1/-1}
+  .cv-bulk #preview td[data-label] {text-align:right}
+  .cv-bulk #preview td[data-label]::before {
+    content:attr(data-label); float:left; color:var(--secondary); font-weight:400; margin-inline-end:10px;
+  }
 }

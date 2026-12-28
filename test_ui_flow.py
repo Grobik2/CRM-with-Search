@@ -774,3 +774,44 @@ class WorkspaceFlow(unittest.TestCase):
         page.goto("/projects?section=warehouse")
         expect(page.locator("cvit-warehouse")).to_be_visible()
         self.assertIn(self.url + "/api/projects?focus=0", requests)
+
+    def test_workspace_controls_and_mobile_table(self):
+        page = self.page
+        cases = {
+            "/search": "#q, #btn, #btn-portals, #doc-choose, #btn-export, #f-site",
+            "/bulk": "#btn-go, #btn-xls",
+            "/nomenclature": "#q, #site, #btn",
+            "/admin": "#btn-upload, #btn-sync",
+            "/crm/service-reports": "#template, #month, #year, #excel",
+            "/projects": "#create",
+            "/crm/?view=board": "#newTaskBtn, #boardCalendar",
+        }
+        for path, controls in cases.items():
+            with self.subTest(path=path):
+                page.goto(path)
+                page.locator("body.cvit-shell").wait_for()
+                page.locator(controls).first.wait_for()
+                for width, theme in ((1280, "light"), (320, "dark")):
+                    page.set_viewport_size({"width": width, "height": 812})
+                    page.evaluate("t=>cvitTheme.set(t)", theme)
+                    sizes = page.locator(controls).evaluate_all("""els => els.map(e => {
+                        const style = getComputedStyle(e);
+                        return [e.id, e.offsetHeight, style.borderRadius, e.scrollWidth - e.clientWidth];
+                    })""")
+                    self.assertEqual(len(sizes), len(controls.split(",")))
+                    for key, height, radius, overflow in sizes:
+                        self.assertGreaterEqual(height, 44 if width == 320 else 42, (width, key))
+                        self.assertEqual(radius, "12px", (width, key))
+                        self.assertLessEqual(overflow, 1, (width, key))
+        page.goto("/bulk")
+        page.locator("#bulk-text").fill("ST4000VX016 x 2\nMISSING999")
+        page.locator("#btn-go").click()
+        rows = page.locator("#preview tbody tr")
+        expect(rows).to_have_count(2)
+        expect(rows.first.locator("[data-label='Каталог']")).to_contain_text("Seagate")
+        expect(rows.first.locator("[data-label='Ціна']")).to_contain_text("грн")
+        expect(rows.last).to_contain_text("не знайдено")
+        expect(rows.first).to_have_css("display", "grid")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.set_viewport_size({"width": 1280, "height": 812})
+        expect(rows.first).to_have_css("display", "table-row")
