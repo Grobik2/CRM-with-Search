@@ -90,3 +90,23 @@ class SearchDocuments(TestCase):
     def test_unrecognized_quote_never_searches_contacts(self):
         self.assertEqual(list(fs.sheet_items([["Ім’я менеджера"], ["Комерційна пропозиція № 2"],
                                               ["телефон: 12345"]])), [])
+
+    def test_dated_pdf_goods_across_pages(self):
+        pages = [
+            "Контактні дані\n№ Дата Товари (роботи, послуги) Кіл-ть Од. Ціна Сума\n"
+            "Мережа 200,00\n1 01.02.26 Конектори набір 100 шт\n3 шт 20,00 60,00\n"
+            "2 01.02.26 Кабель\n1 200 м 2,00 2 400,00\n"
+            "3 01.02.26 Диск TEST-550(A) 2 шт 70,00 140,00 120,00",
+            "3 01.02.26 Диск TEST-550(A) 2 шт 70,00 120,00\n20,00\n"
+            "4 01.02.26 Диск TEST-550(A) 2 шт 70,00 120,00\n"
+            "Роботи 300,00\n1 01.02.26 Встановлення 1 шт 300,00 300,00\n"
+            "Разом: 500,00\nВ тому числі ПДВ: 80,00",
+        ]
+        from unittest.mock import patch
+        with patch("pypdf.PdfReader") as reader:
+            reader.return_value.is_encrypted = False
+            reader.return_value.pages = [Mock(extract_text=Mock(return_value=p)) for p in pages]
+            rows = list(fs.pdf(b""))
+        self.assertEqual([x["qty"] for x in rows], [3, 1200, 2, 2])
+        self.assertEqual(rows[0]["name"], "Конектори набір 100 шт")
+        self.assertEqual(rows[2]["sku"], "TEST-550(A)")

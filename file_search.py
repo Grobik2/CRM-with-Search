@@ -85,17 +85,18 @@ def document_items(rows, fields, number):
             continue
         if number is not None and not re.fullmatch(r"\d+[.)]?", cell(number)):
             continue
-        sku = cell(fields.get("sku"))
-        if not sku:
-            # Prefer the model embedded in the name, not dimensions such as 600x500.
-            for match in MODEL.finditer(name):
-                token = match.group().strip("./")
-                if token.endswith(")") and token.count(")") > token.count("("):
-                    token = token[:-1]
-                if re.match(r"^[A-Za-z]", token) and len(token) >= 5 and sum(c.isdigit() for c in token) >= 2:
-                    sku = token
-                    break
-        yield position(name, sku, qty)
+        yield position(name, cell(fields.get("sku")) or embedded_model(name), qty)
+
+
+def embedded_model(name):
+    # Prefer the model embedded in the name, not dimensions such as 600x500.
+    for match in MODEL.finditer(name):
+        token = match.group().strip("./")
+        if token.endswith(")") and token.count(")") > token.count("("):
+            token = token[:-1]
+        if re.match(r"^[A-Za-z]", token) and len(token) >= 5 and sum(c.isdigit() for c in token) >= 2:
+            return token
+    return ""
 
 
 def sheet_items(rows):
@@ -180,6 +181,62 @@ def excel(data, ext):
                     yield from sheet_items(islice(sheet.iter_rows(values_only=True, max_col=80), 10000))
 
 
+# BAS prints a dated table without a separate item code in some quotation forms.
+DATED_HEADER = re.compile(r"№\s*Дата\s+Товари\s*\(роботи,\s*послуги\)\s*(?:Кіл-ть|Кількість|К-сть)", re.I)
+DATED_ROW = re.compile(r"^(\d{1,4})\s+(\d{2}\.\d{2}\.\d{2,4})\s+(.+)$")
+# Require the price columns after the unit so "100 шт" in a package name stays intact.
+QUANTITY = re.compile(
+    r"\s+(\d+(?: \d{3})*(?:[.,]\d+)?)\s+"
+    r"(шт|м|м2|м²|м3|кг|компл|комплект|уп|упак|пара|пар|од|набір|бухта|пач|рул|л)\.?\s+"
+    r"\d[\d ]*[.,]\d{2}\s+\d[\d .,]*$", re.I)
+SECTION_SUM = re.compile(r"^[^\d].*\s\d[\d ]*[.,]\d{2}$")
+
+
+def dated_goods(pages):
+    in_table = services = False
+    pending = last = None
+    for page in pages:
+        first = True
+        for raw in page.splitlines():
+            line = " ".join(raw.split())
+            if not line:
+                continue
+            if DATED_HEADER.search(line):
+                in_table = True
+                continue
+            if not in_table:
+                continue
+            if TOTAL.match(line):
+                return
+            start = DATED_ROW.match(line)
+            if start:
+                number, stamp, pending = start.groups()
+            elif SERVICE.match(line) or (not pending and SECTION_SUM.match(line)):
+                services = bool(SERVICE.match(line))
+                pending = None
+                last = None
+                continue
+            elif pending:
+                pending += " " + line
+            else:
+                continue
+            if len(pending) > 900:
+                pending = None
+                continue
+            tail = QUANTITY.search(pending)
+            if not tail:
+                continue
+            name = clean(pending[:tail.start()])
+            pending = None
+            qty = tail[1].replace(" ", "").replace(",", ".")
+            key = (number, stamp, name, qty, tail[2])
+            # A discount may continue on the next page with the previous line repeated.
+            repeated = first and key == last
+            first, last = False, key
+            if name and not repeated and not services and not SERVICE.match(name) and float(qty):
+                yield position(name, embedded_model(name), qty)
+
+
 def pdf(data):
     from pypdf import PdfReader
     reader = PdfReader(BytesIO(data))
@@ -187,14 +244,22 @@ def pdf(data):
         raise DocumentError("PDF захищено паролем. Виберіть незахищену копію.")
     if len(reader.pages) > 100:
         raise DocumentError("Виберіть PDF до 100 сторінок.")
-    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    pages = [page.extract_text() or "" for page in reader.pages]
+    text = "\n".join(pages)
     if not text.strip():
         raise DocumentError("У PDF немає тексту. Для скану спочатку розпізнайте текст або виберіть Excel.")
+    if DATED_HEADER.search(text):
+        yield from dated_goods(pages)
+        return
     products, _ = parse_1c_text(text)
     if products:
         for item in products:
+            if SERVICE.match(item.get("section", "")) or SERVICE.match(item["name"]):
+                continue
             yield position(item["name"], item.get("sku") or item.get("code", ""), item["qty"])
         return
+    if any(DOC_TITLE.match(clean(line)) for line in text.splitlines()):
+        raise DocumentError("Не знайдено товарної таблиці в PDF. Завантажте Excel або PDF із текстовою таблицею.")
     for raw in text.splitlines():
         line = re.sub(r"^\d{1,4}[.)]\s+", "", clean(raw))
         if len(line) < 3 or SKIP.match(line) or re.match(r"^(№|артикул\b|назва\b|найменування\b|sku\b|quantity\b|page\b)", line, re.I):
