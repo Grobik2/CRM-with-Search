@@ -561,6 +561,7 @@
   </style>
   <link rel="stylesheet" href="/crm/static/shell.css" />
   <link rel="stylesheet" href="/crm/static/theme.css" />
+  <script src="/crm/static/file_portals.js"></script>
   <script src="/crm/static/theme.js"></script>
   <script src="/crm/static/shell.js" defer></script>
 <style>
@@ -575,6 +576,17 @@
     #doc-panel button {background:var(--well);color:var(--ink);border:1px solid var(--edge);border-radius:9px;padding:9px;cursor:pointer;font:inherit}
     #doc-panel .doc-head {display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px}
     #doc-panel .doc-head strong {min-width:0}
+    #doc-portals {margin:12px 0;padding:10px;background:var(--well);border-radius:10px}
+    #doc-portals summary {color:var(--accent)}
+    #doc-portals .batch-bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0}
+    #doc-portals label {display:flex;align-items:center;gap:6px;min-width:0}
+    #doc-portals input[type=checkbox] {width:18px;height:18px;flex:none}
+    #doc-portals button:disabled {opacity:.55;cursor:default}
+    #doc-portals #batch-start {background:#5749bb;color:white}
+    #batch-rows {max-height:340px;overflow:auto}
+    #batch-rows > div {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:8px;align-items:center;padding:8px;border-bottom:1px solid var(--edge);background:var(--surface)}
+    #batch-rows input[type=text] {min-width:0;width:100%;padding:8px;color:var(--ink);background:var(--well);border:1px solid var(--edge);border-radius:8px;font:inherit}
+    @media(max-width:650px){ #batch-rows > div {grid-template-columns:minmax(0,1fr)}}
     #doc-list {max-height:330px;overflow:auto;margin-top:10px}
     #doc-list button {width:100%;text-align:left;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin:0 0 6px;font-size:14px}
     #doc-list button:hover,#doc-list button[aria-current=true]{border-color:var(--accent);background:var(--selection)}
@@ -673,6 +685,23 @@
         <section id="doc-panel" hidden aria-label="Пошук за файлом">
           <div class="doc-head"><strong id="doc-name"></strong><button type="button" id="doc-clear">Прибрати</button></div>
           <div id="doc-info" role="status"></div>
+          <details id="doc-portals" hidden>
+            <summary>Шукати в кабінетах постачальників</summary>
+            <p>Перевірте запити перед запуском. Постачальники отримають текст вибраних запитів. Сам файл залишиться в CRM.</p>
+            <div class="batch-bar" id="batch-sites"></div>
+            <div class="batch-bar">
+              <button type="button" id="batch-all">Усі позиції</button>
+              <button type="button" id="batch-missing">Без точного збігу в каталозі</button>
+              <button type="button" id="batch-none">Зняти вибір</button>
+            </div>
+            <div id="batch-rows"></div>
+            <div class="batch-bar">
+              <button type="button" id="batch-start" disabled>Почати пошук</button>
+              <button type="button" id="batch-stop" hidden>Зупинити чергу</button>
+              <span id="batch-info" role="status"></span>
+            </div>
+            <small>Залишайте сторінку відкритою. Однакові запити об’єднуються. Після зупинки поточний запит на сервері може завершитися.</small>
+          </details>
           <details id="doc-details" hidden open>
             <summary>Позиції з файлу</summary>
             <small>Натисніть на позицію, щоб переглянути пропозиції або уточнити запит.</small>
@@ -1484,7 +1513,7 @@
       else localStorage.setItem(PT_KEY, JSON.stringify(keys));
       refreshPicker(picker);
     });
-    function ptRender(d) {
+    function ptRender(d, fromFile=false) {
       const chips = (d.results || []).map(r => {
         const n = (r.items || []).length;
         const cls = r.status === "ok" ? (n ? "ok" : "none") : "bad";
@@ -1502,12 +1531,12 @@
         sum += ` · найдешевше ${fmtUah(best.price)} (${best.site})`;
       }
       if (d.error) sum += ` · ${d.error}`;
-      webBox.innerHTML = `<div class="web-sum">${escH(sum)}<div class="pt-chips">${chips}</div>${ptPicker()}
+      webBox.innerHTML = `<div class="web-sum">${escH(sum)}<div class="pt-chips">${chips}</div>${fromFile ? "" : ptPicker()}
         <div class="src">Ціни в доларах/євро переведено за курсом НБУ; оригінал — у характеристиках товару.</div></div>`;
       webBox.classList.add("show");
       currentPage = 1; totalPages = items.length ? 1 : 0; pager.classList.remove("show");
       if (items.length || d.done) renderCards(items);
-      if (d.done) reviewOffers(d.q || "", items, results.querySelectorAll(".card .name"));
+      if (d.done && !fromFile) reviewOffers(d.q || "", items, results.querySelectorAll(".card .name"));
       if (!items.length && d.done) results.innerHTML = '<div class="empty">У кабінетах нічого не знайдено.</div>';
       else if (!items.length) results.innerHTML = "";
     }
@@ -1690,6 +1719,13 @@
     (() => {
       const el = id => document.getElementById("doc-"+id);
       let file, pending;
+      const batch = createFilePortals(el("portals"), ptSel, data => {
+        beginSearch();
+        currentQuery=qEl.value=data.q;
+        el("details").open=false;
+        ptRender(data,true);
+        webBox.scrollIntoView({block:"start"});
+      });
       const money = new Intl.NumberFormat("uk-UA",{style:"currency",currency:"UAH"});
       function text(tag,value,cls="") {
         const n=document.createElement(tag);
@@ -1745,6 +1781,7 @@
           if(controller.signal.aborted)return;
           if(!response.ok)throw Error(typeof result.detail==="string"?result.detail:result.message||"Перевірте файл і фільтри.");
           el("list").replaceChildren(...result.rows.map(render));
+          batch.setRows(result.rows);
           el("info").textContent="Знайдено позицій у каталозі: "+result.rows.filter(x=>x.offer).length+" із "+result.rows.length+
             (result.truncated?" · Оброблено перші 200 позицій. Розділіть файл для решти.":"");
           if(result.rows.some(row=>row.ocr))
@@ -1756,6 +1793,7 @@
         }
       }
       el("clear").onclick=()=>{
+        batch.clear();
         pending?.abort();
         file=null;
         el("panel").hidden=true;
@@ -1765,6 +1803,7 @@
       el("choose").onclick=()=>el("file").click();
       el("file").onchange=()=>{
         if(!el("file").files.length)return;
+        batch.clear();
         file=el("file").files[0];
         el("file").value="";
         qEl.value="";
