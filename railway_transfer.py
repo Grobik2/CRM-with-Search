@@ -80,6 +80,7 @@ def check_target(run, volume, project):
             or settings.get("RAILWAY_PROJECT_ID", project) != project
             or settings.get("RAILWAY_VOLUME_ID", volume) != volume):
         raise SystemExit("Expected prepare mode with no pending transfer. Check Railway.")
+    return settings
 
 
 def send(run, folder, volume, project):
