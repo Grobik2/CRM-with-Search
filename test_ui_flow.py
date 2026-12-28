@@ -671,3 +671,70 @@ class WorkspaceFlow(unittest.TestCase):
         page.locator("#q").press("Enter")
         page.locator("#status").filter(has_text="Знайдено: 0").wait_for()
         self.assertEqual(page.get_by_text("Seagate SkyHawk", exact=False).count(), 0)
+
+    def test_file_portals(self):
+        from io import BytesIO
+        import openpyxl
+        p = self.page
+        requests = []
+        portals = [dict(key="cms", name="CMS", available=True),
+                   dict(key="other", name="Other", available=True),
+                   dict(key="locked", name="Locked", available=True, locked_min=5)]
+        p.route("**/api/portals", lambda r: r.fulfill(json=dict(ok=True, portals=portals)))
+
+        def jobs(route):
+            if route.request.method == "POST":
+                requests.append(route.request.post_data_json)
+                route.fulfill(json=dict(ok=True, job=str(len(requests))))
+            else:
+                item = dict(site="CMS", sku="TEST123", name="Demo disk", price=650, score=100)
+                route.fulfill(json=dict(ok=True, done=len(requests) == 1, q=requests[-1]["q"],
+                                        results=[dict(key="cms", name="CMS", status="ok", items=[item])]))
+
+        p.route("**/api/portal-search**", jobs)
+        p.goto("/search")
+        book = openpyxl.Workbook()
+        book.active.append(["Назва", "Артикул", "Кількість"])
+        book.active.append(["Диск", "ST4000VX016", 3])
+        book.active.append(["Кабель", "MISSING999", 1])
+        data = BytesIO()
+        book.save(data)
+        book.close()
+        upload = p.locator("#doc-file")
+        upload.set_input_files(dict(name="client.xlsx", mimeType="application/octet-stream", buffer=data.getvalue()))
+        p.locator("#doc-portals summary").click()
+        sites = p.locator("#batch-sites input")
+        expect(sites).to_have_count(2)
+        sites.last.uncheck()
+        sites.first.uncheck()
+        expect(p.locator("#batch-start")).to_be_disabled()
+        sites.first.check()
+        p.locator("#batch-missing").click()
+        expect(p.locator("#batch-rows input:checked")).to_have_count(1)
+        p.locator("#batch-all").click()
+        queries = p.locator("#batch-rows input[type=text]")
+        expect(queries.first).to_have_value("ST4000VX016")
+        queries.last.fill("ST4000VX016")
+        self.assertFalse(requests)
+        p.locator("#batch-start").click()
+        expect(p.locator("#batch-info")).to_contain_text("Готово")
+        self.assertEqual(requests, [dict(q="ST4000VX016", portals=["cms"])])
+        p.locator("#batch-rows button").last.click()
+        expect(p.locator(".card .name").first).to_contain_text("Demo disk")
+        p.set_viewport_size({"width":375,"height":812})
+        source = self.browser.new_page()
+        source.set_content("<p>ST4000VX016 x 2</p><p>MISSING999</p>")
+        pdf = source.pdf()
+        source.close()
+        upload.set_input_files(dict(name="items.pdf", mimeType="application/pdf", buffer=pdf))
+        p.locator("#doc-portals summary").click()
+        expect(sites).to_have_count(2)
+        expect(p.locator("#batch-rows button").last).to_be_disabled()
+        self.assertTrue(p.evaluate("document.documentElement.scrollWidth<=innerWidth"))
+        with p.expect_request("**/api/portal-search/2"):
+            p.locator("#batch-start").click()
+        p.locator("#batch-stop").click()
+        expect(p.locator("#batch-info")).to_contain_text("зупинено")
+        self.assertEqual(requests[1]["q"], "ST4000VX016")
+        p.locator("#doc-clear").click()
+        expect(p.locator("#doc-portals")).not_to_be_visible()
