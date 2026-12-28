@@ -107,11 +107,11 @@ class FlowTests(unittest.TestCase):
         self.add_orders()
         config = dict(source="Рекомендація", crew=[3], schedule=dict(start="2027-01-01",finish="2027-01-04"),
                       technical="Камери", note="Внутрішнє")
-        def advance(user=None):
+        def advance(user=None,review=None):
             j=self.card()
             f=j["flow"]
             change=flow.Change(rev=j["rev"], version=f["version"],checks=list(range(len(flow.TASKS[f["phase"]]))),
-                               advance=True,settings=config)
+                               advance=True,settings=config,review=review)
             flow.update(self.j,change,user or self.u)
         advance()
         with self.assertRaises(HTTPException):
@@ -147,7 +147,18 @@ class FlowTests(unittest.TestCase):
         for x in lines:
             x.order.paid=x.order.amount
         flow.apply_orders(flow.Batch(lines=lines),self.admin)
-        advance(self.admin)
+        with self.assertRaises(HTTPException):
+            advance(self.admin)
+        from uuid import uuid4
+        from datetime import date
+        from crm import settlement
+        for kind in ("goods","paid"):
+            p.add_finance(p.finance.Entry(token=uuid4(),day=date.today(),job=self.j,kind=kind,
+                                         amount=sum(x.order.amount for x in lines)),self.admin)
+        review = dict(stamp=settlement.closing(self.j,self.admin)["stamp"],verified=True,
+                      no_cost=True,outcome="Замовлення виконано")
+        advance(self.admin,review)
+        self.assertTrue(settlement.closing(self.j,self.admin)["locked"])
         self.assertEqual(self.card()["stage"],5)
         self.assertEqual(self.card()["flow"]["phase"],4)
         with self.assertRaises(HTTPException):

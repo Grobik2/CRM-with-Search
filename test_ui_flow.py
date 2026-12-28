@@ -134,6 +134,7 @@ class WorkspaceFlow(unittest.TestCase):
         page.locator('#pf-dialog button[type=submit]').click()
         expect(page.locator("#pf-message")).to_contain_text("Оновлено · 2")
         page.set_viewport_size({"width":375,"height":812})
+        page.locator("#pf-q").fill("Сервіс Північ 91")
         expect(page.locator("#pf-results")).to_contain_text("250,35")
         page.locator('#pf-results [data-pf^="edit:"]').first.click()
         page.locator('#pf-dialog [name=paid]').fill("10")
@@ -145,6 +146,62 @@ class WorkspaceFlow(unittest.TestCase):
         expect(page.locator('#pf-save [name=start]')).to_have_value("2027-01-04")
         expect(page.locator('#pf-job-orders')).to_contain_text("250,35")
         self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+
+    def test_director_and_financial_close(self):
+        from datetime import date
+        from io import BytesIO
+        from PIL import Image
+        page=self.page
+        job=page.request.post("/api/projects",data=dict(name="Поділ · звірка",stage=4)).json()["id"]
+        today=date.today().isoformat()
+        docs=[dict(job=job,version=0,order=dict(number="BAS95-"+str(i),customer="Магазин",
+                amount=amount,paid=amount,day=today)) for i,amount in enumerate(["225.50","135.45"])]
+        self.assertTrue(page.request.post("/api/projects/flow/bas/apply",data=dict(lines=docs)).ok)
+        pic=BytesIO()
+        Image.new("RGB",(20,20)).save(pic,"PNG")
+        self.assertTrue(page.request.post(f"/api/projects/flow/{job}/report",multipart={
+            "file":dict(name="site.png",mimeType="image/png",buffer=pic.getvalue())}).ok)
+        self.assertTrue(page.request.put(f"/api/projects/flow/{job}",data=dict(
+            rev=1,version=0,checks=list(range(6)),advance=True,settings=dict(
+                contractor="Команда",schedule=dict(start=today,finish=today)))).ok)
+        page.goto("/projects?section=director")
+        expect(page.locator("#dc-projects")).to_be_visible()
+        page.locator("#dc-q").fill("Поділ · звірка")
+        page.locator("#dc-list a",has_text="Поділ · звірка").click()
+        review=page.locator("#pf-review")
+        expect(review).to_contain_text("Продажі в журналі не збігаються")
+        for i,(kind,amount) in enumerate([("goods","360.95"),("paid","360.95"),("purchases","170.35")],1):
+            review.locator('[data-dc="add"]').click()
+            dialog=page.locator("dialog.dc-modal")
+            dialog.locator('[name=kind]').select_option(kind)
+            dialog.locator('[name=amount]').fill(amount)
+            dialog.locator(".primary").click()
+            expect(review.locator("summary").first).to_contain_text(f"· операцій {i}")
+        expect(review).to_contain_text("Продажі й оплати збігаються")
+        for check in page.locator('#pf-save [name=checks]').all():
+            check.check()
+        page.locator('#pf-save [value=advance]').click()
+        dialog=page.locator("dialog.dc-modal")
+        dialog.locator('[name=outcome]').fill("Монтаж вчасно")
+        dialog.locator('[name=verified]').check()
+        dialog.locator(".primary").click()
+        expect(review).to_contain_text("Фінанси закрито")
+        expect(review).to_contain_text("Монтаж вчасно")
+        expect(review.locator('[data-dc=add]')).to_have_count(0)
+        page.set_viewport_size({"width":375,"height":812})
+        page.goto("/projects?section=director")
+        page.locator("#dc-period").select_option(today[:7]+"-01")
+        page.locator('[data-risk=verified]').click()
+        expect(page.locator("#dc-list")).to_contain_text("Поділ · звірка")
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),375)
+        page.locator("#dc-list a",has_text="Поділ · звірка").click()
+        review.locator('[data-dc=reopen]').click()
+        dialog.locator('[name=reason]').fill("Уточнення витрат")
+        dialog.locator(".primary").click()
+        expect(review).to_contain_text("Уточнення витрат")
+        expect(page.locator('#pf-save [name=checks]:checked')).to_have_count(0)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"),375)
 
 
     def test_receivables_and_project_brief(self):
@@ -293,6 +350,9 @@ class WorkspaceFlow(unittest.TestCase):
         expect(page.locator("#pf-body")).not_to_contain_text("₴")
         expect(page.locator("#pf-body")).not_to_contain_text("Замовлення BAS")
         self.assertEqual(page.request.post("/api/projects/flow/bas/apply", data={"lines":[]}).status,403)
+        self.assertEqual(page.request.get("/api/projects/finance/director").status,403)
+        self.assertEqual(page.request.get(f"/api/projects/finance/closing/{job}").status,403)
+        expect(page.locator("#pf-review")).to_have_count(0)
 
     def test_edit_employee_account(self):
         page = self.page
@@ -555,7 +615,7 @@ class WorkspaceFlow(unittest.TestCase):
             "/crm/", "/crm/?view=board", "/search", "/clients", "/projects", "/projects?chat",
             "/excel", "/proposal", "/bulk", "/templates", "/admin", "/portals", "/crm/manage",
             "/nomenclature",
-        ] + ["/projects?section=" + key for key in ("finance", "warehouse", "dashboard", "orders", "manage")]
+        ] + ["/projects?section=" + key for key in ("finance", "warehouse", "dashboard", "director", "orders", "manage")]
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(page.goto(path).ok)

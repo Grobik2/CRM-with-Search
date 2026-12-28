@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from PIL import Image, ImageOps
 
 import project_views
-from . import auth, project_store as db, buyer_import as bas
+from . import auth, project_store as db, buyer_import as bas, settlement, finance
 from .access import manager, require_action
 
 router = APIRouter(prefix="/flow")
@@ -74,6 +74,7 @@ class Change(Model):
     settings: Settings | None = None
     advance: bool = False
     next_due: date | None = None
+    review: settlement.Review | None = None
 
 
 class Line(Model):
@@ -287,12 +288,17 @@ def update(jid: int, data: Change, u=user):
             state["settings"] = data.settings.model_dump(mode="json")
         state["checks"] = sorted(checks)
         action = "Оновлено контрольні пункти й графік"
+        final = None
+        if data.review and (phase != 3 or not data.advance or tech):
+            fail("Фінансовий висновок доступний лише під час закриття", 403)
         if data.advance:
             if len(checks) != len(TASKS[phase]):
                 fail("Спочатку виконайте всі контрольні пункти")
             settings = Settings(**state["settings"])
             validate_team(c, {**p, "owner":row["owner"]}, settings)
             gate(c, jid, phase, settings, u)
+            if phase == 3 and settlement.permitted(u, "finance"):
+                final = settlement.validate(c, jid, p, row["rev"], data.review, u)
             state["phase"] += 1
             state["checks"] = []
             state["settings"]["due"] = data.next_due.isoformat() if data.next_due and phase != 3 else None
@@ -309,6 +315,8 @@ def update(jid: int, data: Change, u=user):
                   (jid, data.version+1, state["phase"], payload, now, u["id"]))
         if data.advance and target > p["stage"]:
             projects.write(c, u, projects.Estimate(**{**p, "stage":target, "rev":row["rev"]}), jid)
+        if final is not None:
+            settlement.record(c, jid, data.version+1, u["id"], now, final)
         projects.audit(c, u, action, jid)
     return {"ok": True}
 
@@ -484,6 +492,8 @@ def apply_orders(data: Batch, u=admin):
 
 def check_estimate(c, jid, old, p):
     """Kanban and KP edits must respect the gates once tracking has started."""
+    if old["stage"] == 5 and p != old:
+        finance.ensure_open(c, jid)
     if p["stage"] == old["stage"]:
         return
     row = c.execute("SELECT phase FROM job_flow WHERE job=?", (jid,)).fetchone()
