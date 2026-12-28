@@ -91,6 +91,62 @@ class WorkspaceFlow(unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.errors, [])
 
+    def test_project_milestones_and_order_import(self):
+        from io import BytesIO
+        from PIL import Image
+        page = self.page
+        page.goto("/projects")
+        page.locator('[data-fn="tab:flow"]').click()
+        page.locator("#pf-q").wait_for()
+        page.locator("#create").click()
+        page.locator('#newEstimate [name=name]').fill("Сервіс Північ 91")
+        page.locator('#newEstimate [name=customer]').fill("Тест")
+        page.locator('#newEstimate [name=source]').fill("Сайт")
+        page.locator('#newEstimate [type=submit]').click()
+        expect(page.locator('#pf-save [name=source]')).to_have_value("Сайт")
+        job = int(page.url.split("flowjob=")[1])
+        page.locator('[data-pf=back]').click()
+        page.locator('#pf-q').fill("Північ 91")
+        page.locator(f'[data-pf="open:{job}"]').click()
+        page.locator('#pf-save [name=source]').fill("Телефон")
+        page.locator('#pf-save [name=start]').fill("2027-01-04")
+        page.locator('#pf-save [name=finish]').fill("2027-01-05")
+        page.locator('#pf-save [name=contractor]').fill("Бригада")
+        picture = BytesIO()
+        Image.new("RGB", (40, 40)).save(picture, "PNG")
+        page.locator('#pf-photo [name=file]').set_input_files(
+            dict(name="test.png",mimeType="image/png",buffer=picture.getvalue()))
+        page.locator("#pf-photo button").click()
+        expect(page.locator("#pf-gallery img")).to_be_visible()
+        expect(page.locator('#pf-save [name=source]')).to_have_value("Телефон")
+        for box in page.locator('#pf-save [name=checks]').all():
+            box.check()
+        page.once("dialog", lambda d: d.accept())
+        page.locator('[value="advance"]').click()
+        expect(page.locator("#pf-message")).to_contain_text("Віху завершено")
+        page.locator('[data-pf="view:orders"]').click()
+        csv = ("Дата;Номер;Покупець;Сума;Проект\n"
+               "01.01.2027;000010;Тест;150,15;Сервіс Північ 91\n"
+               "01.01.2027;000011;Тест;100,20;\n").encode()
+        page.locator("#pf-file").set_input_files(dict(name="test.csv",mimeType="text/csv",buffer=csv))
+        expect(page.locator('#pf-dialog [name=project0]')).to_have_value(f"{job} · Сервіс Північ 91")
+        page.locator('#pf-dialog [name=project1]').fill(str(job))
+        page.locator('#pf-dialog button[type=submit]').click()
+        expect(page.locator("#pf-message")).to_contain_text("Оновлено · 2")
+        page.set_viewport_size({"width":375,"height":812})
+        expect(page.locator("#pf-results")).to_contain_text("250,35")
+        page.locator('#pf-results [data-pf^="edit:"]').first.click()
+        page.locator('#pf-dialog [name=paid]').fill("10")
+        page.locator('#pf-dialog button[type=submit]').click()
+        expect(page.locator("#pf-message")).to_contain_text("Оновлено · 1")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        page.locator('[data-pf="view:schedule"]').click()
+        page.locator(f'[data-pf="open:{job}"]').click()
+        expect(page.locator('#pf-save [name=start]')).to_have_value("2027-01-04")
+        expect(page.locator('#pf-job-orders')).to_contain_text("250,35")
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+
+
     def test_receivables_and_project_brief(self):
         page = self.page
         page.set_viewport_size({"width": 375, "height": 812})
@@ -231,6 +287,12 @@ class WorkspaceFlow(unittest.TestCase):
         self.assertEqual(set(data), {"lines", "files"})
         for line in data["lines"]:
             self.assertTrue({"price", "client_price", "retail", "markup"}.isdisjoint(line))
+
+        page.locator('a[href*="flowjob="]').click()
+        expect(page.locator("#pf-save")).to_be_visible()
+        expect(page.locator("#pf-body")).not_to_contain_text("₴")
+        expect(page.locator("#pf-body")).not_to_contain_text("Замовлення BAS")
+        self.assertEqual(page.request.post("/api/projects/flow/bas/apply", data={"lines":[]}).status,403)
 
     def test_edit_employee_account(self):
         page = self.page
