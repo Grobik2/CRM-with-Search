@@ -29,6 +29,35 @@ class SearchFilters(unittest.TestCase):
         con.close()
         self.search = self.engine.search_product
 
+    def test_bulk_reuses_connection_and_preserves_rows(self):
+        from bulk_text import search_bulk
+        products = [dict(name=sku, sku=sku, qty=i + 1)
+                    for i, sku in enumerate(("B2", "B2", "missing", "missing", "A1"))]
+        with patch.object(self.engine, "_connect", wraps=self.engine._connect) as connect, \
+                patch.object(self.engine, "_search_product", wraps=self.engine._search_product) as lookup:
+            rows = search_bulk(products, self.engine)
+        self.assertEqual(connect.call_count, 1)
+        self.assertEqual(lookup.call_count, 3)
+        self.assertEqual([r["qty"] for r in rows], [1, 2, 3, 4, 5])
+        self.assertEqual([r["found"] for r in rows], [True, True, False, False, True])
+        self.assertEqual(rows[1]["best_supplier"]["price"], 200)
+        with self.assertRaises(sqlite3.ProgrammingError):
+            lookup.call_args.args[0].execute("SELECT 1")
+
+    def test_lookup_releases_snapshot_and_cache_between_batches(self):
+        from catalog_search import batch_lookup
+        self.engine.fts = True
+        with patch("catalog_search.search", side_effect=sqlite3.OperationalError("index unavailable")):
+            with batch_lookup(self.engine, site="B", in_stock_only=True) as lookup:
+                self.assertEqual(lookup("B2")[0][3], 200)
+                self.assertEqual({r[0] for r in lookup("Testmodel")}, {"B2", "C3"})
+                with sqlite3.connect(sync_engine.DB_PATH, timeout=0.2) as writer:
+                    writer.execute("UPDATE products SET price=300 WHERE sku='B2'")
+                writer.close()
+                self.assertEqual(lookup("B2")[0][3], 200)
+            with batch_lookup(self.engine, site="B") as lookup:
+                self.assertEqual(lookup("B2")[0][3], 300)
+
     def test_sku_site(self):
         self.assertEqual(self.search("B2", site="A"), [])
 

@@ -3,6 +3,7 @@ import math
 import re
 from contextlib import closing
 from io import BytesIO
+from catalog_search import batch_lookup
 from itertools import chain, islice
 from zipfile import ZipFile
 
@@ -324,18 +325,16 @@ def search(data, ext, engine, **filters):
         raise DocumentError("Не вдалося прочитати документ. Перевірте формат і вміст файлу.") from exc
     if not items:
         raise DocumentError("Позицій не знайдено. Перевірте назви й артикули у файлі.")
-    cache = {}
-    for item in items[:LIMIT]:
-        for query in dict.fromkeys([item["sku"], item["name"]]):
-            if not query:
-                continue
-            if query not in cache:
-                cache[query] = engine.search_product(query, limit=5, **filters)
-            hits = cache[query]
-            item["query"] = query
-            if hits:
-                sku, name, site, price = hits[0][:4]
-                item["offer"] = dict(sku=sku, name=name, site=site, price=price,
-                                     exact=bool(item["sku"]) and clean(sku).casefold() == item["sku"].casefold())
-                break
+    with batch_lookup(engine, **filters) as lookup:
+        for item in items[:LIMIT]:
+            for query in dict.fromkeys([item["sku"], item["name"]]):
+                if not query:
+                    continue
+                hits = lookup(query)
+                item["query"] = query
+                if hits:
+                    sku, name, site, price = hits[0][:4]
+                    item["offer"] = dict(sku=sku, name=name, site=site, price=price,
+                                         exact=bool(item["sku"]) and clean(sku).casefold() == item["sku"].casefold())
+                    break
     return dict(rows=items[:LIMIT], truncated=len(items)>LIMIT)

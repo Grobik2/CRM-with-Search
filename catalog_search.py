@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 import sqlite3
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -414,3 +415,18 @@ def search(conn: sqlite3.Connection, text: str, limit: int = 10, price_min: floa
     selected = {r[0]: r[1:] for r in _fetch(
         conn, ids, "id, sku, name, site_name, price, in_stock, url, characteristics")}
     return [selected[pid] for pid in ids]
+
+@contextmanager
+def batch_lookup(engine, **filters):
+    """Cache hits and misses only within one document or pasted list."""
+    session = (engine.search_session() if hasattr(type(engine), "search_session")
+               else nullcontext(engine.search_product))
+    with session as search_product:
+        @lru_cache(maxsize=400)
+        def lookup(query):
+            return tuple(search_product(query, limit=5, **filters) or ())
+
+        try:
+            yield lookup
+        finally:
+            lookup.cache_clear()

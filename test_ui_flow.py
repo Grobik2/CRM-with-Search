@@ -738,3 +738,19 @@ class WorkspaceFlow(unittest.TestCase):
         self.assertEqual(requests[1]["q"], "ST4000VX016")
         p.locator("#doc-clear").click()
         expect(p.locator("#doc-portals")).not_to_be_visible()
+
+    def test_bulk_preview_and_export(self):
+        from io import BytesIO
+        import openpyxl
+        request = self.page.request
+        body = {"text": "ST4000VX016 x 2"}
+        preview = request.post("/api/bulk-search", data=body).json()
+        self.assertEqual(preview["found"], 1)
+        self.assertEqual(preview["rows"][0]["supplier_price"], 4100)
+        response = request.post("/api/bulk-search-excel", data=body)
+        self.assertTrue(response.ok)
+        book = openpyxl.load_workbook(BytesIO(response.body()))
+        self.assertTrue(any(cell.value == 4100 for row in book.active for cell in row))
+        book.close()
+        for path in ("/api/bulk-search", "/api/bulk-search-excel"):
+            self.assertEqual(request.post(path, data={"text": ""}).status, 400)
