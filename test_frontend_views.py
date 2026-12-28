@@ -659,7 +659,7 @@ class FrontendViews(unittest.TestCase):
         page.locator("main").get_by_text("CRM", exact=True).wait_for()
         self.assertEqual(page.url, base + "/projects?job=7")
 
-    def test_project_chat_counts_reuse_notification_total(self):
+    def _setup_project_chat(self):
         page = self.page
         root = ASSETS.parents[1]
         calls = []
@@ -683,6 +683,11 @@ class FrontendViews(unittest.TestCase):
         page.route("https://crm.test/api/projects/chat*", inbox)
         page.goto("https://crm.test/projects?catalog=test")
         page.get_by_text("Чати · 3", exact=True).wait_for()
+        return calls
+
+    def test_project_chat_counts_reuse_notification_total(self):
+        page = self.page
+        calls = self._setup_project_chat()
         self.assertIsNone(page.evaluate("cvitShell.chatTotal(77)"))
         calls.clear()
         page.evaluate("async()=>{await refreshCounts();await refreshCounts()}")
@@ -693,3 +698,34 @@ class FrontendViews(unittest.TestCase):
         }""")
         self.assertEqual(calls, ["https://crm.test/api/projects/chat?preview=true"])
         self.assertEqual(page.locator("#rooms option").text_content(), "Команда (2)")
+
+    def test_one_chat_refresh_loads_all_new_pages(self):
+        self._setup_project_chat()
+        page = self.page
+        page.route("https://crm.test/api/projects", lambda r: r.fulfill(json={
+            "uid": 5, "role": "member", "alerts": [], "jobs": [], "people": []}))
+        page.route("https://crm.test/api/projects/groups", lambda r: r.fulfill(json=[]))
+        team = "https://crm.test/api/projects/chat/team/0"
+        page.route(team + "/info?*", lambda r: r.fulfill(json={
+            "members": [], "readers": [], "online": [], "reactions": []}))
+        page.route(team + "/seen?*", lambda r: r.fulfill(json={}))
+        cursors = []
+
+        def messages(route):
+            after = int(route.request.url.split("after=")[1])
+            cursors.append(after)
+            end = 1 if not after else min(54, after + 50)
+            route.fulfill(json=[dict(id=i, author=2, body=str(i), stamp="", mentions=[])
+                                for i in range(after + 1, end + 1)])
+
+        page.route(team + "?after=*", messages)
+        page.evaluate("""async () => {
+          history.replaceState({}, "", "/projects?chat=team/0");
+          window.WebSocket = class { constructor() { window.socketForTest = this } };
+          window.setInterval = () => 0;
+          await openChat();
+          await window.socketForTest.onmessage();
+        }""")
+        page.locator('#thread article[data-mid="54"]').wait_for(state="attached", timeout=4000)
+        self.assertEqual(cursors, [0, 1, 51])
+        self.assertEqual(page.locator("#thread article").count(), 54)

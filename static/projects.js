@@ -1323,6 +1323,8 @@ async function openChat(room = "team/0", initial = false) {
         if (!first || back) first = rows[0].id;
         if (back) log.scrollTop += log.scrollHeight - height;
         else {
+          // One live refresh may cover more than a page of new messages.
+          if (last && rows.length === 50) pendingRefresh = true;
           last = rows.at(-1).id;
           if (follow) log.scrollTop = log.scrollHeight;
           jump = false;

@@ -1325,11 +1325,33 @@ _watchers = {}
 _watch_lock = threading.Lock()
 
 
+# WebSockets carry invalidations, not chat content. The client reads every
+# message after its cursor. A fixed window cannot be postponed by new writes.
+_pending_refresh = set()
+_REFRESH_WINDOW = 0.15
+
+
+def _flush_room(room, loop):
+    with _watch_lock:
+        _pending_refresh.discard((room, loop))
+        events = [event for owner, event in _watchers.get(room, ()) if owner is loop]
+    for event in events:
+        event.set()
+
+
 def notify_room(room):
     with _watch_lock:
-        for loop, event in _watchers.get(room, ()):
-            if not loop.is_closed():
-                loop.call_soon_threadsafe(event.set)
+        for loop in {owner for owner, _ in _watchers.get(room, ())}:
+            key = (room, loop)
+            if key in _pending_refresh or loop.is_closed():
+                continue
+            _pending_refresh.add(key)
+            try:
+                loop.call_soon_threadsafe(loop.call_later, _REFRESH_WINDOW, _flush_room, room, loop)
+            except RuntimeError:
+                _pending_refresh.discard(key)
+                if not loop.is_closed():
+                    raise
 
 
 def live_access(ws, kind, target):
@@ -1338,7 +1360,8 @@ def live_access(ws, kind, target):
         raise HTTPException(403, "Чати вимкнено")
     if kind == "inbox" and target == 0:
         return f"inbox:{u['id']}"
-    with db.connect() as c:
+    # The authenticated team room does not need another project DB session.
+    with (nullcontext() if kind == "team" else db.connect()) as c:
         return channel(c, u, kind, target)
 
 
@@ -1392,6 +1415,8 @@ async def live(ws: WebSocket, kind: str, target: int):
             changed.cancel()
         with _watch_lock:
             _watchers[room].discard(key)
+            if not any(owner is key[0] for owner, _ in _watchers[room]):
+                _pending_refresh.discard((room, key[0]))
             if not _watchers[room]:
                 del _watchers[room]
 
