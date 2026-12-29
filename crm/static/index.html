@@ -212,7 +212,7 @@ td .who{display:flex;align-items:center;gap:10px}
 <link rel="stylesheet" href="/crm/static/shell.css">
   <link rel="stylesheet" href="/crm/static/theme.css" />
   <script src="/crm/static/theme.js"></script>
-<script src="/crm/static/shell.js?v=service-reports-3" defer></script>
+<script src="/crm/static/shell.js?v=search-menu-1" defer></script>
 <style>
 :root{--card:#152237;--card-h:#1a2c45;--muted:#a7b8cf;--dim:#91a6bf;--grad-btn:#215fcf;--radius:10px}
 body{background:#0b1321}
@@ -274,7 +274,6 @@ body{background:#0b1321}
         <a href="/projects?chat">Командний чат <span>→</span></a>
         <a href="/projects">Проєкти та сповіщення <span>→</span></a>
         <a href="/search">Знайти товар <span>→</span></a>
-        <a href="/excel">Імпортувати Excel або PDF <span>→</span></a>
         <a href="/proposal">Відкрити пропозицію <span id="draft-size"></span></a>
       </section>
     </div>
@@ -327,7 +326,7 @@ body{background:#0b1321}
 
 <div id="modalRoot"></div>
 
-<script src="/crm/static/dashboard.js"></script>
+<script src="/crm/static/dashboard.js?v=search-menu-1"></script>
 <script>
 const S = { me:null, users:[], tasks:[], filter: localStorage.getItem('crm_filter') || 'me' };
 const STATUS = [['new','Нові'],['in_progress','В роботі'],['done','Виконано']];

@@ -26,6 +26,14 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/help").status_code, 401)
         self.assertEqual(Workspace(order=["help"], favorites=["help"]).favorites, ["help"])
 
+    def test_retired_shortcuts_keep_other_preferences(self):
+        prefs = Workspace.model_validate_json(
+            '{"accent":"teal","order":["/bulk","/search","/excel","/crm/"],"favorites":["/excel","/projects","/bulk"]}'
+        )
+        self.assertEqual(prefs.order, ["/search", "/crm/"])
+        self.assertEqual(prefs.favorites, ["/projects"])
+        self.assertEqual(prefs.accent, "teal")
+
     def test_roles(self):
         installer = self.topics("installer")
         self.assertEqual({t["href"] for t in installer}, {"/crm/", "/crm/?view=board",
@@ -46,6 +54,7 @@ class HelpTests(unittest.TestCase):
 
     def test_catalog(self):
         topics = self.topics("admin")
+        self.assertFalse({"/excel", "/bulk"} & {t["href"] for t in topics})
         self.assertEqual(len({t["title"] for t in topics}), len(topics))
         for t in topics:
             self.assertGreaterEqual(len(t["steps"]), 3)

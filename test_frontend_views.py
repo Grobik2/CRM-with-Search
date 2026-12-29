@@ -325,10 +325,14 @@ class FrontendViews(unittest.TestCase):
         page.locator(".sb-nav").wait_for(state="attached")
         for menu, key in (("projects","/projects?section=orders"), ("purchasing","/projects?section=warehouse"),
                           ("service","/projects?section=orders"), ("accounting","/clients"),
-                          ("estimator","/excel"), ("installer","/projects")):
+                          ("estimator","/proposal"), ("installer","/projects")):
             profile.update(menu=menu,role="installer" if menu=="installer" else "member")
             page.evaluate("cvitShell.refresh()")
             self.assertEqual(page.locator(f'.sb-nav > a[href="{key}"]').count(), 1)
+            self.assertEqual(page.locator('a[href="/excel"], a[href="/bulk"]').count(), 0, menu)
+            if menu == "estimator":
+                self.assertEqual(page.locator('.cvit-tabbar a[href="/crm/?view=board"]').count(), 1)
+                self.assertEqual(page.locator('.cvit-tabbar a[href="/search"]').count(), 1)
             self.assertEqual(page.locator('.sb-nav a[href*="finance"], .sb-nav a[href*="chat"]').count(), 0)
             page.set_viewport_size({"width":320, "height":720})
             self.assertTrue(page.locator(".cvit-tabbar").evaluate("b=>b.scrollWidth<=b.clientWidth"))
@@ -337,7 +341,7 @@ class FrontendViews(unittest.TestCase):
         self.assertEqual(page.locator('a[href*="section=orders"],a[href="/clients"]').count(), 0)
         page.set_viewport_size({"width":1280, "height":800})
         page.locator(".sb-extra summary").click()
-        self.assertTrue(page.locator('.sb-extra a[href="/bulk"]').is_visible())
+        self.assertTrue(page.locator('.sb-extra a[href="/nomenclature"]').is_visible())
 
     def test_mobile_notification_center(self):
         page = self.page
@@ -532,7 +536,12 @@ class FrontendViews(unittest.TestCase):
             }""")
 
         page.route("https://crm.test/crm/api/me/workspace?account=11", save)
+        # Seed the basket before the shell renders so its badge timer won't reload the open settings.
+        page.add_init_script('localStorage.setItem("cvit_picked_v2", JSON.stringify({a:{},b:{}}))')
         mount()
+        self.assertEqual(page.locator('.dash a[href="/proposal"] b').inner_text(), "2")
+        self.assertEqual(page.locator('.dash a[href="/search"]').count(), 1)
+        self.assertEqual(page.locator('.dash a[href="/bulk"], .dash a[href="/excel"]').count(), 0)
         widgets = page.locator(".dash-widget")
         self.assertEqual(widgets.first.get_attribute("data-widget"), "greeting")
         page.locator(".dash-toolbar button").click()
