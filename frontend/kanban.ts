@@ -26,7 +26,8 @@ type State = {
   uid: number;
   today: string;
   role: string;
-  rights?: { project_edit?: boolean };
+  rights?: { project_edit?: boolean; costs?: boolean };
+  license?: { readonly?: boolean };
   jobs: Job[];
   people: { id: number; name: string; role: string }[];
   stages: string[];
@@ -46,6 +47,20 @@ const priorities = new Map([
   ["high", "Високий"],
   ["urgent", "Терміновий"],
 ]);
+const views = [
+  { id: "table", label: "Таблиця", path: "M3 4h18v16H3z M3 9h18 M3 14h18 M10 9v11" },
+  { id: "list", label: "Список", path: "M3 5h3v3H3z M10 6.5h11 M3 11h3v3H3z M10 12.5h11 M3 17h3v3H3z M10 18.5h11" },
+  { id: "board", label: "Дошка", path: "M3 4h4v16H3z M10 4h4v12h-4z M17 4h4v9h-4z" },
+] as const;
+type View = typeof views[number]["id"];
+function icon(path: string) {
+  return h("svg", {
+    "aria-hidden": true, viewBox: "0 0 24 24", width: 18, height: 18,
+    fill: "none", stroke: "currentColor", "stroke-width": 1.7,
+    "stroke-linecap": "round", "stroke-linejoin": "round",
+  }, [h("path", { d: path })]);
+}
+const collator = new Intl.Collator("uk", { numeric: true, sensitivity: "base" });
 const defaults = {
   q: "",
   stage: "",
@@ -54,10 +69,10 @@ const defaults = {
   priority: "",
   due: "",
   sort: "",
-  list: false,
 };
 const filters = reactive({ ...defaults });
 let filterOwner = 0;
+const view = ref<View>("board");
 function mountProjects(
   root: HTMLElement,
   state: State,
@@ -65,12 +80,24 @@ function mountProjects(
   money: Money,
   edit: (job: Job, changes: Changes) => Promise<number>,
 ) {
-  if (filterOwner !== state.uid) Object.assign(filters, defaults);
-  filterOwner = state.uid;
+  const viewKey = "cvit.projects.view." + state.uid;
+  if (filterOwner !== state.uid) {
+    Object.assign(filters, defaults);
+    filterOwner = state.uid;
+    view.value = "board";
+    try {
+      const saved = localStorage.getItem(viewKey);
+      view.value = views.find(v => v.id === saved)?.id ?? "board";
+    } catch {} // Storage may be disabled in a private browser.
+  }
+  function switchView(next: View) {
+    view.value = next;
+    try { localStorage.setItem(viewKey, next); } catch {}
+  }
   const host = new Board();
   root.replaceChildren(host);
-  const tech = state.role === "installer";
-  const readOnly = tech || state.rights?.project_edit === false;
+  const tech = state.role === "installer" || state.rights?.costs === false;
+  const readOnly = tech || state.rights?.project_edit === false || !!state.license?.readonly;
   const people = new Map(state.people.map((p) => [p.id, p.name]));
   const lead = (j: Job) => people.get(j.lead) || "Без менеджера";
   const jobs = shallowRef(state.jobs.filter((j) => !j.archived));
@@ -129,6 +156,34 @@ function mountProjects(
     { id: "late", label: "Прострочено", test: overdue },
     { id: "install", label: "Монтаж", test: (j: Job) => j.stage === 4 },
   ];
+  type Column = {
+    key: string;
+    label: string;
+    value: (j: Job) => string | number | null | undefined;
+  };
+  const columns: Column[] = [
+    { key: "id", label: "№", value: j => j.id },
+    { key: "name", label: "Проєкт", value: j => j.name },
+    { key: "stage", label: "Етап", value: j => j.stage },
+    { key: "manager", label: "Відповідальний", value: lead },
+    { key: "deadline", label: "Термін", value: j => j.stage === last ? null : j.deadline },
+    { key: "priority", label: "Пріоритет", value: priorityRank },
+  ];
+  if (!tech) columns.push(
+    { key: "total", label: "Сума КП", value: j => j.total },
+    { key: "profit", label: "План. прибуток", value: j => j.profit },
+  );
+  const sortColumn = computed(() => columns.find(c => c.key === filters.sort.replace(/^-/, "")));
+  const descending = computed(() => filters.sort.startsWith("-"));
+  const sortChoices = computed(() => {
+    const choices = new Map([
+      ["deadline", "Спочатку найближчі терміни"],
+      ["priority", "Спочатку термінові"],
+    ]);
+    if (sortColumn.value && !choices.has(filters.sort))
+      choices.set(filters.sort, sortColumn.value.label + (descending.value ? " ↓" : " ↑"));
+    return choices;
+  });
   const visible = computed(() => {
     const match = scopes.find((s) => s.id === filters.scope)!.test;
     const q = filters.q.trim().toLowerCase();
@@ -140,10 +195,21 @@ function mountProjects(
         (!filters.stage || j.stage === Number(filters.stage)) &&
         (j.name + " " + lead(j) + " №" + j.id).toLowerCase().includes(q),
     );
-    if (filters.sort === "deadline")
-      rows.sort((a, b) => remaining(a) - remaining(b) || priorityRank(a) - priorityRank(b));
-    if (filters.sort === "priority")
-      rows.sort((a, b) => priorityRank(a) - priorityRank(b) || remaining(a) - remaining(b) || 0);
+    const column = sortColumn.value;
+    if (column) {
+      const direction = descending.value ? -1 : 1;
+      rows.sort((a, b) => {
+        const x = column.value(a), y = column.value(b);
+        // Unset dates and incomplete financials stay last in either direction.
+        if (x == null || y == null) return Number(x == null) - Number(y == null);
+        const diff = typeof x === "number" && typeof y === "number"
+          ? x - y : collator.compare(String(x), String(y));
+        if (diff) return direction * diff;
+        if (column.key === "deadline") return priorityRank(a) - priorityRank(b);
+        if (column.key === "priority") return remaining(a) - remaining(b) || 0;
+        return 0;
+      });
+    }
     return rows;
   });
   function reset() {
@@ -182,7 +248,7 @@ function mountProjects(
     }
     await nextTick();
     if (!host.isConnected || dialog.value?.open) return;
-    const card = host.querySelector<HTMLElement>(`.kb-card[data-job="${j.id}"]`);
+    const card = host.querySelector<HTMLElement>(`[data-job="${j.id}"]`);
     if (card && !error.value) {
       card.scrollIntoView({ block: "nearest", inline: "nearest" });
     } else {
@@ -397,6 +463,19 @@ function mountProjects(
         : [],
     );
   }
+  function editButton(j: Job, compact = false) {
+    if (readOnly) return null;
+    const label = "Редагувати проєкт №" + j.id;
+    return h("button", {
+      class: compact ? "kb-pencil" : "kb-edit",
+      disabled: !!saving.value, title: label, "aria-label": label,
+      onClick: () => {
+        error.value = "";
+        editing.value = { ...j };
+        nextTick(() => dialog.value?.showModal());
+      },
+    }, compact ? [icon("M4 16 16 4a2.8 2.8 0 0 1 4 4L8 20l-5 1z M14 6l4 4")] : "Редагувати");
+  }
   function card(j: Job) {
     const name = lead(j);
     return h(
@@ -462,22 +541,7 @@ function mountProjects(
           ],
         ),
         h("div", { class: "kb-state" }, [
-          !readOnly
-            ? h(
-                "button",
-                {
-                  class: "kb-edit",
-                  disabled: !!saving.value,
-                  "aria-label": "Редагувати проєкт №" + j.id,
-                  onClick: () => {
-                    error.value = "";
-                    editing.value = { ...j };
-                    nextTick(() => dialog.value?.showModal());
-                  },
-                },
-                "Редагувати",
-              )
-            : null,
+          editButton(j),
           !readOnly && j.stage < last
             ? h("button", {
                 class: "kb-next", disabled: !!saving.value,
@@ -511,6 +575,59 @@ function mountProjects(
         ]),
       ],
     );
+  }
+  function cell(j: Job, key: string) {
+    switch (key) {
+      case "id": return j.id;
+      case "name":
+        return h("div", { class: "kb-project" }, [
+          h("button", {
+            class: "kb-project-name", "data-fn": "open:" + j.id,
+            disabled: !!saving.value, title: j.name,
+          }, [h("span", j.name)]),
+          editButton(j, true),
+        ]);
+      case "stage": return h("span", { class: "kb-stage" }, state.stages[j.stage]);
+      case "manager": return lead(j);
+      case "priority":
+        return j.priority === "urgent" || j.priority === "high"
+          ? h("span", { class: "kb-tags" }, [h("small", { class: j.priority }, priorities.get(j.priority))])
+          : h("span", { class: "kb-normal" }, "Звичайний");
+      case "deadline":
+        return j.deadline && j.stage !== last
+          ? h("time", { datetime: j.deadline, class: { "kb-late": overdue(j) } },
+              (overdue(j) ? "⚠ " : "") + j.deadline.split("-").reverse().join("."))
+          : "—";
+      case "total": return money(j.total ?? null);
+      case "profit": return h("span", { class: { loss: (j.profit ?? 0) < 0 } }, money(j.profit ?? null));
+    }
+  }
+  function table() {
+    return h("div", {
+      class: "kb-scroll", tabindex: 0, role: "region", "aria-label": "Таблиця проєктів",
+    }, [
+      h("table", { class: "kb-table", "aria-label": "Проєкти" }, [
+        h("thead", [h("tr", columns.map(c => {
+          const sorted = sortColumn.value === c;
+          return h("th", {
+            key: c.key, scope: "col", "data-col": c.key,
+            "aria-sort": sorted ? (descending.value ? "descending" : "ascending") : undefined,
+          }, [h("button", {
+            type: "button", title: "Сортувати за колонкою «" + c.label + "»",
+            onClick: () => { filters.sort = filters.sort === c.key ? "-" + c.key : c.key; },
+          }, [c.label, h("span", { "aria-hidden": true },
+            sorted ? (descending.value ? "↓" : "↑") : "↕")])]);
+        }))]),
+        h("tbody", visible.value.map(j => h("tr", {
+          key: j.id, "data-job": j.id, "data-stage": j.stage,
+          class: { "kb-updated": updated.value === j.id },
+          onClick: (e: MouseEvent) => {
+            if ((e.target as Element).closest("button") || window.getSelection()?.toString()) return;
+            (e.currentTarget as HTMLElement).querySelector<HTMLButtonElement>(".kb-project-name")?.click();
+          },
+        }, columns.map(c => h("td", { key: c.key, "data-col": c.key }, [cell(j, c.key)]))))),
+      ]),
+    ]);
   }
   function scrollBoard(direction: number) {
     const board = host.querySelector(".kb-board");
@@ -604,15 +721,34 @@ function mountProjects(
                 h("strong", money(subtotal)),
               ]),
         ]),
-        h("div", { class: "kb-tools" }, [
+        h("div", { class: "kb-bar" }, [
           h("input", {
             type: "search",
             "aria-label": "Пошук проєктів",
-            placeholder: "Назва, номер або менеджер",
+            placeholder: "Назва, № або менеджер",
             value: filters.q,
             onInput: (e: Event) =>
               (filters.q = (e.target as HTMLInputElement).value),
           }),
+          h("span", { class: "kb-count", "aria-live": "polite" },
+            "Показано " + visible.value.length + " з " + jobs.value.length),
+          view.value === "board" ? h("div", { class: "kb-pages" }, [-1, 1].map(direction =>
+            h("button", {
+              "aria-label": direction === 1 ? "Наступний етап" : "Попередній етап",
+              onClick: () => scrollBoard(direction),
+            }, direction === 1 ? "→" : "←"),
+          )) : null,
+          h("button", {
+            class: "kb-refresh", "data-fn": "tab:list", disabled: !!saving.value,
+            title: "Оновити проєкти", "aria-label": "Оновити проєкти",
+          }, [icon("M20 10a8 8 0 1 0-1 6 M20 4v6h-6")]),
+          h("div", { class: "kb-switch", role: "group", "aria-label": "Вигляд проєктів" },
+            views.map(v => h("button", {
+              key: v.id, title: v.label, "aria-pressed": view.value === v.id,
+              onClick: () => switchView(v.id),
+            }, [icon(v.path), v.label]))),
+        ]),
+        h("div", { class: "kb-tools" }, [
           choose(
             "Усі менеджери",
             filters.manager,
@@ -645,10 +781,7 @@ function mountProjects(
             if (v && filters.scope === "late") filters.scope = "all";
             if (v && filters.stage === String(last)) filters.stage = "";
           }),
-          choose("За оновленням", filters.sort, new Map([
-            ["deadline", "Спочатку найближчі терміни"],
-            ["priority", "Спочатку термінові"],
-          ]), (v) => (filters.sort = v)),
+          choose("За оновленням", filters.sort, sortChoices.value, (v) => (filters.sort = v)),
           filters.due || filters.sort ||
           filters.q ||
           filters.priority ||
@@ -657,47 +790,6 @@ function mountProjects(
           filters.scope !== "all"
             ? h("button", { onClick: reset }, "Скинути")
             : null,
-          h(
-            "div",
-            { class: "kb-switch" },
-            ["Дошка", "Список"].map((label, i) =>
-              h(
-                "button",
-                {
-                  "aria-pressed": filters.list === !!i,
-                  onClick: () => (filters.list = !!i),
-                },
-                label,
-              ),
-            ),
-          ),
-          filters.list
-            ? null
-            : h(
-                "div",
-                { class: "kb-pages" },
-                [-1, 1].map((direction) =>
-                  h(
-                    "button",
-                    {
-                      "aria-label":
-                        direction === 1 ? "Наступний етап" : "Попередній етап",
-                      onClick: () => scrollBoard(direction),
-                    },
-                    direction === 1 ? "→" : "←",
-                  ),
-                ),
-              ),
-          h(
-            "button",
-            {
-              "data-fn": "tab:list",
-              disabled: !!saving.value,
-              title: "Оновити проєкти",
-              "aria-label": "Оновити проєкти",
-            },
-            "↻",
-          ),
         ]),
         h(
           "div",
@@ -717,7 +809,8 @@ function mountProjects(
           : null,
         !visible.value.length
           ? null
-          : filters.list
+          : view.value === "table" ? table()
+          : view.value === "list"
             ? h("div", { class: "kb-list" }, visible.value.map(card))
             : h(
                 "div",
