@@ -207,6 +207,61 @@ class FrontendViews(unittest.TestCase):
         page.evaluate("disposeQuote()")
         self.assertEqual(page.locator(".quote-row").count(), 0)
 
+    def test_project_table_sort_filter_and_edit(self):
+        page = self.page
+        self.mount("kanban", '<div id="board"></div>')
+        page.evaluate("""() => {
+          const job = {stage:1, lead:7, owner:7, priority:'normal', rev:1, profit:50};
+          window.state = {uid:7, today:'2026-12-20', role:'member',
+            people:[{id:7,name:'Ірина',role:'member'}], stages:['КП','Монтаж','Завершено'],
+            jobs:[
+              {...job,id:1,name:'Львів 10',total:1500,deadline:'2026-12-19'},
+              {...job,id:2,name:'Львів 2',total:500,deadline:'2026-12-24'},
+              {...job,id:3,name:'Київ',total:null,deadline:null},
+              {...job,id:4,name:'Архів',archived:true,total:1},
+            ]};
+          window.draw = () => mountProjects(document.querySelector('#board'),state,
+            async()=>2, x=>x==null?'—':x+' ₴', async(j,c)=>{window.changes=c;return j.rev+1});
+          draw();
+        }""")
+        table = page.get_by_role("table", name="Проєкти")
+        def ids():
+            return table.locator('tbody tr').evaluate_all("rows=>rows.map(row=>+row.dataset.job)")
+        def switch(name):
+            button = page.get_by_role("button", name=name, exact=True)
+            button.click()
+            self.assertEqual(button.get_attribute("aria-pressed"), "true")
+
+        switch("Таблиця")
+        self.assertEqual(ids(), [1, 2, 3])
+        self.assertEqual(table.locator(".kb-late").count(), 1)
+        table.get_by_role("button", name="Сума КП", exact=True).click()
+        self.assertEqual(ids(), [2, 1, 3])
+        table.get_by_role("button", name="Сума КП", exact=True).click()
+        self.assertEqual(ids(), [1, 2, 3])
+        self.assertEqual(table.locator("[aria-sort=descending]").get_attribute("data-col"), "total")
+        page.get_by_label("Пошук проєктів").fill("Львів")
+        table.get_by_role("button", name="Проєкт", exact=True).click()
+        self.assertEqual(ids(), [2, 1])
+        switch("Список")
+        self.assertEqual(page.locator(".kb-list .kb-card").count(), 2)
+        switch("Дошка")
+        self.assertEqual(page.locator(".kb-board .kb-card").count(), 2)
+        switch("Таблиця")
+        self.assertEqual(ids(), [2, 1])
+        table.get_by_label("Редагувати проєкт №1").click()
+        page.locator(".kb-editor [name=name]").fill("Київ 3")
+        page.locator(".kb-editor [type=submit]").click()
+        self.assertEqual(page.evaluate("changes.name"), "Київ 3")
+        self.assertEqual(ids(), [2])
+        page.get_by_role("button",name="Скинути",exact=True).click()
+        self.assertEqual(ids(), [1, 2, 3])
+        page.evaluate("state.uid=8;state.rights={costs:false};draw()")
+        self.assertEqual(page.locator(".kb-board").count(), 1)
+        switch("Таблиця")
+        self.assertNotIn("₴", page.locator(".kb").inner_text())
+        self.assertEqual(table.locator('[data-col="profit"],[data-col="total"],.kb-pencil').count(), 0)
+
     def test_project_board_filters_edit_and_installer(self):
         page = self.page
         self.mount("kanban", '<div id="board"></div>')

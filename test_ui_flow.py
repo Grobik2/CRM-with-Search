@@ -333,6 +333,14 @@ class WorkspaceFlow(unittest.TestCase):
         page.locator("#loginForm [name=password]").fill(password)
         page.locator("#loginForm [name=password]").press("Enter")
         expect(page.locator(".sb-nav")).to_be_visible()
+        page.goto("/projects")
+        page.get_by_role("button", name="Таблиця", exact=True).click()
+        table = page.get_by_role("table", name="Проєкти")
+        expect(table).not_to_contain_text("Сума КП")
+        expect(table).not_to_contain_text("прибуток")
+        expect(table).not_to_contain_text("₴")
+        expect(table.locator(".kb-pencil")).to_have_count(0)
+        expect(table.locator(f'[data-fn="open:{job}"]')).to_be_visible()
         page.goto(f"/projects?job={job}")
         screen = page.locator("#screen")
         expect(screen).to_contain_text("Відеокамера")
@@ -880,6 +888,35 @@ class WorkspaceFlow(unittest.TestCase):
         book.close()
         for path in ("/api/bulk-search", "/api/bulk-search-excel"):
             self.assertEqual(request.post(path, data={"text": ""}).status, 400)
+
+    def test_project_table_reopen_and_mobile(self):
+        page = self.page
+        name = "Вітрина №81 " + "Довга_назва_" * 9
+        job = page.request.post("/api/projects", data=dict(name=name)).json()["id"]
+        page.goto("/projects")
+        expect(page.locator(".kb-board")).to_be_visible()
+        page.get_by_role("button", name="Таблиця", exact=True).click()
+        page.get_by_label("Пошук проєктів").fill("Вітрина №81")
+        row = page.locator(f'tr[data-job="{job}"]')
+        expect(row).to_be_visible()
+        row.locator('[data-col="stage"]').click()
+        expect(page.locator("#screen #name")).to_have_value(name)
+        page.locator('#screen [data-fn="tab:list"]').click()
+        expect(page.get_by_label("Пошук проєктів")).to_have_value("Вітрина №81")
+        expect(row).to_be_visible()
+        page.reload()
+        expect(page.locator(".kb-table")).to_be_visible()
+        expect(page.get_by_label("Пошук проєктів")).to_have_value("")
+        for width in (1440, 1024, 375, 320):
+            page.set_viewport_size({"width":width, "height":812})
+            self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            self.assertTrue(page.locator(".kb-switch").evaluate("e => e.scrollWidth <= e.clientWidth"))
+        self.assertTrue(page.locator(".kb-scroll").evaluate("e => e.scrollWidth > e.clientWidth"))
+        page.locator(".kb-scroll").evaluate("e => e.scrollLeft=e.scrollWidth")
+        expect(row.locator(".kb-project-name")).to_be_in_viewport()
+        page.get_by_role("button", name="Список", exact=True).click()
+        page.reload()
+        expect(page.locator(".kb-list")).to_be_visible()
 
     def test_direct_project_skips_board(self):
         page = self.page
