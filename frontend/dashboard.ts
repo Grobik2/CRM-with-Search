@@ -59,7 +59,6 @@ const icons = [
   "M3 5h7l2 3h9v12H3z M8 14h8",
   "M4 20V5h16v12H8z M8 9h8 M8 13h5",
   "M10 3a7 7 0 1 0 .01 0 M15 15l6 6",
-  "M4 13v7h16v-7 M12 3v12 M7 8l5-5 5 5",
   "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h4",
   "M5 12h14 M13 6l6 6-6 6",
 ];
@@ -134,7 +133,6 @@ function render() {
     ["Проєкти", "/projects"],
     ["Командний чат", "/projects?chat"],
     ["Пошук товарів", "/search"],
-    ["Імпорт Excel або PDF", "/excel"],
     ["Пропозиція", "/proposal"],
   ];
   let picked = 0;
@@ -156,7 +154,7 @@ function render() {
         }),
       ),
       h("h1", "Вітаю, " + (me.name.trim().split(/\s+/)[0] || "колего") + "!"),
-      h("a", { href: "/crm/?view=board" }, ["Відкрити дошку", icon(9)]),
+      h("a", { href: "/crm/?view=board" }, ["Відкрити дошку", icon(8)]),
     ]),
     metrics: h(
       "div",
@@ -314,8 +312,8 @@ function render() {
             : h("a", { href, key: href }, [
                 icon(i + 4),
                 name,
-                i === 4 && picked ? h("b", picked) : null,
-                icon(9),
+                href === "/proposal" && picked ? h("b", picked) : null,
+                icon(8),
               ]),
         ),
       ]),

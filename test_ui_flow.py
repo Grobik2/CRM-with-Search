@@ -621,8 +621,12 @@ class WorkspaceFlow(unittest.TestCase):
                 self.assertTrue(page.goto(path).ok)
                 page.locator("body.cvit-shell").wait_for()
                 active = page.locator(".cvit-sb .sb-item.active")
-                expect(active).to_have_count(1)
-                expect(active).to_have_attribute("href", path)
+                expect(page.locator('a[href="/excel"], a[href="/bulk"]')).to_have_count(0)
+                if path in ("/excel", "/bulk"):  # Direct bookmarks still work.
+                    expect(active).to_have_count(0)
+                else:
+                    expect(active).to_have_count(1)
+                    expect(active).to_have_attribute("href", path)
                 if path.startswith("/projects"):
                     expect(page.locator("#screen")).not_to_have_text("Завантаження…")
                 for width in (1280, 375, 320):

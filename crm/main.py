@@ -10,7 +10,7 @@ import secrets
 from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from . import auth, db, access, identity, sales_store, service_reports
 from .bot import TelegramBot
@@ -134,8 +134,8 @@ MenuItem = Literal[
     "/crm/", "/crm/?view=board", "calendar", "activity", "help", "service", "/crm/service-reports", "/projects?chat", "/clients",
     "/projects", "/search", "/proposal", "/projects?section=orders",
     "/projects?section=warehouse", "/projects?section=finance",
-    "/projects?section=dashboard", "/projects?section=manage", "/excel",
-    "/bulk", "/nomenclature", "/portals", "/templates", "/admin", "/crm/manage",
+    "/projects?section=dashboard", "/projects?section=manage",
+    "/nomenclature", "/portals", "/templates", "/admin", "/crm/manage",
 ]
 
 
@@ -157,6 +157,14 @@ class Workspace(BaseModel):
     greeting: bool = True
     tasks: bool = True
     actions: bool = True
+
+    @field_validator("order", "favorites", mode="before")
+    @classmethod
+    def remove_retired_items(cls, items):
+        # Keep the rest of a saved workspace when its menu includes an old shortcut.
+        if isinstance(items, list):
+            return [item for item in items if item not in ("/bulk", "/excel")]
+        return items
 
     @model_validator(mode="after")
     def valid_layout(self):

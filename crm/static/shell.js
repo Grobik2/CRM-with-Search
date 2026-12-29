@@ -120,9 +120,7 @@
     "M3 3h7v8H3z M14 3h7v5h-7z M3 15h7v6H3z M14 12h7v9h-7z",
     "M4 4h16v16H4z M8 9l2 2 5-5 M8 16h8",
     "M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0 M15 15l6 6",
-    "M3 4h18v16H3z M3 10h18 M3 15h18 M10 10v10",
     "M6 3h8l5 5v13H6z M14 3v6h5 M10 13h5 M10 17h4",
-    "M3 6h13 M3 12h6 M3 18h7 M20 13a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M19 16l3 3",
     "M3 7l9-4 9 4-9 4z M3 12l9 4 9-4 M3 17l9 4 9-4",
     "M4 21V4h11v17 M15 10h5v11 M8 8h3 M8 12h3 M8 16h3 M2 21h20",
     "M6 2h14v16H6z M3 6v16h13 M9 7h8 M9 11h8",
@@ -142,16 +140,14 @@
     { href: "/crm/", label: "Головна", short: "Огляд", home: true },
     { href: "/crm/?view=board", match: /^\/crm\/?$/, ic: "📋", label: "Задачі", short: "Задачі" },
     { href: "/search", match: /^\/search\/?$/, ic: "🔍", label: "Пошук товарів", short: "Пошук" },
-    { href: "/excel", match: /^\/excel\/?$/, ic: "📊", label: "Проєкт з Excel", short: "Excel" },
     { href: "/proposal", match: /^\/proposal\/?$/, ic: "🧾", label: "Комерційні пропозиції", short: "КП", badge: true },
   ];
   MAIN.push({href:"/projects",match:/^\/projects\/?$/, label:"Проєкти",short:"Проєкти"});
-  paths.splice(5,0,"M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6");
+  paths.splice(4,0,"M3 6h7l2 3h9v11H3z M7 13h10 M7 16h6");
   MAIN.splice(2,0,{href:"/projects?chat",label:"Чати",short:"Чати"});
   paths.splice(2,0,"M5 18l-2 3V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H5z M7 9h10 M7 13h6");
   paths.push("M4 21V5l9-3v19 M13 9h7v12 M7 8h2 M7 12h2 M7 16h2 M2 21h20");
   const MORE = [
-    { href: "/bulk", match: /^\/bulk\/?$/, ic: "⚡", label: "Масовий пошук" },
     { href: "/nomenclature", match: /^\/nomenclature\/?$/, ic: "📚", label: "Номенклатура" },
     { href: "/portals", match: /^\/portals\/?$/, ic: "🏢", label: "Кабінети постачальників", admin: true },
     { href: "/templates", match: /^\/templates\/?$/, ic: "🗂️", label: "Шаблони КП", admin: true },
@@ -749,10 +745,10 @@
       [home,jobs,orders,boardLink,catalog]],
     service: ["Сервіс-менеджер", [home,reports.href,"service",boardLink,"/clients",chat,catalog,orders,"calendar"],
       [home,"service",reports.href,boardLink,chat]],
-    purchasing: ["Закупівельник", [home,orders,catalog,stock,"/bulk",boardLink,jobs,chat],
+    purchasing: ["Закупівельник", [home,orders,catalog,stock,boardLink,jobs,chat],
       [home,orders,catalog,stock,boardLink]],
-    estimator: ["Кошторисник", [home,jobs,"/proposal","/excel",catalog,"/bulk",boardLink,chat],
-      [home,jobs,"/proposal",catalog,"/excel"]],
+    estimator: ["Кошторисник", [home,jobs,"/proposal",catalog,boardLink,chat],
+      [home,jobs,"/proposal",catalog,boardLink]],
     accounting: ["Бухгалтер", [home,finance,"/clients",reports.href,orders,jobs,"/proposal",boardLink,chat],
       [home,finance,"/clients",orders,jobs,boardLink]],
     installer: ["Монтажник", [home,boardLink,jobs,"calendar",stock,chat],
@@ -1333,11 +1329,10 @@
         ${tech?"":'<button type="button" class="sb-item cv-tool" data-cvwork="activity"><span class="ic"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></span><span>Активність</span></button>'}
         ${me.rights?.chat===false?"":item(MAIN[2])}
         ${tech||me.rights?.customers===false?"":item(clients)}
-        ${item(MAIN[6])}
-        ${tech?"":item(MAIN[3])+item(MAIN[5])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
+        ${item(MAIN[5])}
+        ${tech?"":item(MAIN[3])+item(MAIN[4])+section("orders","Закупівлі","M3 4h3l3 12h10l2-8H7 M10 20h1 M18 20h1")}
         ${section("warehouse","Склад","M3 21V8l9-5 9 5v13H3z M7 21V11h10v10 M7 15h10")}
         ${me.role==="admin"?section("director","Панель директора","M3 3h7v7H3z M14 3h7v11h-7z M3 14h7v7H3z M14 18h7v3h-7z")+section("finance","Фінанси","M3 5h18v14H3z M12 9a3 3 0 1 0 .01 0")+section("dashboard","Аналітика","M4 20V10 M12 20V4 M20 20v-7")+section("manage","Налаштування","M3 6h18 M3 12h18 M3 18h18 M8 4v4 M16 10v4 M10 16v4"):""}
-        ${tech?"":item(MAIN[4],"small")}
         ${MORE.filter(x => !tech && (!x.admin || me.role === "admin")).map(x => item(x, "small")).join("")}
         <button class="sb-item cv-tool" type="button" data-cvwork="help"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 5 2.2c-1 .8-2 1-2 2.8M12 17v.2"/></svg></span><span>Допомога</span><kbd>F1</kbd></button>
       </nav>
