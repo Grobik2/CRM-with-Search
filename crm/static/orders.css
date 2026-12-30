@@ -1,0 +1,230 @@
+.po-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.86fr) minmax(0, 1.6fr);
+  gap: 16px;
+  align-items: start;
+  --po-soft: color-mix(in srgb, var(--link) 8%, var(--surface));
+}
+cvit-orders,
+.po-browser {
+  display: contents;
+}
+.po-kpis,
+.po-tools {
+  grid-column: 1/-1;
+  display: grid;
+  gap: 10px;
+}
+.po-kpis {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.po-layout .po-kpis button,
+.po-layout .po-item {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  border-radius: 15px;
+  gap: 7px;
+  padding: 14px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  box-shadow: 0 3px 10px #22356605;
+}
+.po-layout .po-kpis button span {
+  font-size: 13px;
+  color: var(--secondary);
+  font-weight: 500;
+}
+.po-kpis b {
+  font-size: 23px;
+}
+.po-layout button[aria-pressed="true"] {
+  background: var(--po-soft);
+  color: var(--link);
+  border-color: var(--link);
+}
+.po-tools {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+  align-items: center;
+}
+.po-tools input,
+.po-tools select,
+.po-layout .grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.po-open {
+  text-align: right;
+  padding-inline: 8px;
+}
+.po-open strong,
+.po-layout small {
+  display: block;
+}
+.po-list {
+  grid-column: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  max-height: 70vh;
+  overflow: auto;
+  min-width: 0;
+}
+.po-layout .po-item {
+  width: 100%;
+  flex: none;
+  color: var(--ink);
+  font-size: 14px;
+}
+.po-item small {
+  font-weight: 400;
+}
+.po-pair,
+.po-receive,
+.po-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.po-tag {
+  background: var(--selection);
+  color: var(--secondary);
+  border-radius: 30px;
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.po-tag.st1 {
+  background: #eeeafd;
+  color: #6442ad;
+}
+.po-tag.st2 {
+  background: #e4efff;
+  color: #215698;
+}
+.po-tag.st3 {
+  background: #dff7ec;
+  color: #156649;
+}
+.po-danger {
+  color: var(--danger);
+}
+.po-warning {
+  background: #fff2dc;
+  color: #814a0e;
+  padding: 11px 14px;
+  border-radius: 10px;
+  margin: 10px 0;
+}
+#shipments {
+  grid-column: 2;
+  min-width: 0;
+  scroll-margin-top: 70px;
+}
+#shipments .panel {
+  margin: 0;
+}
+#shipments h2 {
+  margin: 0;
+}
+#shipments .row + p {
+  color: var(--secondary);
+  font-size: 14px;
+  margin: 8px 0 18px;
+}
+.po-lines summary,
+.po-add summary {
+  padding: 6px 0;
+  color: var(--link);
+}
+.po-line {
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+  font-size: 14px;
+}
+.po-line > div {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+.po-line small {
+  margin-top: 4px;
+  font-size: 13px;
+}
+.po-receive {
+  background: var(--po-soft);
+  padding: 12px 14px;
+  margin: 12px 0;
+  border-radius: 12px;
+  color: var(--link);
+}
+#shipments .grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-bottom: 12px;
+}
+#shipments fieldset {
+  margin: 0;
+}
+#shipments fieldset > small {
+  margin-bottom: 8px;
+}
+#shipments input:not([type="checkbox"]),
+#shipments select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+#shipments [data-ttn],
+#shipments .action {
+  display: inline-block;
+  font-size: 13px;
+  margin: 0 4px 6px 0;
+  padding: 8px;
+}
+#shipments output {
+  color: var(--link);
+  font-size: 13px;
+}
+.po-add {
+  margin: 10px 0;
+}
+@media (max-width: 800px) {
+  .po-layout {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .po-list {
+    max-height: 33vh;
+  }
+  .po-tools {
+    grid-template-columns: 1fr 1fr;
+  }
+  .po-tools input {
+    grid-column: 1/-1;
+  }
+  .po-kpis {
+    display: flex;
+    overflow: auto;
+  }
+  .po-layout .po-kpis button {
+    min-width: max-content;
+    padding: 9px 12px;
+  }
+  .po-kpis b {
+    font-size: 19px;
+  }
+  .po-layout .po-item {
+    padding: 11px 13px;
+  }
+}
+@media (max-width: 540px) {
+  #shipments .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #shipments .primary {
+    width: 100%;
+  }
+}

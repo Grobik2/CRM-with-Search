@@ -1,0 +1,76 @@
+.cvd { --good:color-mix(in srgb,#119469 85%,var(--ink)); --alert:color-mix(in srgb,#dc483a 85%,var(--ink)); min-width:0; color:var(--ink); font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+.cvd .dc-red,.cvd .dc-negative strong {color:var(--alert)}
+.cvd .dc-green,.cvd .dc-highlight strong {color:var(--good)}
+.cvd .dc-tools,.cvd .dc-foot {display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:8px 0 20px}
+.cvd .dc-tools :is(select,input) {flex:1 1 185px; min-width:0; max-width:100%}
+.cvd .dc-tools .action {text-align:center}
+.cvd .dc-foot {margin:16px 0 0; color:var(--secondary); font-size:13px; gap:14px}
+.cvd .dc-foot button,.cvd .dc-link {color:var(--link); padding:0; border:none; text-align:left; background:transparent}
+.cvd .dc-metrics,.cvd .dc-pair,.cvd .dc-meters {display:grid; grid-template-columns:repeat(auto-fit,minmax(min(165px,100%),1fr)); gap:12px; min-width:0}
+.cvd .dc-pair {grid-template-columns:repeat(2,minmax(0,1fr))}
+.cvd .dc-pair .panel {margin:0 0 6px}
+.cvd .dc-metrics {margin:10px 0 16px}
+.cvd .dc-metric {background:var(--surface); border-radius:14px; border:1px solid var(--edge); padding:15px 13px; min-width:0}
+.cvd .dc-metric strong {display:block; margin:6px 0; letter-spacing:-.5px; font-size:clamp(16px,1.38vw,23px); line-height:1.2}
+.cvd .dc-metric small {display:block; font-size:13px; margin:0}
+.cvd .dc-highlight {background:color-mix(in srgb,#128569 6%,var(--surface))}
+.cvd .dc-negative {background:color-mix(in srgb,#e04952 6%,var(--surface))}
+.cvd .dc-meters {grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px}
+.cvd :is(.dc-meter,.dc-phase) {--color:var(--link); text-align:left; display:flex; flex-wrap:wrap; gap:5px; justify-content:space-between; align-items:center; font-size:14px; min-width:0; padding:12px}
+.cvd :is(.dc-meter,.dc-phase) span {flex:1;min-width:75px}
+.cvd .dc-meter strong {font-size:23px; color:var(--color)}
+.cvd .dc-meter.red {--color:var(--alert)}
+.cvd .dc-meter.amber {--color:#bd801f}
+.cvd .dc-meter.green {--color:var(--good)}
+.cvd .dc-phase {border-color:transparent;background:color-mix(in srgb,var(--color) 7%,var(--surface))}
+.cvd :is(.dc-meter,.dc-phase):hover {border-color:var(--color)}
+.cvd .dc-p0 {--color:#2984da}
+.cvd .dc-p1 {--color:#9260d8}
+.cvd .dc-p2 {--color:#1c9b73}
+.cvd .dc-p3 {--color:#e38a31}
+.cvd progress {display:block; height:6px; width:100%; appearance:none; border:0; border-radius:4px; background:var(--edge); margin:6px 0 2px; accent-color:var(--color)}
+.cvd progress::-webkit-progress-bar {border-radius:4px; background:var(--edge)}
+.cvd progress::-webkit-progress-value {background:var(--color); border-radius:4px}
+.cvd progress::-moz-progress-bar {background:var(--color); border-radius:4px}
+.cvd .dc-month {display:grid; grid-template-columns:85px minmax(24px,1fr) minmax(64px,auto); align-items:center; gap:12px; margin:10px 0; font-size:14px}
+.cvd .dc-month div {background:var(--edge); border-radius:5px; height:8px}
+.cvd .dc-month i {display:block; height:100%; background:var(--good); border-radius:5px}
+.cvd .dc-month i.loss {background:var(--alert)}
+.cvd .dc-month i.debt {background:#e39431}
+.cvd .dc-scroll {width:100%; max-height:65vh; overflow:auto; margin:12px 0; border-radius:8px}
+.cvd .dc-scroll table {width:100%; border-collapse:separate; border-spacing:0; font-size:14px}
+.cvd .dc-scroll :is(td,th) {text-align:right; border-bottom:1px solid var(--edge); vertical-align:middle; max-width:265px; overflow-wrap:normal; padding:12px 10px; white-space:normal}
+.cvd .dc-scroll th {position:sticky; top:0; font-size:12px; color:var(--secondary); background:var(--surface); z-index:1}
+.cvd .dc-scroll td {min-width:95px}
+.cvd .dc-scroll :is(td,th):first-child {text-align:left; min-width:158px; overflow-wrap:anywhere}
+.cvd .dc-scroll tr:hover td {background:var(--selection)}
+.cvd .dc-scroll small {display:block; margin-top:4px}
+.cvd .dc-scroll a {font-weight:650; text-decoration:none}
+.cvd .dc-scroll a:hover {text-decoration:underline}
+.cvd #dc-list :is(th,td):nth-child(-n+3) {text-align:left; min-width:132px; overflow-wrap:anywhere}
+.cvd .dc-flag {padding:4px 8px; display:inline-block; color:var(--ink); background:color-mix(in srgb,#f8a232 14%,var(--surface)); border-radius:6px; font-size:12px; margin:2px 0; white-space:normal}
+.cvd .dc-warning {padding:12px 12px 12px 30px; border-radius:9px; background:color-mix(in srgb,#f8a232 13%,var(--surface)); margin:10px 0}
+.cvd .dc-analysis,.cvd .dc-history {border-top:1px solid var(--edge); padding-top:12px; margin-top:10px}
+.cvd summary {cursor:pointer; font-weight:650; padding:4px 0}
+.cvd .dc-alert:empty {display:none}
+dialog.dc-modal {width:min(94vw,650px); max-height:92dvh; padding:24px; background:var(--surface); border:1px solid var(--edge); border-radius:16px}
+dialog.dc-modal::backdrop {background:#13163485}
+dialog.dc-modal label {margin:12px 0; display:block}
+dialog.dc-modal textarea {resize:vertical; width:100%; display:block; margin-top:5px}
+dialog.dc-modal .dc-check {display:flex; align-items:center; gap:10px; color:var(--ink)}
+dialog.dc-modal input[type=checkbox] {width:19px; height:19px; flex-shrink:0; margin:0}
+dialog.dc-modal .actions {justify-content:flex-end; margin:16px 0 0}
+@media(max-width:900px) {
+  .cvd .dc-meters,.cvd .dc-metrics {grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px}
+  .cvd .dc-pair {grid-template-columns:minmax(0,1fr);gap:6px}
+  .cvd .dc-metric:last-child:nth-child(odd) {grid-column:1/-1}
+  .cvd .dc-metric {padding:12px}
+  .cvd .dc-tools :is(input,select) {flex-basis:100%}
+  .cvd .dc-tools :is(button,.action) {flex:1}
+  .cvd .dc-scroll :is(td,th) {padding:9px 7px}
+  .cvd .dc-month {grid-template-columns:72px minmax(12px,1fr) minmax(60px,auto); gap:8px; font-size:13px}
+  .cvd .panel {padding:12px}
+  dialog.dc-modal {padding:15px}
+  .cvd :is(input,select,textarea) {font-size:16px}
+}
+

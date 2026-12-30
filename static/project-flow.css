@@ -1,0 +1,64 @@
+.pf { min-width:0; overflow-wrap:anywhere; color:var(--ink) }
+.pf .pf-stages,.pf .pf-tools,.pf .pf-grid { display:grid; gap:12px; margin:16px 0; grid-template-columns:repeat(4,minmax(0,1fr)) }
+.pf .pf-tools { grid-template-columns:2fr 1fr 1fr auto }
+.pf .pf-grid { grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr)); margin:8px 0 }
+.pf .pf-heading { margin:20px 0 }
+.pf .pf-heading h2 { font-size:25px; margin-bottom:5px }
+.pf .pf-c0 { --pf-color:#2984da }
+.pf .pf-c1 { --pf-color:#9260d8 }
+.pf .pf-c2 { --pf-color:#1c9b73 }
+.pf .pf-c3 { --pf-color:#e38a31 }
+.pf .pf-c4 { --pf-color:#788497 }
+.pf .pf-step, .pf .pf-tag {
+  background:color-mix(in srgb,var(--pf-color) 9%,var(--surface));
+  border:1px solid color-mix(in srgb,var(--pf-color) 40%,var(--edge));
+  border-left:4px solid var(--pf-color); color:var(--ink);
+  display:flex; align-items:center; gap:8px; justify-content:space-between;
+  text-align:left; font-size:14px; font-weight:600; padding:15px; border-radius:12px
+}
+.pf .pf-step strong { font-size:24px; line-height:1.4; letter-spacing:-1px }
+.pf .pf-step:is([aria-pressed=true],[aria-current=step],:hover) { outline:2px solid var(--pf-color); outline-offset:1px }
+.pf .pf-future { background:var(--surface); color:var(--secondary); border-color:var(--edge) }
+.pf .pf-tag { width:max-content; padding:5px 9px; border-radius:7px; font-size:13px }
+.pf .pf-scroll { max-width:100%; overflow:auto; max-height:68vh; border-bottom:1px solid var(--edge) }
+.pf table { width:100%; border-collapse:separate; border-spacing:0; font-size:14px; font-variant-numeric:tabular-nums }
+.pf table :is(td,th) { padding:13px 10px; text-align:left; vertical-align:middle; overflow-wrap:normal; max-width:285px; border-bottom:1px solid var(--edge) }
+.pf table th { position:sticky; top:0; background:var(--surface); z-index:1; color:var(--secondary); font-size:12px }
+.pf table td { word-break:normal; overflow-wrap:break-word; min-width:75px }
+.pf table tr:hover td { background:var(--selection) }
+.pf table td:first-child { min-width:155px }
+.pf .pf-num { font-weight:600; white-space:nowrap }
+.pf .pf-link { padding:0; border:0; background:none; color:var(--link); text-align:left; overflow-wrap:anywhere }
+.pf .pf-link:hover { text-decoration:underline }
+.pf small { display:block; margin-top:4px }
+.pf .pf-empty { padding:28px 10px; color:var(--secondary); text-align:center }
+.pf .pf-check { display:flex; align-items:center; gap:10px; color:var(--ink); padding:5px; cursor:pointer }
+.pf .pf-check input[type=checkbox] { margin:0; width:19px; height:19px; flex-shrink:0 }
+.pf fieldset { border:0; padding:0; min-width:0; margin:0 }
+.pf :is(label,select,input) { min-width:0; margin-bottom:0 }
+.pf textarea { min-height:80px; margin-top:5px; resize:vertical }
+.pf summary,.pf .pf-file { cursor:pointer }
+.pf .pf-file { position:relative; margin:0 }
+.pf .pf-file input { position:absolute; opacity:0; inset:0; margin:0; cursor:pointer }
+.pf .pf-file:focus-within { outline:2px solid var(--link) }
+.pf #pf-gallery { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(155px,100%),1fr)); gap:14px; margin-top:14px }
+.pf figure { margin:0 }
+.pf img { width:100%; aspect-ratio:4/3; object-fit:cover; border-radius:10px }
+.pf #pf-message:not(:empty) { background:var(--selection); padding:12px; border-radius:10px; margin:12px 0 }
+.pf .pf-warn { color:color-mix(in srgb,#e65232 78%,var(--ink)); font-weight:600 }
+dialog.pf-modal { width:min(1010px,94vw); max-height:92vh; border:1px solid var(--edge); border-radius:16px; padding:24px; background:var(--surface); color:var(--ink) }
+.pf-modal::backdrop { background:#12132980 }
+.pf-modal .pf-scroll { max-height:55vh; margin-bottom:15px }
+.pf-modal table td:first-child { min-width:32px }
+.pf-modal input[list] { min-width:195px }
+@media(max-width:880px) {
+  .pf .pf-stages,.pf .pf-tools { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px }
+  .pf .pf-step { font-size:13px; padding:11px 8px }
+  .pf .pf-step strong { font-size:20px }
+  .pf .panel { padding:12px }
+  .pf .pf-tools input { grid-column:1/-1 }
+  .pf .pf-tools button { grid-column:1/-1 }
+  .pf table td:first-child { min-width:122px }
+  .pf :is(input,textarea,select) { font-size:16px }
+  dialog.pf-modal { padding:14px }
+}

@@ -1,0 +1,225 @@
+cvit-analytics {
+  display: block;
+}
+.insight {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+  font-variant-numeric: tabular-nums;
+  --violet-tone: #6556ca;
+  --soft: #ebeaff;
+  --ocean: #217ab3;
+  --mint: #10846d;
+  --rose: #b73b5b;
+}
+[data-theme="dark"] .insight {
+  --violet-tone: #c3baff;
+  --soft: #343658;
+  --ocean: #7bcafe;
+  --mint: #65dabc;
+  --rose: #ff97ab;
+}
+.ins-tools,
+.ins-kpis,
+.ins-panels {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.ins-tools {
+  grid-template-columns: 1.45fr 1fr 1fr auto;
+}
+.insight :is(input, select, button, section) {
+  min-width: 0;
+  max-width: 100%;
+}
+.insight section,
+.ins-kpis > div {
+  padding: 20px;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  background: var(--surface);
+  box-shadow: 0 5px 22px #34366008;
+  overflow-wrap: anywhere;
+}
+.ins-kpis > div {
+  --tone: var(--violet-tone);
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--tone) 10%, var(--surface)),
+    var(--surface)
+  );
+}
+.ins-kpis > div:nth-child(2) {
+  --tone: var(--ocean);
+}
+.ins-kpis > div:nth-child(3) {
+  --tone: var(--mint);
+}
+.ins-kpis > div:nth-child(4) {
+  --tone: var(--rose);
+}
+.ins-kpis strong {
+  display: block;
+  font-size: clamp(19px, 2vw, 28px);
+  letter-spacing: -0.04em;
+  margin-top: 8px;
+  color: var(--tone);
+}
+.insight small,
+.ins-note {
+  font-size: 13px;
+  color: var(--secondary);
+  font-weight: 500;
+}
+.ins-note {
+  margin: 0;
+}
+.ins-panels {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.insight h2 {
+  font-size: 18px;
+  margin: 0 0 6px;
+  letter-spacing: -0.025em;
+}
+.ins-panels section > small {
+  display: block;
+  margin-bottom: 10px;
+}
+.insight button[aria-pressed="true"] {
+  background: var(--soft);
+  color: var(--violet-tone);
+}
+.ins-stage,
+.ins-team button {
+  display: grid;
+  grid-template-columns: minmax(105px, 1fr) 1fr 30px;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  background: transparent;
+  border: 0;
+  padding: 10px;
+  width: 100%;
+  font-size: 14px;
+  box-shadow: none;
+}
+.ins-stage strong {
+  text-align: right;
+}
+.insight i {
+  display: block;
+  overflow: hidden;
+  height: 9px;
+  background: var(--canvas);
+  border-radius: 9px;
+}
+.insight i b {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #786acf, #78aef1);
+}
+.ins-team {
+  max-height: 254px;
+  overflow: auto;
+}
+.ins-team button {
+  grid-template-columns: 1fr auto;
+  overflow-wrap: anywhere;
+}
+.ins-team i {
+  grid-column: 1/-1;
+  height: 5px;
+}
+.ins-team i b {
+  background: var(--mint);
+}
+.ins-team small,
+.ins-job small {
+  display: block;
+}
+.insight .ins-red {
+  color: var(--rose);
+}
+.ins-orders {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ins-orders h2 {
+  margin: 0;
+}
+.ins-job {
+  display: grid;
+  grid-template-columns: 1.7fr 1fr 1fr auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 6px;
+  border-top: 1px solid var(--edge);
+  color: var(--ink);
+  text-decoration: none;
+}
+.ins-job:hover {
+  background: var(--selection);
+}
+.insight .row {
+  margin-bottom: 12px;
+}
+.insight :focus-visible {
+  outline: 2px solid var(--violet-tone);
+  outline-offset: -2px;
+}
+@media (max-width: 1000px) {
+  .ins-kpis,
+  .ins-tools {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ins-panels {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .insight {
+    gap: 12px;
+  }
+  .ins-tools,
+  .ins-kpis {
+    gap: 8px;
+  }
+  .ins-tools input {
+    grid-column: 1/-1;
+  }
+  .ins-tools button {
+    grid-column: 1/-1;
+  }
+  .insight section,
+  .ins-kpis > div {
+    padding: 14px;
+    border-radius: 16px;
+  }
+  .ins-team button,
+  .ins-stage {
+    padding: 9px 3px;
+    font-size: 13px;
+  }
+  .ins-job {
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .ins-job span:first-child {
+    grid-column: 1/-1;
+  }
+  .ins-job span:last-child {
+    display: none;
+  }
+  .ins-orders {
+    gap: 8px;
+  }
+  .ins-orders h2 {
+    width: 100%;
+  }
+}

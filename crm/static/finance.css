@@ -1,0 +1,170 @@
+.fin {
+  font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+.fin .fin-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto auto;
+  align-items: end;
+  gap: 10px;
+}
+.fin-controls label {
+  min-width: 0;
+  margin: 0;
+  font-size: 13px;
+}
+.fin input,
+.fin select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.fin #finSearch,
+.fin #finMetric {
+  width: auto;
+  max-width: 100%;
+}
+.fin .tile {
+  padding: 15px;
+  flex-basis: 145px;
+  border-top: 3px solid var(--link);
+}
+.fin .tile strong {
+  font-size: clamp(16px, 1.65vw, 23px);
+  margin-top: 7px;
+}
+.fin-balance {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--selection);
+}
+.fin-balance small {
+  margin-left: auto;
+}
+.fin-loss {
+  color: var(--danger, #c53030);
+}
+.fin-scroll {
+  overflow: auto;
+  margin: 12px 0;
+}
+.fin table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+  text-align: right;
+}
+.fin th,
+.fin td {
+  white-space: nowrap;
+  border-bottom: 1px solid var(--edge);
+  padding: 11px 10px;
+}
+.fin td:first-child,
+.fin th:first-child {
+  text-align: left;
+}
+.fin th {
+  color: var(--secondary);
+  background: var(--canvas);
+  font-size: 13px;
+}
+.fin tr:hover {
+  background: var(--selection);
+}
+.fin-job {
+  border-top: 1px solid var(--edge);
+  padding: 14px 0;
+}
+.fin-job summary {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr 0.7fr;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+.fin-job summary span:first-child:before {
+  content: "＋ ";
+  color: var(--link);
+}
+.fin-job[open] summary span:first-child:before {
+  content: "− ";
+}
+.fin-job small {
+  display: block;
+  margin-top: 4px;
+  font-weight: 400;
+}
+.fin-job summary span:last-child {
+  text-align: right;
+}
+.fin #finPlot {
+  max-height: 320px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.fin .fin-month {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 70px minmax(0, 1fr) minmax(120px, auto);
+  gap: 10px;
+  align-items: center;
+  border: none;
+  text-align: left;
+  font-size: 14px;
+  padding: 9px 4px;
+}
+.fin-month b {
+  text-align: right;
+}
+.fin-month i {
+  background: var(--canvas);
+  border-radius: 6px;
+}
+.fin-month em {
+  display: block;
+  background: linear-gradient(90deg, #4f70dd, #4db4bd);
+  height: 14px;
+  border-radius: 6px;
+}
+.fin-month em.negative {
+  background: #df6a63;
+}
+#finStatus:not(:empty) {
+  margin: 10px 0;
+  color: var(--link);
+}
+.fin .muted {
+  font-size: 14px;
+  margin: 14px 0;
+}
+@media (max-width: 850px) {
+  .fin .fin-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fin-job summary {
+    grid-template-columns: 1fr;
+  }
+  .fin-job summary span:last-child {
+    text-align: left;
+  }
+  .fin .panel {
+    padding: 12px;
+  }
+  .fin .tiles {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .fin .tile:last-child {
+    grid-column: 1/-1;
+  }
+  .fin .fin-month {
+    grid-template-columns: 62px minmax(0, 1fr) auto;
+    font-size: 12px;
+  }
+}

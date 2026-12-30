@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 190">
+<defs>
+<linearGradient id="h" x2="0" y2="1"><stop stop-color="#a9acfa"/><stop offset="1" stop-color="#ffdecf"/></linearGradient>
+<linearGradient id="m"><stop stop-color="#c2cefe"/><stop offset="1" stop-color="#8176d1"/></linearGradient>
+<g id="p"><path d="M0 0l-6 21 3-1-6 13 4-1-7 15h24L5 32l4 1-6-13 3 1Z"/></g>
+<g id="grove"><use href="#p" transform="translate(0 13) scale(.65)"/><use href="#p" x="12"/><use href="#p" transform="translate(24 8) scale(.8)"/></g>
+</defs>
+<path fill="url(#h)" d="M0 0h640v190H0z"/>
+<circle cx="418" cy="83" r="54" fill="#fff8e5" opacity=".24"/><circle cx="418" cy="83" r="40" fill="#fff7dc"/>
+<path fill="#fff" opacity=".55" d="M215 59q6-8 20-7 14-25 40-6 21-2 30 13ZM480 38q13-9 25-8 13-23 39-3 18-2 30 11Z"/>
+<path fill="#b7afe4" d="M0 148 167 70 206 88 290 51 380 108 464 84 531 109 635 41 640 190H0Z"/>
+<path fill="url(#m)" d="M0 170 112 131 229 88 283 109 339 85 430 132 545 64 572 76 640 41V190H0Z"/>
+<path fill="#827dce" d="M0 140Q148 67 299 134T640 103V190H0Z"/>
+<path fill="#6663af" d="M165 190Q285 159 410 150T640 76V190Z"/>
+<g fill="#4d4c95"><use href="#grove" x="500" y="122"/><use href="#grove" x="535" y="110"/><use href="#grove" transform="translate(574 79) scale(1.4)"/><use href="#grove" transform="translate(619 54) scale(1.7)"/>
+<path d="M0 151Q140 104 300 160T640 112V190H0Z"/></g>
+<path d="M326 46q7-2 11 5 3-9 12-9m-34-11q5-1 8 3 4-6 9-6" fill="none" stroke="#6966aa" stroke-width="2" stroke-linecap="round"/>
+</svg>

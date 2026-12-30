@@ -1,0 +1,129 @@
+cvit-warehouse {
+  display: block;
+  min-width: 0;
+}
+.wh-root,
+.wh-stats,
+.wh-count,
+.wh-root .wh-lot {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.wh-root .wh-box {
+  padding: 16px;
+  border: 1px solid var(--edge);
+  border-radius: 16px;
+  background: var(--surface);
+  min-width: 0;
+}
+.wh-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin: 8px 0;
+}
+.wh-bar input[type="search"],
+.wh-bar > input {
+  flex: 1 1 240px;
+}
+.wh-root small {
+  display: block;
+  color: var(--secondary);
+  line-height: 1.55;
+  margin-top: 4px;
+}
+.wh-stats {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.wh-stats button {
+  display: grid;
+  gap: 6px;
+  text-align: left;
+  padding: 15px;
+}
+.wh-stats b {
+  font-size: 22px;
+  color: var(--link);
+}
+.wh-stats button[aria-pressed="true"] {
+  border-color: var(--link);
+  background: var(--selection);
+}
+.wh-count,
+.wh-root .wh-lot {
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  text-align: left;
+  width: 100%;
+  box-shadow: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--ink);
+}
+.wh-root .wh-count {
+  grid-template-columns: minmax(0, 1fr) auto 100px 80px;
+  padding: 12px 0;
+  border-top: 1px solid var(--edge);
+}
+.wh-root summary,
+.wh-root .wh-photo {
+  cursor: pointer;
+  color: var(--link);
+}
+.wh-root .wh-photo {
+  position: relative;
+  padding: 9px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+}
+.wh-photo input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.wh-photo:focus-within {
+  outline: 2px solid var(--link);
+}
+.wh-root .wh-alert {
+  color: var(--danger, #b91c1c);
+}
+.wh-root .wh-msg {
+  position: sticky;
+  top: 8px;
+  z-index: 2;
+  box-shadow: 0 6px 24px #22356612;
+}
+.wh-root input,
+.wh-root select,
+.wh-root button {
+  min-width: 0;
+  max-width: 100%;
+}
+@media (max-width: 680px) {
+  .wh-stats,
+  .wh-root .wh-count,
+  .wh-root .wh-lot {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .wh-root .wh-lot > div,
+  .wh-root .wh-count > div {
+    grid-column: 1/-1;
+  }
+  .wh-root .wh-lot {
+    grid-template-columns: 1fr auto auto;
+  }
+  .wh-root .wh-count b {
+    grid-column: 2;
+  }
+  .wh-root .wh-box {
+    padding: 12px;
+  }
+}

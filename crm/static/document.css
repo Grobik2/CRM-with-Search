@@ -1,0 +1,196 @@
+#documentEditor {
+  width: min(1200px, 96vw);
+  height: 94dvh;
+  max-height: 96dvh;
+  max-width: 100%;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  color: var(--ink);
+  background: var(--surface);
+  margin: auto;
+}
+#documentEditor[open] {
+  display: flex;
+  flex-direction: column;
+}
+#documentEditor::backdrop {
+  background: #10193188;
+  backdrop-filter: blur(5px);
+}
+.doc-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--edge);
+}
+#documentEditor h2 {
+  margin: 0 auto 0 0;
+  font-size: 18px;
+}
+#docClose {
+  font-size: 20px;
+}
+.doc-body {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  min-height: 0;
+  flex: 1;
+  background: var(--well);
+}
+#docFields {
+  background: var(--surface);
+  padding: 18px;
+  overflow: auto;
+}
+#docFields label {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#docFields :is(select, input, textarea) {
+  width: 100%;
+  background: var(--well);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 10px;
+  font: 400 14px system-ui;
+}
+#docFields textarea {
+  resize: vertical;
+}
+#docStatus,
+#docFields small {
+  font-size: 13px;
+  color: var(--secondary);
+}
+#docStatus {
+  padding: 10px 18px;
+}
+#docPage {
+  border: 0;
+  align-self: center;
+  justify-self: center;
+  background: white;
+  width: calc(100% - 28px);
+  height: calc(100% - 28px);
+  box-shadow: 0 8px 24px #0c214113;
+}
+@media (max-width: 760px) {
+  #documentEditor {
+    width: 100%;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+  .doc-toolbar {
+    padding: 9px;
+    gap: 6px;
+  }
+  #documentEditor h2 {
+    width: 100%;
+    font-size: 16px;
+  }
+  #docClose {
+    margin-left: auto;
+  }
+  .doc-body {
+    grid-template-columns: 100%;
+    grid-template-rows: 31% 69%;
+  }
+  #docFields {
+    padding: 10px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  #docFields label {
+    min-width: 0;
+    margin: 0;
+  }
+  #docFields label:nth-child(n + 4),
+  #docFields small {
+    grid-column: 1/-1;
+  }
+  #docFields :is(select, input, textarea) {
+    font-size: 16px;
+    min-width: 0;
+    padding: 6px;
+  }
+  #docPage {
+    width: 100%;
+    height: 100%;
+  }
+}
+
+.doc-side {
+  display:flex;
+  min-height:0;
+  flex-direction:column;
+  background:var(--surface);
+  border-right:1px solid var(--edge);
+}
+.doc-side [hidden] {display:none!important}
+.doc-tabs {
+  display:flex;
+  margin:12px 14px 0;
+  padding:4px;
+  background:var(--well);
+  border-radius:12px;
+}
+.doc-tabs button {
+  flex:1;
+  border:0;
+  border-radius:9px;
+  background:none;
+  color:var(--secondary);
+  padding:8px;
+  font:600 14px system-ui;
+}
+.doc-tabs [aria-pressed=true] {color:white;background:#5449b6}
+#docSave {font-size:12px;color:var(--secondary);padding:8px 14px;border-top:1px solid var(--edge)}
+#docItems, #docFields {flex:1;overflow:auto;overscroll-behavior:contain}
+.quote-items {padding:0 14px 12px;font-variant-numeric:tabular-nums}
+.quote-head {position:sticky;top:0;background:var(--surface);padding:12px 0;z-index:1}
+.quote-head div, .quote-row button div {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.quote-head strong {font-size:19px}
+.quote-items input {
+  border:1px solid var(--edge);background:var(--well);color:var(--ink);
+  border-radius:9px;width:100%;padding:8px;margin-top:6px;font:14px system-ui;
+}
+.quote-items input:invalid {border-color:#d04a40}
+.quote-row {border:1px solid var(--edge);border-radius:12px;margin-bottom:9px;overflow-wrap:anywhere}
+.quote-row:has([aria-expanded=true]) {border-color:#887de0}
+.quote-row>button {
+  display:block;text-align:left;width:100%;background:none;color:var(--ink);
+  padding:12px;border:none;font:14px system-ui;
+}
+.quote-row small, .quote-row span,.quote-edit label {font-size:12px;color:var(--secondary)}
+.quote-row button div {margin-top:6px}
+.quote-edit {
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;
+  border-top:1px solid var(--edge);padding:12px;align-items:center;
+}
+@media(min-width:761px){.doc-body {grid-template-columns:clamp(320px,32vw,368px) minmax(0,1fr)}}
+@media(max-width:760px){
+  .doc-body {grid-template-rows:55% 45%}
+  .doc-tabs {margin:5px 10px 0}
+  .quote-head {position:static;padding:6px 0}
+  .quote-items input {font-size:16px}
+  #docSave {padding:5px 10px}
+  #docStatus {padding:5px 10px;font-size:12px}
+}
+.quote-row>button small:not(:empty) {display:block;margin-top:3px}
+.doc-save {display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--edge)}
+.doc-save #docSave {border:none}
+.doc-save .btn {margin:5px 10px 5px 0}
+.quote-edit label:has([aria-invalid=true])::after {
+  content:"Перевірте значення";
+  display:block;
+  color:#c54744;
+}

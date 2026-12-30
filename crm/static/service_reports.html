@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Сервісні звіти · CVIT CRM</title>
+<link rel="stylesheet" href="/crm/static/shell.css">
+<script src="/crm/static/theme.js"></script>
+<link rel="stylesheet" href="/crm/static/theme.css">
+<script defer src="/crm/static/shell.js"></script>
+<script defer src="/crm/static/service_reports.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--canvas);color:var(--ink);font:15px/1.5 system-ui}
+main{max-width:1330px;padding:36px 4% 120px;margin:auto}
+h1,h2,p{margin:0}h1{font-size:clamp(25px,3vw,34px);letter-spacing:-.04em}h2{font-size:19px}
+main small,#status,.empty,.detail{color:var(--secondary);font-size:14px}
+.sr-toolbar,.buttons{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+.buttons{gap:8px}main button,dialog button,main select,dialog :is(input,select){border:1px solid var(--edge);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;min-height:43px;padding:9px 13px;max-width:100%;min-width:0}
+main button,dialog button{cursor:pointer;font-weight:600;font-size:14px}
+.primary{background:#584bbc;color:white;border-color:transparent}
+main button:hover,dialog button:hover{box-shadow:0 0 0 2px var(--cv-soft)}
+button:disabled{opacity:.55;cursor:default}
+main label,dialog label{display:grid;gap:6px;font-size:14px;font-weight:600;min-width:0}
+main select,dialog :is(input,select){width:100%;font-weight:400;font-size:16px}
+.filters,form .grid,.totals{display:grid;gap:14px;grid-template-columns:2fr 1fr 1fr;margin:20px 0}
+#archive{width:auto;max-width:100%}
+.totals{grid-template-columns:repeat(3,1fr);gap:1px;background:var(--edge);border:1px solid var(--edge);border-radius:16px;overflow:hidden}
+.totals div{padding:16px 20px;background:var(--surface);font-size:14px;color:var(--secondary)}
+.totals div:last-child{background:var(--cv-soft,var(--selection))}
+.totals strong{display:block;font-size:clamp(18px,2vw,25px);color:var(--ink);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sheet,dialog{border:1px solid var(--edge);background:var(--surface);color:var(--ink);border-radius:18px;box-shadow:var(--shadow-card);padding:22px}
+.sheet{margin-top:18px}.empty{text-align:center;padding:28px 8px}
+.line{display:grid;grid-template-columns:1fr 2fr 1fr 1fr auto;align-items:center;gap:14px;padding:16px 0;border-top:1px solid var(--edge);overflow-wrap:anywhere}
+.line:last-child{padding-bottom:0}.rows{margin-top:16px}
+.line b{font-variant-numeric:tabular-nums}.detail{display:block}.amount{text-align:right}
+dialog{width:min(590px,94vw);max-height:92dvh}dialog::backdrop{background:#10203b70}
+form .grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wide{grid-column:1/-1}
+.danger,#error,#status.warn{color:var(--danger)}#error{margin-bottom:10px}
+@media(max-width:900px){
+.line{grid-template-columns:1fr 1fr}.line>div:nth-child(2),.line>.buttons{grid-column:1/-1}.line>.buttons{justify-content:flex-start}
+.filters{grid-template-columns:1fr 1fr}.filters label:first-child{grid-column:1/-1}
+.totals{grid-template-columns:1fr}.totals div{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 14px}
+.sheet{padding:16px}main{padding-top:22px}dialog{padding:15px}form .grid{gap:10px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="sr-toolbar"><div><small>Сервіс · Щомісячні звіти</small><h1>Сервісні звіти</h1></div>
+    <select id="archive" aria-label="Збережені звіти"><option>Збережені звіти</option></select>
+  </div>
+  <div class="filters">
+    <label>Шаблон замовника<select id="template"></select></label>
+    <label>Місяць<select id="month"></select></label>
+    <label>Рік<select id="year"></select></label>
+  </div>
+  <div class="sr-toolbar"><p id="status" role="status">Завантаження…</p>
+    <button id="excel" class="primary" disabled>↓ Експорт в Excel</button></div>
+  <div id="report" hidden>
+    <div class="totals">
+      <div>Роботи<strong id="workSum"></strong></div>
+      <div>Товари<strong id="goodsSum"></strong></div>
+      <div>Разом за місяць<strong id="total"></strong></div>
+    </div>
+    <section class="sheet"><div class="sr-toolbar"><h2>Виконані роботи</h2><button data-add="work">+ Додати роботу</button></div><div class="rows" id="work"></div></section>
+    <section class="sheet"><div class="sr-toolbar"><h2>Продане обладнання та товари</h2><button data-add="goods">+ Додати товар</button></div><div class="rows" id="goods"></div></section>
+  </div>
+</main>
+<dialog id="entry" aria-labelledby="caption">
+  <form id="editor">
+    <h2 id="caption"></h2><small id="context"></small>
+    <div class="grid">
+      <label class="wide">Дата<input required type="date" name="day"></label>
+      <label class="wide">Магазин / об’єкт<input name="store" maxlength="150" list="stores" placeholder="Назва або адреса"></label>
+      <datalist id="stores"></datalist>
+      <label class="wide">Найменування<input required name="name" maxlength="350"></label>
+      <label>Кількість<input required name="qty" type="number" min="0.001" max="999999.999" step="0.001" value="1"></label>
+      <label>Одиниця<input required name="unit" maxlength="20" list="units"></label>
+      <datalist id="units"><option>шт.</option><option>послуга</option><option>год</option><option>м</option><option>компл.</option></datalist>
+      <label class="wide">Ціна за одиницю для клієнта, грн<input required name="price" type="number" min="0" max="99999999.99" step="0.01"></label>
+      <label class="wide">Примітка<input name="note" maxlength="400"></label>
+    </div>
+    <p id="error" role="alert"></p>
+    <div class="sr-toolbar"><strong id="preview"></strong><div class="buttons"><button type="button" id="cancel">Скасувати</button><button class="primary" type="submit">Зберегти</button></div></div>
+  </form>
+</dialog>
+</body></html>
